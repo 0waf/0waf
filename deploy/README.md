@@ -4,10 +4,10 @@
 
 ## 1. 支持范围
 
-- 版本：`v0.1.0`；初始仅支持 `linux/amd64`；
+- 版本：`v0.1.1`；初始仅支持 `linux/amd64`；
 - 部署形态：Docker Compose 单容器 appliance，`network_mode: host`，不使用端口映射；
 - 前置条件：Docker Engine 与 Docker Compose v2（`docker compose version` 可用）；
-- 发布镜像：`docker.io/0waf/0waf:v0.1.0`；不使用 Docker Official Images；
+- 发布镜像：`docker.io/0waf/0waf:v0.1.1`；不使用 Docker Official Images；
 - 镜像组成：固定版本 `0waf/libwaf` 基础镜像（NGINX 1.30.9 + 静态链接的 `ngx_http_waf_module.so`，无 `libwaf.so`）+ 从固定版本 `0waf/libwaf-tools` 复制的 `waf-eval` + `wafd` + Web 控制台 + GeoIP 数据；
 - 不提供宿主机直装脚本、systemd unit 或主机预检脚本；不要将 `wafd`、NGINX 或 `/etc/waf` 直接安装到宿主机；
 - 不支持多节点、HA、远程 Agent、enroll、mTLS 或跨节点 CC/封禁同步；
@@ -15,8 +15,8 @@
 
 发布契约通过 `libwaf.lock.json` 固定 `0waf/libwaf` 与 `0waf/libwaf-tools` 的版本、digest 与 `contract.json` 哈希：
 
-- `0waf/libwaf@sha256:b0acc7ef8157f6e36108a2ab0c261d88c74bea9c098aafb5671ddc0b166e5afb`
-- `0waf/libwaf-tools@sha256:6b74d1aa3430e6df863e771bb89c6ebdb92a76ed43ea7fafe65180642fb728be`
+- `0waf/libwaf@sha256:a55601c209c56356f1d78a5dd8258ac6d262b88180515556fba7d57e5d78c4be`
+- `0waf/libwaf-tools@sha256:5239a7e1ac1f41d120477cdd73b6d1f2cc44124c072e5a92fa284b1d3ea8fbd9`
 
 `docker/Dockerfile` 默认使用上述 digest，可在本地通过 `--build-arg` 覆盖；`python3 scripts/check-libwaf-lock.py` 在 CI 中校验锁文件与 Dockerfile 默认值一致。
 
@@ -37,7 +37,7 @@ docker run -d \
   -e WAF_RULE_FEED_URL="${WAF_RULE_FEED_URL:-}" \
   -e WAF_RULE_FEED_TOKEN="${WAF_RULE_FEED_TOKEN:-}" \
   -e WAF_RULE_FEED_PUBLIC_KEY="${WAF_RULE_FEED_PUBLIC_KEY:-}" \
-  0waf/0waf:v0.1.0
+  0waf/0waf:v0.1.1
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -48,7 +48,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.0
+    image: 0waf/0waf:v0.1.1
 ```
 
 ```bash
@@ -130,7 +130,7 @@ wafd logd (waf)
 6. 启动 `logd`、NGINX、`deployer`、`control` 并等待就绪；
 7. 规则目录为空时正常启动并提示“未加载漏洞规则”；已配置 `WAF_RULE_FEED_URL` 且提供了可用公钥时，`wafd control` 自动尝试一次在线 feed（失败或未配置公钥时保持空规则并记录状态，不会跳过验签）。
 
-当前源码生成的 NGINX 包装配置包含 `client_body_buffer_size 1m`：每个活跃上传请求最多在内存中缓冲 1 MiB，超过后继续使用临时文件；并发 N 个大请求时应按约 N × 1 MiB 评估 worker 内存。该默认值将在重新构建镜像后生效，已发布的 `0waf/0waf:v0.1.0` 镜像不包含此改动。
+当前源码生成的 NGINX 包装配置包含 `client_body_buffer_size 1m`：每个活跃上传请求最多在内存中缓冲 1 MiB，超过后继续使用临时文件；并发 N 个大请求时应按约 N × 1 MiB 评估 worker 内存。该默认值自 `0waf/0waf:v0.1.1` 镜像起生效，`v0.1.0` 镜像不包含此改动。
 
 容器健康检查读取入口生成的 `/run/waf/control-health-url`，与 `WAF_CONTROL_LISTEN`/`WAF_CONTROL_PORT` 保持同步（`interval 10s`、`timeout 3s`、`retries 5`、`start_period 20s`）。
 
@@ -567,7 +567,7 @@ docker compose -f compose.yaml -f compose.release.yaml up -d
 
 兼容性说明：
 
-- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；v0.1.0 发布后升级前仍应备份；
+- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.1.1` 前仍应备份；
 - 旧卷不兼容时，先归档卷数据，再恢复匹配版本的备份或重新创建全新卷；
 - 升级已有 `/etc/waf` 卷时注意镜像内新增文件（特别是 GeoIP）可能被旧卷遮蔽。
 
@@ -600,7 +600,7 @@ python3 scripts/e2e-geoip.py --require
 说明：
 
 - 容器 E2E 需要 Docker/Compose 与固定版本基础镜像；未设置 `WAF_E2E_IMAGE` 时会构建镜像；
-- Phase 0 的真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.0` 镜像提供；本地未配置工具时显式 `SKIP`，要求真实工具的发布/验收环境缺失即失败；公开仓库基础 CI 不依赖该镜像；
+- Phase 0 的真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.1` 镜像提供；本地未配置工具时显式 `SKIP`，要求真实工具的发布/验收环境缺失即失败；公开仓库基础 CI 不依赖该镜像；
 - 缺少条件时脚本输出显式 `SKIP` 并以 0 退出；带 `--require` 时失败；
 - `SKIP` 不计为通过；不要将未运行的检查写成已通过；
 - 完整测试分层见 [tests/README.md](../tests/README.md)，交付验证见 [docs/07-delivery-and-verification.md](../docs/07-delivery-and-verification.md)。

@@ -106,7 +106,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--image",
-        default="0waf/libwaf-tools:v0.1.0",
+        default="0waf/libwaf-tools:v0.1.1",
         help=f"image providing {CONTRACT_PATH} (default: %(default)s)",
     )
     parser.add_argument(
