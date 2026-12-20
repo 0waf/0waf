@@ -1,0 +1,580 @@
+// Package logd implements the local, asynchronous WAF event sink. It receives
+// schema version 1 events on a Unix datagram socket, validates and redacts
+// them, buffers them in a bounded queue, persists them to SQLite, and appends
+// per-site/date JSONL.zstd archive frames.
+//
+// Event ingestion is intentionally independent of the request path: a full
+// queue, a failing database, or a full disk only loses observations and
+// increments counters, never a request verdict.
+package logd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/0waf/0waf/internal/domain"
+	"github.com/0waf/0waf/internal/unixsock"
+)
+
+const (
+	defaultSocketReadBuffer = 1 << 20
+	maxSocketReadBuffer     = 4 << 20
+	operationTimeout        = 5 * time.Second
+	shutdownGrace           = 10 * time.Second
+	retentionInterval       = time.Hour
+	archiveFailureBackoff   = 5 * time.Second
+	diskUsageCheckInterval  = 2 * time.Second
+	dropLogInterval         = time.Second
+	sinkErrorLogInterval    = 5 * time.Second
+)
+
+// Options configures the local event sink. Empty persistence paths disable
+// the corresponding sink; the wafd command always supplies both paths from
+// config.
+type Options struct {
+	SocketPath string
+
+	// MaxDatagramLen is the maximum accepted event size. Values above
+	// MaxEventBytes or below 1 fall back to MaxEventBytes.
+	MaxDatagramLen int
+	// SocketReadBuffer bounds the kernel receive buffer in bytes.
+	SocketReadBuffer int
+
+	Logger *slog.Logger
+
+	EventDBPath   string
+	ArchiveDir    string
+	QueueCapacity int
+
+	RequestSamples        bool
+	MaxRequestSampleBytes int
+	RetentionDays         int
+	ArchiveRetentionDays  int
+	DiskWatermarkPercent  int
+
+	now       func() time.Time
+	diskUsage func(string) (float64, error)
+}
+
+// Stats is a snapshot of event sink counters. QueueDepth and QueueCapacity
+// make drops attributable to a full queue.
+type Stats struct {
+	Datagrams    uint64 `json:"datagrams"`
+	Bytes        uint64 `json:"bytes"`
+	Accepted     uint64 `json:"accepted"`
+	EmptyDropped uint64 `json:"empty_dropped"`
+
+	MalformedDropped uint64 `json:"malformed_dropped"`
+	OversizedDropped uint64 `json:"oversized_dropped"`
+	QueueFullDropped uint64 `json:"queue_full_dropped"`
+	QueueDepth       int    `json:"queue_depth"`
+	QueueCapacity    int    `json:"queue_capacity"`
+
+	Persisted  uint64 `json:"persisted"`
+	Duplicates uint64 `json:"duplicates"`
+	DBErrors   uint64 `json:"db_errors"`
+
+	Archived                uint64 `json:"archived"`
+	ArchiveErrors           uint64 `json:"archive_errors"`
+	ArchiveSkippedWatermark uint64 `json:"archive_skipped_watermark"`
+	ArchiveSkippedBackoff   uint64 `json:"archive_skipped_backoff"`
+
+	RetentionDeleted uint64 `json:"retention_deleted"`
+}
+
+// Server is the local event sink.
+type Server struct {
+	opts    Options
+	conn    *net.UnixConn
+	logger  *slog.Logger
+	queue   *eventQueue
+	store   *eventStore
+	archive *jsonlArchive
+
+	done           chan struct{}
+	shutdownCtx    context.Context
+	shutdownCancel context.CancelFunc
+	closeOnce      sync.Once
+	closeErr       error
+	serveOnce      sync.Once
+	closed         atomic.Bool
+	workers        sync.WaitGroup
+
+	datagrams        atomic.Uint64
+	bytesReceived    atomic.Uint64
+	accepted         atomic.Uint64
+	emptyDropped     atomic.Uint64
+	malformedDropped atomic.Uint64
+	oversizedDropped atomic.Uint64
+	queueFullDropped atomic.Uint64
+
+	persisted  atomic.Uint64
+	duplicates atomic.Uint64
+	dbErrors   atomic.Uint64
+
+	archived                atomic.Uint64
+	archiveErrors           atomic.Uint64
+	archiveSkippedWatermark atomic.Uint64
+	archiveSkippedBackoff   atomic.Uint64
+	retentionDeleted        atomic.Uint64
+
+	lastMalformedLog atomic.Int64
+	lastDBLog        atomic.Int64
+	lastArchiveLog   atomic.Int64
+
+	// The queue worker is the only writer of the disk cache fields.
+	diskCheckedAt      time.Time
+	diskBlocked        bool
+	archiveBlockedTill time.Time
+}
+
+// Listen opens persistence, creates the local Unix datagram socket with mode
+// 0660, and returns a server ready for Serve. No goroutine or socket reader is
+// started until Serve.
+func Listen(opts Options) (*Server, error) {
+	if err := normalizeOptions(&opts); err != nil {
+		return nil, err
+	}
+
+	var (
+		store   *eventStore
+		archive *jsonlArchive
+	)
+	if opts.EventDBPath != "" {
+		var err error
+		store, err = openEventStore(opts.EventDBPath)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if opts.ArchiveDir != "" {
+		var err error
+		archive, err = openJSONLArchive(opts.ArchiveDir)
+		if err != nil {
+			_ = store.close()
+			return nil, err
+		}
+	}
+	closeSinks := func() {
+		_ = store.close()
+	}
+
+	if err := os.MkdirAll(filepath.Dir(opts.SocketPath), 0o750); err != nil {
+		closeSinks()
+		return nil, fmt.Errorf("create logd socket directory: %w", err)
+	}
+	if err := unixsock.RemoveStale(opts.SocketPath, "logd"); err != nil {
+		closeSinks()
+		return nil, err
+	}
+
+	conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: opts.SocketPath, Net: "unixgram"})
+	if err != nil {
+		closeSinks()
+		return nil, fmt.Errorf("listen on logd socket: %w", err)
+	}
+	if err := os.Chmod(opts.SocketPath, 0o660); err != nil {
+		_ = conn.Close()
+		_ = os.Remove(opts.SocketPath)
+		closeSinks()
+		return nil, fmt.Errorf("chmod logd socket: %w", err)
+	}
+	if err := conn.SetReadBuffer(opts.SocketReadBuffer); err != nil {
+		// The kernel still provides a bounded default; keep serving and make
+		// the reduced buffering visible in diagnostics.
+		opts.Logger.Warn("set logd socket receive buffer", "error", err)
+	}
+
+	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+	server := &Server{
+		opts:           opts,
+		conn:           conn,
+		logger:         opts.Logger,
+		queue:          newEventQueue(opts.QueueCapacity),
+		store:          store,
+		archive:        archive,
+		done:           make(chan struct{}),
+		shutdownCtx:    shutdownCtx,
+		shutdownCancel: shutdownCancel,
+	}
+	return server, nil
+}
+
+func normalizeOptions(opts *Options) error {
+	if opts.SocketPath == "" {
+		return errors.New("logd socket path is required")
+	}
+	if opts.MaxDatagramLen <= 0 || opts.MaxDatagramLen > MaxEventBytes {
+		opts.MaxDatagramLen = MaxEventBytes
+	}
+	if opts.SocketReadBuffer <= 0 {
+		opts.SocketReadBuffer = defaultSocketReadBuffer
+	}
+	if opts.SocketReadBuffer > maxSocketReadBuffer {
+		opts.SocketReadBuffer = maxSocketReadBuffer
+	}
+	if opts.QueueCapacity < domain.MinLogdQueueCapacity {
+		opts.QueueCapacity = domain.DefaultLogdQueueCapacity
+	}
+	if opts.QueueCapacity > domain.MaxLogdQueueCapacity {
+		return fmt.Errorf(
+			"logd queue capacity %d exceeds %d",
+			opts.QueueCapacity,
+			domain.MaxLogdQueueCapacity,
+		)
+	}
+	if opts.MaxRequestSampleBytes <= domain.MinLogdRequestSampleBytes {
+		opts.MaxRequestSampleBytes = domain.DefaultLogdRequestSampleBytes
+	}
+	if opts.MaxRequestSampleBytes > domain.MaxLogdRequestSampleBytes {
+		return fmt.Errorf(
+			"logd request sample limit %d exceeds %d",
+			opts.MaxRequestSampleBytes, domain.MaxLogdRequestSampleBytes,
+		)
+	}
+	if opts.RetentionDays < domain.MinLogdRetentionDays {
+		return errors.New("logd retention days must not be negative")
+	}
+	if opts.ArchiveRetentionDays < domain.MinLogdRetentionDays {
+		return errors.New("logd archive retention days must not be negative")
+	}
+	// A zero percent means "unset"; negative values remain invalid.
+	if opts.DiskWatermarkPercent == 0 {
+		opts.DiskWatermarkPercent = domain.DefaultLogdDiskWatermarkPercent
+	}
+	if opts.DiskWatermarkPercent < domain.MinLogdDiskWatermarkPercent ||
+		opts.DiskWatermarkPercent > domain.MaxLogdDiskWatermarkPercent {
+		return fmt.Errorf(
+			"logd disk watermark percent must be between %d and %d",
+			domain.MinLogdDiskWatermarkPercent,
+			domain.MaxLogdDiskWatermarkPercent,
+		)
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if opts.now == nil {
+		opts.now = time.Now
+	}
+	if opts.diskUsage == nil {
+		opts.diskUsage = DiskUsagePercent
+	}
+	return nil
+}
+
+// SocketPath returns the configured event socket path.
+func (s *Server) SocketPath() string {
+	return s.opts.SocketPath
+}
+
+// Stats returns a race-safe snapshot of sink counters.
+func (s *Server) Stats() Stats {
+	depth, capacity := s.queue.snapshot()
+	return Stats{
+		Datagrams:               s.datagrams.Load(),
+		Bytes:                   s.bytesReceived.Load(),
+		Accepted:                s.accepted.Load(),
+		EmptyDropped:            s.emptyDropped.Load(),
+		MalformedDropped:        s.malformedDropped.Load(),
+		OversizedDropped:        s.oversizedDropped.Load(),
+		QueueFullDropped:        s.queueFullDropped.Load(),
+		QueueDepth:              depth,
+		QueueCapacity:           capacity,
+		Persisted:               s.persisted.Load(),
+		Duplicates:              s.duplicates.Load(),
+		DBErrors:                s.dbErrors.Load(),
+		Archived:                s.archived.Load(),
+		ArchiveErrors:           s.archiveErrors.Load(),
+		ArchiveSkippedWatermark: s.archiveSkippedWatermark.Load(),
+		ArchiveSkippedBackoff:   s.archiveSkippedBackoff.Load(),
+		RetentionDeleted:        s.retentionDeleted.Load(),
+	}
+}
+
+// Serve reads event datagrams until ctx is canceled or Close is called. It
+// starts one queue worker and one retention worker. Read errors caused by
+// shutdown are not reported as failures.
+func (s *Server) Serve(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	started := false
+	s.serveOnce.Do(func() {
+		started = true
+		s.workers.Add(2)
+		go func() {
+			defer s.workers.Done()
+			s.queueWorker()
+		}()
+		go func() {
+			defer s.workers.Done()
+			s.maintenanceWorker()
+		}()
+	})
+	if !started {
+		return errors.New("logd server is already serving")
+	}
+
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = s.Close()
+		case <-s.done:
+		}
+	}()
+
+	readErr := s.readLoop(ctx)
+	closeErr := s.Close()
+	if readErr != nil {
+		return readErr
+	}
+	return closeErr
+}
+
+func (s *Server) readLoop(ctx context.Context) error {
+	// One extra byte lets the reader classify a datagram larger than the
+	// configured maximum instead of silently accepting a truncated prefix.
+	buf := make([]byte, s.opts.MaxDatagramLen+1)
+	decodeOpts := DecodeOptions{
+		StoreRequestSamples:   s.opts.RequestSamples,
+		MaxRequestSampleBytes: s.opts.MaxRequestSampleBytes,
+	}
+	for {
+		n, _, err := s.conn.ReadFromUnix(buf)
+		if err != nil {
+			if s.closed.Load() || ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			if errors.Is(err, syscall.EINTR) {
+				continue
+			}
+			return fmt.Errorf("read logd datagram: %w", err)
+		}
+		if n == 0 {
+			s.emptyDropped.Add(1)
+			continue
+		}
+
+		s.datagrams.Add(1)
+		s.bytesReceived.Add(uint64(n))
+		if n > s.opts.MaxDatagramLen {
+			s.oversizedDropped.Add(1)
+			s.logDrop(&s.lastMalformedLog, "oversized datagram", n)
+			continue
+		}
+
+		event, err := DecodeEvent(buf[:n], decodeOpts)
+		if err != nil {
+			s.malformedDropped.Add(1)
+			s.logDrop(&s.lastMalformedLog, "malformed datagram", err)
+			continue
+		}
+
+		s.accepted.Add(1)
+		if s.queue.push(event) {
+			s.queueFullDropped.Add(1)
+		}
+	}
+}
+
+func (s *Server) queueWorker() {
+	for {
+		event, ok := s.queue.pop()
+		if !ok {
+			return
+		}
+		s.processEvent(event)
+	}
+}
+
+func (s *Server) processEvent(event Event) {
+	ctx, cancel := context.WithTimeout(s.shutdownCtx, operationTimeout)
+	defer cancel()
+
+	if s.store != nil {
+		inserted, err := s.store.insert(ctx, event)
+		if err != nil {
+			s.dbErrors.Add(1)
+			s.logSinkError(&s.lastDBLog, "persist event", err)
+		} else if !inserted {
+			// The event ID is already present; do not append a second
+			// archive line for a replay.
+			s.duplicates.Add(1)
+			return
+		} else {
+			s.persisted.Add(1)
+		}
+	}
+
+	if s.archive == nil {
+		return
+	}
+	if !s.archiveAllowed(ctx) {
+		return
+	}
+	if _, err := s.archive.append(event); err != nil {
+		s.archiveErrors.Add(1)
+		s.archiveBlockedTill = s.opts.now().Add(archiveFailureBackoff)
+		s.logSinkError(&s.lastArchiveLog, "archive event", err)
+		return
+	}
+	s.archived.Add(1)
+}
+
+func (s *Server) archiveAllowed(ctx context.Context) bool {
+	if err := ctx.Err(); err != nil {
+		return false
+	}
+	now := s.opts.now()
+	if now.Before(s.archiveBlockedTill) {
+		s.archiveSkippedBackoff.Add(1)
+		return false
+	}
+
+	if now.Sub(s.diskCheckedAt) >= diskUsageCheckInterval {
+		s.diskCheckedAt = now
+		usage, err := s.opts.diskUsage(s.opts.ArchiveDir)
+		if err != nil {
+			// A stat failure must not stop SQLite persistence or crash logd.
+			s.diskBlocked = false
+			s.logSinkError(&s.lastArchiveLog, "inspect archive disk", err)
+		} else {
+			s.diskBlocked = diskWatermarkExceeded(usage, s.opts.DiskWatermarkPercent)
+		}
+	}
+	if s.diskBlocked {
+		s.archiveSkippedWatermark.Add(1)
+		return false
+	}
+	return true
+}
+
+func (s *Server) maintenanceWorker() {
+	s.runRetention()
+	ticker := time.NewTicker(retentionInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-ticker.C:
+			s.runRetention()
+		}
+	}
+}
+
+func (s *Server) runRetention() {
+	now := s.opts.now()
+	ctx, cancel := context.WithTimeout(s.shutdownCtx, operationTimeout)
+	defer cancel()
+
+	if s.store != nil && s.opts.RetentionDays > 0 {
+		cutoff := now.AddDate(0, 0, -s.opts.RetentionDays)
+		removed, err := s.store.deleteOlderThan(ctx, cutoff)
+		if err != nil {
+			s.logSinkError(&s.lastDBLog, "prune event database", err)
+		} else {
+			s.retentionDeleted.Add(uint64(removed))
+		}
+	}
+	if s.archive != nil && s.opts.ArchiveRetentionDays > 0 {
+		cutoff := now.AddDate(0, 0, -s.opts.ArchiveRetentionDays)
+		removed, err := s.archive.pruneBefore(cutoff)
+		if err != nil {
+			s.logSinkError(&s.lastArchiveLog, "prune archive", err)
+		} else {
+			s.retentionDeleted.Add(uint64(removed))
+		}
+	}
+}
+
+// Close stops accepting datagrams, drains the bounded queue with a timeout,
+// closes SQLite, and removes the socket path. It is safe to call more than
+// once and concurrently with Serve.
+func (s *Server) Close() error {
+	s.closeOnce.Do(func() {
+		s.closed.Store(true)
+		var errs []error
+
+		if s.conn != nil {
+			if err := s.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				errs = append(errs, fmt.Errorf("close logd socket: %w", err))
+			}
+		}
+		if err := os.Remove(s.opts.SocketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("remove logd socket: %w", err))
+		}
+		if s.queue != nil {
+			s.queue.close()
+		}
+		close(s.done)
+
+		waitDone := make(chan struct{})
+		go func() {
+			s.workers.Wait()
+			close(waitDone)
+		}()
+		select {
+		case <-waitDone:
+		case <-time.After(shutdownGrace):
+			s.shutdownCancel()
+			select {
+			case <-waitDone:
+			case <-time.After(operationTimeout):
+				errs = append(errs, errors.New("timed out draining logd queue"))
+			}
+		}
+		s.shutdownCancel()
+
+		if err := s.store.close(); err != nil {
+			errs = append(errs, fmt.Errorf("close event database: %w", err))
+		}
+		s.closeErr = errors.Join(errs...)
+	})
+	return s.closeErr
+}
+
+func (s *Server) logDrop(last *atomic.Int64, reason string, detail any) {
+	s.throttledWarn(
+		last,
+		dropLogInterval,
+		"dropped event datagram",
+		"reason",
+		reason,
+		"detail",
+		detail,
+	)
+}
+
+func (s *Server) logSinkError(last *atomic.Int64, operation string, err error) {
+	s.throttledWarn(last, sinkErrorLogInterval, operation, "error", err)
+}
+
+// throttledWarn logs at most once per interval, sharing the throttle state
+// tracked by last. Callers supply the interval and structured log arguments.
+func (s *Server) throttledWarn(
+	last *atomic.Int64,
+	interval time.Duration,
+	msg string,
+	args ...any,
+) {
+	now := s.opts.now().UnixNano()
+	previous := last.Load()
+	if now-previous < int64(interval) {
+		return
+	}
+	if !last.CompareAndSwap(previous, now) {
+		return
+	}
+	s.logger.Warn(msg, args...)
+}

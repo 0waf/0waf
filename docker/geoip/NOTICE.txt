@@ -1,0 +1,15 @@
+0waf embedded GeoIP database notice
+===================================
+
+IP Geolocation by DB-IP (https://db-ip.com)
+
+Database: dbip-country.mmdb
+Version: DB-IP Lite 2026-12-11 (ip-location-db release latest; MMDB build_epoch 1796987750)
+Source: https://github.com/sapics/ip-location-db/releases/download/latest/dbip-country.mmdb
+SHA-256: 90870db29d500078c1ae3691160f538bbeab329208c97dc9c0de8d43550ef01d
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+The database is downloaded during the image build and verified against the
+pinned SHA-256 in docker/Dockerfile. This notice must be retained when
+distributing the appliance image.

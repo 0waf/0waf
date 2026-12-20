@@ -1,0 +1,20 @@
+# Minimal Prometheus scrape example for the NGINX WAF module metrics endpoint.
+#
+# /__waf/metrics is loopback-only (allow 127.0.0.1 / ::1, deny all), so run
+# Prometheus on the same host or scrape through a protected local proxy.
+#
+# 127.0.0.1:18080 is a placeholder loopback port: replace it with the NGINX
+# status_listen address and port that serves /__waf/metrics. Do not reuse
+# the example control-plane port (127.0.0.1:8443) for NGINX. No remote target
+# is configured by default.
+
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: waf-nginx
+    scheme: http
+    metrics_path: /__waf/metrics
+    static_configs:
+      - targets:
+          - 127.0.0.1:18080

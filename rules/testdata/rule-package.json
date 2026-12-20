@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "id": "test.rule.cmd.exec",
+      "family": "cmd_injection",
+      "confidence": "high",
+      "matcher": "regex",
+      "patterns": ["(?:;|&&)\\s*(?:id|whoami)(?:\\s|$|;)"],
+      "requires": null,
+      "keys": ["cmd", "exec"],
+      "fields": ["query", "form_pair"],
+      "default_enabled": false
+    },
+    {
+      "id": "test.rule.code.exec",
+      "family": "code_injection",
+      "confidence": "high",
+      "matcher": "regex",
+      "patterns": ["(?i)(?:eval|exec)\\s*\\("],
+      "requires": "(?i)(?:php|python|node)",
+      "keys": [],
+      "fields": ["query", "body"],
+      "default_enabled": true
+    },
+    {
+      "id": "test.rule.scanner.ua",
+      "family": "scanner",
+      "confidence": "medium",
+      "matcher": "literal_insensitive",
+      "patterns": ["testscanner"],
+      "requires": null,
+      "keys": [],
+      "fields": ["user_agent"],
+      "default_enabled": true
+    },
+    {
+      "id": "test.rule.sqli.regex",
+      "family": "sqli",
+      "confidence": "medium",
+      "matcher": "regex",
+      "patterns": ["(?i)extractvalue\\s*\\("],
+      "requires": "(?i)select",
+      "keys": [],
+      "fields": ["query", "body"],
+      "default_enabled": true
+    },
+    {
+      "id": "test.rule.sqli.union",
+      "family": "sqli",
+      "confidence": "high",
+      "matcher": "literal_insensitive",
+      "patterns": ["union select"],
+      "requires": null,
+      "keys": ["q", "search"],
+      "fields": ["query", "body"],
+      "default_enabled": true
+    },
+    {
+      "id": "test.rule.xss.regex",
+      "family": "xss",
+      "confidence": "low",
+      "matcher": "regex",
+      "patterns": ["javascript\\s*:"],
+      "requires": "(?i)href|src",
+      "keys": ["redirect"],
+      "fields": ["query"],
+      "default_enabled": false
+    },
+    {
+      "id": "test.rule.xss.script",
+      "family": "xss",
+      "confidence": "medium",
+      "matcher": "literal",
+      "patterns": ["<script>"],
+      "requires": null,
+      "keys": [],
+      "fields": ["query", "body"],
+      "default_enabled": true
+    },
+    {
+      "id": "test.rule.xxe.doctype",
+      "family": "xxe",
+      "confidence": "high",
+      "matcher": "regex",
+      "patterns": ["<!DOCTYPE[^>]*\\[\\s*<!ENTITY"],
+      "requires": null,
+      "keys": ["xml"],
+      "fields": ["body"],
+      "default_enabled": true
+    }
+  ]
+}

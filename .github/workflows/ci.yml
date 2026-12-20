@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.12"
+          cache: true
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "12.26.0"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Go test, vet, and build
+        env:
+          GOWORK: "off"
+          GOFLAGS: "-mod=readonly"
+        run: |
+          go test -count=1 ./...
+          go vet ./...
+          go build ./...
+
+      - name: Python harness tests
+        run: python3 -m unittest discover -s tests/e2e -p 'test_*.py'
+
+      - name: Dependency checks
+        run: bash scripts/check-dependencies.sh
+
+      - name: Validate libwaf lock and pinned Dockerfile defaults
+        run: python3 scripts/check-libwaf-lock.py
+
+      - name: Public boundary and link checks
+        run: bash scripts/check-public-boundary.sh
+
+      - name: Install Web dependencies
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: Web tests, typecheck, and build
+        working-directory: web
+        run: |
+          pnpm test
+          pnpm typecheck
+          pnpm build

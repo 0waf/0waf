@@ -1,0 +1,79 @@
+# Example Prometheus alert rules for the WAF NGINX module.
+#
+# Thresholds and windows are starting points, not validated SLOs. Tune them
+# against your traffic baseline. Only documented metric names and labels are
+# used here; never add rule_id, request, or PII
+# labels (for example path, query, client_ip, or request_id).
+
+groups:
+  - name: waf-nginx
+    rules:
+      - alert: WafEngineErrors
+        expr: sum by (site, kind) (increase(waf_engine_errors_total[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+          group: waf_nginx
+        annotations:
+          summary: "WAF engine errors detected"
+          description: "NGINX WAF reported {{ $value }} engine errors over the last 5 minutes (site={{ $labels.site }}, kind={{ $labels.kind }}). Check the NGINX error log, pack/policy state, and site fail mode; fail_closed and internal errors are more severe."
+
+      - alert: WafEngineFailClosed
+        expr: sum by (site) (increase(waf_engine_errors_total{kind="fail_closed"}[5m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+          group: waf_nginx
+        annotations:
+          summary: "WAF fail-closed engine errors on {{ $labels.site }}"
+          description: "The WAF module applied fail-closed behavior for site {{ $labels.site }} ({{ $value }} events over the last 5 minutes). Inspect the NGINX error log and pack/policy state before reloading."
+
+      - alert: WafMetricsOverflow
+        expr: increase(waf_metrics_overflow_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+          group: waf_nginx
+        annotations:
+          summary: "WAF metrics table is overflowing"
+          description: "The fixed WAF metrics shared-memory table dropped {{ $value }} updates over the last 5 minutes. Request verdicts are unaffected; enlarge waf_metrics_zone at a maintenance reload if this persists."
+
+      - alert: WafCCShmFull
+        expr: increase(waf_cc_shm_full_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+          group: waf_nginx
+        annotations:
+          summary: "WAF CC shared-memory store is full"
+          description: "The WAF CC slab store reported {{ $value }} full events over the last 5 minutes. A full slab applies the site fail mode; inspect CC usage and waf_cc_zone sizing."
+
+      - alert: WafBanZoneFull
+        expr: increase(waf_ban_zone_full_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+          group: waf_nginx
+        annotations:
+          summary: "WAF automatic ban table is full"
+          description: "The WAF automatic ban table reported {{ $value }} full entries over the last 5 minutes. Automatic bans fail open and do not block requests; inspect ban usage and enlarge waf_ban_zone if this persists."
+
+      - alert: WafEventDrops
+        expr: sum by (reason) (increase(waf_event_dropped_total[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+          group: waf_nginx
+        annotations:
+          summary: "WAF event datagrams are being dropped"
+          description: "NGINX workers dropped {{ $value }} event datagrams over the last 5 minutes (reason={{ $labels.reason }}). Check wafd logd, /run/waf/events.sock permissions, NGINX worker group membership, and logd queue or disk health."
+
+      - alert: WafBodyOverflow
+        expr: sum by (site, policy) (increase(waf_body_overflow_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: info
+          group: waf_nginx
+        annotations:
+          summary: "WAF body inspection limit exceeded on {{ $labels.site }}"
+          description: "{{ $value }} requests for site {{ $labels.site }} exceeded the body inspection limit over the last 5 minutes (policy={{ $labels.policy }}). Body-overflow enforcement is metadata-only in the current module; review waf_body_stream_limit and the site policy."

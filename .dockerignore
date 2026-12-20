@@ -1,0 +1,14 @@
+.git
+.gitignore
+.docs
+.data
+tests
+coverage
+__pycache__
+*.pyc
+*.log
+*.mmdb
+web/node_modules
+web/dist
+web/.vite
+*.tsbuildinfo

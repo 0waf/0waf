@@ -1,0 +1,220 @@
+export type EventAction = 'allow' | 'block';
+
+export type EventConfidence = 'high' | 'medium' | 'low';
+
+/** Query parameters accepted by `GET /api/v1/events`. */
+export interface EventQuery {
+  site_id?: string;
+  /** Inclusive RFC3339 lower bound. */
+  from?: string;
+  /** Exclusive RFC3339 upper bound. */
+  to?: string;
+  action?: EventAction | string;
+  rule_id?: string;
+  event_type?: string;
+  event_id?: string;
+  /** Lowercase event stage token (max 64 bytes: [a-z0-9_.-]). */
+  stage?: string;
+  /** Lowercase event family token (max 64 bytes: [a-z0-9_.-]). */
+  family?: string;
+  /** IPv4 or IPv6 literal matched against trusted_client_ip. */
+  client_ip?: string;
+  /** Exact request_id (max 128 bytes safe identifier). */
+  request_id?: string;
+  /** Opaque cursor from a previous page's `next_cursor`. */
+  cursor?: string;
+  /** 1–200; the control plane defaults to 50 when omitted. */
+  limit?: number;
+}
+
+/** `GET /api/v1/sites/{site_id}/events` does not accept a site_id query. */
+export type SiteEventQuery = Omit<EventQuery, 'site_id'>;
+
+export interface WafEventHit {
+  rule_id?: string;
+  /** Human-readable rule name resolved by the control plane when available. */
+  rule_name?: string;
+  family?: string;
+  confidence?: EventConfidence | string;
+  field?: string;
+  stage?: string;
+  decode_path?: string[];
+  /** Byte/character offset where the match starts in the decoded field. */
+  offset?: number;
+  /** Bounded, redacted excerpt around the match for operator inspection. */
+  matched_text?: string;
+}
+
+export interface WafEventRequestHeader {
+  name: string;
+  value: string;
+}
+
+/**
+ * Safe request context captured for an event. Sensitive headers such as
+ * Authorization and Cookie are never present; credentials in query/body are
+ * redacted by logd before persistence and are returned already redacted.
+ */
+export interface WafEventRequest {
+  scheme?: string;
+  http_version?: string;
+  method?: string;
+  host?: string;
+  path?: string;
+  query?: string;
+  user_agent?: string;
+  referer?: string;
+  content_type?: string;
+  content_length?: number;
+  client_ip?: string;
+  country?: string;
+  headers?: WafEventRequestHeader[];
+  body_excerpt?: string;
+  body_bytes?: number;
+  body_truncated?: boolean;
+  truncated?: boolean;
+}
+
+/** One schema version 1 event returned by the read-only Go event API. */
+export interface WafEvent {
+  schema_version: number;
+  event_id: string;
+  ts: string;
+  event_type?: string;
+  request_id?: string;
+  site_id: string;
+  exception_id?: string;
+  policy_revision?: number;
+  pack_id?: string;
+  host?: string;
+  method?: string;
+  path?: string;
+  trusted_client_ip?: string;
+  country?: string;
+  action: EventAction | string;
+  would_block?: boolean;
+  status?: number;
+  stage?: string;
+  rule_set?: string;
+  rule_id?: string;
+  family?: string;
+  field?: string;
+  field_offset?: number;
+  confidence?: EventConfidence | string;
+  decode_path?: string[];
+  bytes_inspected?: number;
+  window_seconds?: number;
+  window_hits?: number;
+  body_window_bytes?: number;
+  body_overlap_bytes?: number;
+  body_mode?: string;
+  stream_forward?: boolean;
+  bytes_forwarded_before_block?: number;
+  hits_truncated?: number;
+  hits?: WafEventHit[];
+  decision_reason?: string;
+  /** Structured safe request details captured for this event. */
+  request?: WafEventRequest;
+  /** Optional server-side display name enrichment. */
+  site_name?: string;
+  /** Optional primary rule display name enrichment. */
+  rule_name?: string;
+}
+
+/** One newest-first page of events from `GET /api/v1/events`. */
+export interface EventPage {
+  events: WafEvent[];
+  next_cursor?: string;
+  has_more: boolean;
+}
+
+export interface RuleDisplayFamily {
+  id: string;
+  name: string;
+}
+
+export interface RuleDisplayCommon {
+  id: string;
+  name: string;
+  family: string;
+  family_name: string;
+  description?: string;
+}
+
+export interface RuleDisplayVuln {
+  id: string;
+  name: string;
+  family: string;
+  family_name: string;
+  confidence?: string;
+  matcher?: string;
+  fields?: string[];
+  default_enabled?: boolean;
+  pattern_preview?: string;
+}
+
+/** Read-only rule display metadata returned by `GET /api/v1/rules`. */
+export interface RuleCatalog {
+  common: RuleDisplayCommon[];
+  vuln: RuleDisplayVuln[];
+  families: RuleDisplayFamily[];
+}
+
+export type EventExportFormat = 'csv' | 'jsonl';
+
+/** Bounded export response from `GET /api/v1/events/export`. */
+export interface EventExportResult {
+  format: EventExportFormat;
+  content: string;
+  contentType: string;
+  /** Filename parsed from `Content-Disposition`, or `waf-events.<format>`. */
+  filename: string;
+}
+
+export type EventStatsBucketSize = 'hour' | 'day';
+
+/** Query parameters accepted by `GET /api/v1/events/stats`. */
+export interface EventStatsQuery {
+  /** RFC3339 lower bound; defaults to to-24h. */
+  from?: string;
+  /** RFC3339 exclusive upper bound; defaults to server now. */
+  to?: string;
+  /** UTC bucket size; defaults to hour. */
+  bucket?: EventStatsBucketSize;
+}
+
+export interface EventStatsCount {
+  key: string;
+  count: number;
+}
+
+export interface EventStatsBucket {
+  /** UTC-aligned bucket start (RFC3339). */
+  start: string;
+  total: number;
+  blocked: number;
+  observed: number;
+  allowed: number;
+  would_block: number;
+}
+
+/**
+ * Event-based summary derived from stored WAF events, not total NGINX
+ * traffic. `metric_source` and `notice` make that scope explicit.
+ */
+export interface EventStats {
+  from: string;
+  to: string;
+  bucket: EventStatsBucketSize | string;
+  metric_source?: string;
+  notice?: string;
+  total_events: number;
+  blocked: number;
+  observed: number;
+  allowed: number;
+  would_block: number;
+  by_stage: EventStatsCount[];
+  by_family: EventStatsCount[];
+  top_rules: EventStatsCount[];
+  buckets: EventStatsBucket[];
+}

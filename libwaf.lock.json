@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "platform": "linux/amd64",
+  "images": {
+    "libwaf": {
+      "ref": "0waf/libwaf",
+      "version": "v0.1.0",
+      "digest": "sha256:b0acc7ef8157f6e36108a2ab0c261d88c74bea9c098aafb5671ddc0b166e5afb",
+      "contract_sha256": "3a32bcb62484bedbc61e82e10549524c1ce0f7e87c8cb125e83c452cc028a62b",
+      "git_commit": "77607c773eb658601b309beeef7da88ab89d8e96"
+    },
+    "libwaf_tools": {
+      "ref": "0waf/libwaf-tools",
+      "version": "v0.1.0",
+      "digest": "sha256:6b74d1aa3430e6df863e771bb89c6ebdb92a76ed43ea7fafe65180642fb728be",
+      "contract_sha256": "3b098780dd0e9e2834c335aa238d0aaeca8daf49640817a624a0ae6c04e56f4f",
+      "git_commit": "77607c773eb658601b309beeef7da88ab89d8e96"
+    }
+  }
+}

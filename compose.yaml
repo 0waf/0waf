@@ -1,0 +1,72 @@
+# Single-node WAF appliance for Docker Compose.
+#
+# Quickstart:
+#   docker compose up -d --build
+#
+# Network:
+#   The appliance uses host networking so ports are bound directly on the host
+#   and client source IPs are preserved without Docker bridge port mapping or
+#   remote_ip/trusted-proxy workarounds.
+#   WAF_CONTROL_LISTEN controls the web console/API listen address (default
+#   0.0.0.0:8443). WAF_STATUS_PORT controls the persistent loopback-only
+#   diagnostics port (default 18080) used by the deployer and drift checks;
+#   public HTTP/HTTPS listeners (for example 80/443) are created directly in
+#   the console and bind the host ports immediately without recreating the
+#   container.
+#
+# The image is built separately with
+# `docker build -f docker/Dockerfile -t 0waf:latest .`.
+
+services:
+  waf:
+    image: 0waf:latest
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    network_mode: host
+    environment:
+      WAFD_ADMIN_PASSWORD: "${WAFD_ADMIN_PASSWORD:-}"
+      WAF_CONTROL_PORT: "${WAF_CONTROL_PORT:-8443}"
+      WAF_CONTROL_LISTEN: "${WAF_CONTROL_LISTEN:-}"
+      WAF_STATUS_PORT: "${WAF_STATUS_PORT:-18080}"
+      WAF_COOKIE_SECURE: "${WAF_COOKIE_SECURE:-false}"
+      WAF_LOG_REQUEST_SAMPLES: "${WAF_LOG_REQUEST_SAMPLES:-true}"
+      WAF_NGINX_STATUS_URL: "${WAF_NGINX_STATUS_URL:-}"
+      WAF_GEOIP_DB: "${WAF_GEOIP_DB:-}"
+      WAF_TRUSTED_PROXIES: "${WAF_TRUSTED_PROXIES:-}"
+      # Signed rule feed defaults. All values stay empty unless supplied by the
+      # deployer; no URL, token, or public key is hardcoded here. wafd control
+      # reads these variables directly (they are not written into waf.yaml).
+      # WAF_RULE_FEED_TOKEN is encrypted into SQLite once when no stored token
+      # exists and is never written to disk in plaintext or logged.
+      # WAF_RULE_FEED_INTERVAL
+      # defaults to 24h in wafd when empty and accepts off/1s-168h.
+      # WAF_RULE_FEED_ALLOW_INSECURE only permits loopback HTTP test URLs.
+      WAF_RULE_FEED_URL: "${WAF_RULE_FEED_URL:-}"
+      WAF_RULE_FEED_TOKEN: "${WAF_RULE_FEED_TOKEN:-}"
+      WAF_RULE_FEED_PUBLIC_KEY: "${WAF_RULE_FEED_PUBLIC_KEY:-}"
+      WAF_RULE_FEED_PUBLIC_KEYS: "${WAF_RULE_FEED_PUBLIC_KEYS:-}"
+      WAF_RULE_FEED_KEY_ID: "${WAF_RULE_FEED_KEY_ID:-}"
+      WAF_RULE_FEED_INTERVAL: "${WAF_RULE_FEED_INTERVAL:-}"
+      WAF_RULE_FEED_ALLOW_INSECURE: "${WAF_RULE_FEED_ALLOW_INSECURE:-}"
+    volumes:
+      - waf-etc:/etc/waf
+      - waf-lib:/var/lib/waf
+      - waf-log:/var/log/waf
+      # The image embeds /etc/waf/geoip/ip-country.mmdb (DB-IP Lite) by
+      # default. Set WAF_GEOIP_DB=off to disable GeoIP, or mount a different
+      # MMDB and point WAF_GEOIP_DB at it:
+      # - "${WAF_GEOIP_MOUNT:-./geoip/ip-country.mmdb}:/etc/waf/geoip/ip-country.mmdb:ro"
+    healthcheck:
+      # The entrypoint writes the resolved control health URL to this file so
+      # WAF_CONTROL_LISTEN and WAF_CONTROL_PORT stay in sync with the probe.
+      test: ["CMD-SHELL", "curl -fsS \"$(cat /run/waf/control-health-url)\""]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  waf-etc:
+  waf-lib:
+  waf-log:

@@ -1,0 +1,322 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/0waf/0waf/internal/api"
+	"github.com/0waf/0waf/internal/auth"
+	"github.com/0waf/0waf/internal/buildinfo"
+	"github.com/0waf/0waf/internal/certificate"
+	"github.com/0waf/0waf/internal/config"
+	"github.com/0waf/0waf/internal/deployer"
+	"github.com/0waf/0waf/internal/nginxconf"
+	"github.com/0waf/0waf/internal/store"
+	"github.com/0waf/0waf/internal/webui"
+	"github.com/0waf/0waf/pkg/banadmin"
+	"github.com/0waf/0waf/pkg/wafeval"
+)
+
+type controlCLIOptions struct {
+	configPath string
+	uiDir      string
+}
+
+func parseControlFlags(args []string, stderr io.Writer) (controlCLIOptions, error) {
+	fs := flag.NewFlagSet("control", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var opts controlCLIOptions
+	fs.StringVar(&opts.configPath, "config", "", "path to the shared YAML/JSON config")
+	fs.StringVar(&opts.uiDir, "ui-dir", webui.DefaultDir, "web console static asset directory (empty disables UI serving)")
+	if err := fs.Parse(args); err != nil {
+		return controlCLIOptions{}, err
+	}
+	if fs.NArg() != 0 {
+		return controlCLIOptions{}, fmt.Errorf("control: unexpected arguments: %v", fs.Args())
+	}
+	if opts.configPath == "" {
+		return controlCLIOptions{}, errors.New("control: --config is required")
+	}
+	uiDir, err := webui.ResolveDir(opts.uiDir)
+	if err != nil {
+		return controlCLIOptions{}, fmt.Errorf("control: --ui-dir: %w", err)
+	}
+	opts.uiDir = uiDir
+	return opts, nil
+}
+
+// buildControlHandler wraps the control API with the static web console
+// handler when uiDir is configured. An empty uiDir leaves the API handler
+// untouched. A missing or unusable UI directory only logs a warning so the
+// control API keeps serving.
+func buildControlHandler(
+	apiHandler http.Handler,
+	uiDir string,
+	logger *slog.Logger,
+) (http.Handler, bool) {
+	if uiDir == "" {
+		return apiHandler, false
+	}
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	err := webui.Check(uiDir)
+	uiAvailable := err == nil
+	if !uiAvailable {
+		logger.Warn("web console UI is not available; serving API only",
+			"ui_dir", uiDir,
+			"ui_available", false,
+			"error", err,
+		)
+	}
+	return webui.Wrap(apiHandler, webui.Options{Dir: uiDir, Logger: logger}), uiAvailable
+}
+
+func runControl(args []string, stderr io.Writer) error {
+	opts, err := parseControlFlags(args, stderr)
+	if err != nil {
+		return err
+	}
+
+	cfg, err := config.Load(opts.configPath)
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+
+	ctx, stop := commandContext()
+	defer stop()
+	logger := newLogger(stderr)
+	authOptions, err := buildAuthOptions(cfg.Control.Auth)
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	certificateOptions, err := buildCertificateOptions(cfg)
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	ruleFeedOptions, err := buildRuleFeedOptions(cfg)
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
+	installRoot := cfg.Deployer.ResolveInstallRoot()
+
+	st, err := store.Open(ctx, cfg.Control.Database)
+	if err != nil {
+		return fmt.Errorf("control: open database: %w", err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			logger.Error("close control database", "error", err)
+		}
+	}()
+
+	deployerClient, err := deployer.NewClient(deployer.ClientOptions{
+		SocketPath:                 cfg.Deployer.Socket,
+		ArtifactsRoot:              cfg.Deployer.ArtifactsRoot,
+		InstallRoot:                installRoot,
+		CertificateMaterializeRoot: certificateOptions.MaterializeDir,
+	})
+	if err != nil {
+		return fmt.Errorf("control: configure local deployer client: %w", err)
+	}
+
+	var deployerStatusHTTPClient *http.Client
+	if cfg.Deployer.StatusURL != "" {
+		deployerStatusHTTPClient = deployer.NewStatusHTTPClient()
+	}
+
+	banService, err := banadmin.New(banadmin.Options{
+		Store:      st,
+		SocketPath: cfg.Nginx.BanSocket,
+		StatePath:  cfg.Nginx.BanState,
+		Logger:     logger,
+	})
+	if err != nil {
+		return fmt.Errorf("control: configure ban sync: %w", err)
+	}
+
+	apiService := api.NewAPIWithOptions(st, logger, api.Options{
+		WAFEvalPath: cfg.Control.WAFEval,
+		Apply: api.ApplyOptions{
+			ArtifactsRoot:           cfg.Deployer.ArtifactsRoot,
+			InstallRoot:             installRoot,
+			DiagnosticsStatusPath:   nginxconf.DefaultStatusPath,
+			DiagnosticsStatusListen: cfg.Nginx.StatusListen,
+			NginxRuntime:            cfg.Nginx.Runtime(),
+			Deployer:                deployerClient,
+		},
+		Events: api.EventQueryOptions{
+			Database: cfg.Logd.EventDatabase,
+		},
+		DeployerStatus: api.DeployerStatusOptions{
+			URL:        cfg.Deployer.StatusURL,
+			HTTPClient: deployerStatusHTTPClient,
+		},
+		Auth:         authOptions,
+		Certificates: certificateOptions,
+		Bans:         banService,
+		RuleFeed:     ruleFeedOptions,
+	})
+	if err := apiService.BootstrapRuleFeed(ctx); err != nil {
+		logger.Error(
+			"rule feed environment token could not be stored; continuing without it",
+			"error", err,
+		)
+	}
+	handler, uiAvailable := buildControlHandler(apiService, opts.uiDir, logger)
+	ruleFeedIntervalLabel := "off"
+	if ruleFeedOptions.Interval > 0 {
+		ruleFeedIntervalLabel = ruleFeedOptions.Interval.String()
+	}
+	wafEvalErr := wafeval.Available(cfg.Control.WAFEval)
+	if wafEvalErr != nil {
+		logger.Warn(
+			"waf-eval is unavailable; custom-rule validation and tests will fail",
+			"path", cfg.Control.WAFEval,
+			"error", wafEvalErr,
+		)
+	}
+
+	server := &http.Server{
+		Addr:              cfg.Control.Listen,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		// Apply waits for the bounded local deployer response.
+		WriteTimeout: 60 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+
+	logger.Info("control listening",
+		"service", buildinfo.ServiceName,
+		"version", buildinfo.Version,
+		"listen", cfg.Control.Listen,
+		"database", cfg.Control.Database,
+		"artifacts_root", cfg.Deployer.ArtifactsRoot,
+		"install_root", installRoot,
+		"deployer_socket", cfg.Deployer.Socket,
+		"auth_enabled", authOptions.Enabled,
+		"auth_cookie_secure", authOptions.CookieSecure,
+		"auth_session_ttl_seconds", cfg.Control.Auth.SessionTTLSeconds,
+		"certificates_configured", certificateOptions.MasterKey != nil,
+		"rule_feed_configured", ruleFeedOptions.DefaultURL != "",
+		"rule_feed_public_keys", len(ruleFeedOptions.PublicKeys),
+		"rule_feed_schedule_enabled", ruleFeedOptions.Interval > 0,
+		"rule_feed_interval", ruleFeedIntervalLabel,
+		"rule_feed_allow_insecure", ruleFeedOptions.AllowInsecure,
+		"waf_eval", cfg.Control.WAFEval,
+		"waf_eval_ready", wafEvalErr == nil,
+		"ui_dir", opts.uiDir,
+		"ui_available", uiAvailable,
+	)
+
+	errCh := make(chan error, 1)
+	feedDone := make(chan struct{})
+	go banService.Run(ctx)
+	go func() {
+		apiService.RunRuleFeed(ctx)
+		close(feedDone)
+	}()
+	go func() {
+		errCh <- server.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("control: serve: %w", err)
+	case <-ctx.Done():
+		if banService.Configured() {
+			flushCtx, flushCancel := context.WithTimeout(
+				context.Background(), 3*time.Second,
+			)
+			if err := banService.SnapshotAndPersist(flushCtx); err != nil {
+				logger.Warn("flush ban state on shutdown failed", "error", err)
+			}
+			flushCancel()
+		}
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			_ = server.Close()
+			<-errCh
+			return fmt.Errorf("control: shutdown: %w", err)
+		}
+		select {
+		case <-feedDone:
+		case <-shutdownCtx.Done():
+			logger.Warn("rule feed scheduler did not stop before shutdown timeout")
+		}
+		err := <-errCh
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("control: serve: %w", err)
+		}
+		logger.Info("control stopped")
+		return nil
+	}
+}
+
+// buildCertificateOptions loads the optional certificate master key. An
+// invalid configured key fails startup; an unconfigured key leaves certificate
+// import unavailable while keeping every other control endpoint functional.
+func buildCertificateOptions(cfg config.Config) (api.CertificateOptions, error) {
+	materializeDir := cfg.Control.Certificates.ResolveMaterializeDir(cfg.Deployer.ArtifactsRoot)
+	if cfg.Control.Certificates.MasterKeyFile == "" {
+		return api.CertificateOptions{MaterializeDir: materializeDir}, nil
+	}
+	key, err := certificate.LoadMasterKeyFile(cfg.Control.Certificates.MasterKeyFile)
+	if err != nil {
+		return api.CertificateOptions{}, fmt.Errorf("load certificate master key: %w", err)
+	}
+	return api.CertificateOptions{
+		MasterKey:      key,
+		MaterializeDir: materializeDir,
+	}, nil
+}
+
+// buildAuthOptions resolves the effective admin password hash for the control
+// API. When control.auth.password_hash is empty and auth is enabled, the
+// one-time WAFD_ADMIN_PASSWORD bootstrap value is hashed with Argon2id at
+// startup; the plaintext password and resulting hash are never logged.
+func buildAuthOptions(cfg config.AuthConfig) (api.AuthOptions, error) {
+	if !cfg.Enabled {
+		return api.AuthOptions{Enabled: false}, nil
+	}
+
+	passwordHash := cfg.PasswordHash
+	if passwordHash == "" {
+		password := os.Getenv(config.AdminPasswordEnv)
+		if password == "" {
+			return api.AuthOptions{}, fmt.Errorf(
+				"control.auth.password_hash is empty and %s is not set",
+				config.AdminPasswordEnv,
+			)
+		}
+		hashed, err := auth.HashPassword(password, auth.DefaultParams())
+		if err != nil {
+			return api.AuthOptions{}, fmt.Errorf("hash startup admin password: %w", err)
+		}
+		passwordHash = hashed
+	} else if err := auth.ValidatePasswordHash(passwordHash); err != nil {
+		return api.AuthOptions{}, errors.New("control.auth.password_hash is not a valid Argon2id PHC string")
+	}
+
+	return api.AuthOptions{
+		Enabled:           true,
+		AdminUsername:     cfg.AdminUsername,
+		PasswordHash:      passwordHash,
+		SessionTTL:        time.Duration(cfg.SessionTTLSeconds) * time.Second,
+		CookieSecure:      cfg.CookieSecure,
+		MaxFailedAttempts: cfg.MaxFailedAttempts,
+		LockoutDuration:   time.Duration(cfg.LockoutSeconds) * time.Second,
+	}, nil
+}

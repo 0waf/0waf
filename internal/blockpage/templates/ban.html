@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>访问已被暂时限制</title>
+<style>
+:root{color-scheme:light dark;--bg:#f7f6f8;--card:#fff;--text:#1c1a20;--muted:#665f6b;--line:#e9e3e9;--accent:#d9485f;--accent-soft:#fdecef;--accent-ring:rgba(217,72,95,.16);--shadow:0 24px 64px rgba(28,26,32,.12);}
+@media (prefers-color-scheme:dark){:root{--bg:#150f13;--card:#1e161c;--text:#f4eef2;--muted:#a89ba5;--line:#332830;--accent:#ff8395;--accent-soft:rgba(255,131,149,.14);--accent-ring:rgba(255,131,149,.22);--shadow:0 24px 64px rgba(0,0,0,.42);}}
+*{box-sizing:border-box}
+html,body{min-height:100%}
+body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 50% 0,var(--accent-ring),transparent 46%),var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;line-height:1.65;}
+.card{width:min(540px,100%);padding:40px 36px;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow);}
+.badge{width:64px;height:64px;margin:0 auto 22px;display:grid;place-items:center;border-radius:18px;background:var(--accent-soft);color:var(--accent);}
+.badge svg{width:32px;height:32px;display:block}
+.eyebrow{margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);}
+h1{margin:0 0 14px;font-size:clamp(24px,5vw,30px);line-height:1.3;letter-spacing:-.01em;}
+p{margin:0;color:var(--muted);font-size:15px;}
+.note{margin-top:26px;padding-top:20px;border-top:1px solid var(--line);font-size:13px;}
+@media (max-width:480px){.card{padding:32px 22px;border-radius:16px}.badge{width:56px;height:56px;margin-bottom:18px}}
+</style>
+</head>
+<body>
+<main class="card">
+<div class="badge" aria-hidden="true">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.7 5.7l12.6 12.6"/></svg>
+</div>
+<p class="eyebrow">Access Restricted</p>
+<h1>访问已被暂时限制</h1>
+<p>检测到异常访问行为，当前网络地址已被暂时禁止访问。</p>
+<p class="note">限制到期后会自动恢复；如有疑问，请联系网站管理员。</p>
+</main>
+</body>
+</html>

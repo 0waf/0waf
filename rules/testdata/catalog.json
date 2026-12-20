@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "rule_count": 8,
+  "ruleset_version": "sha256:d950878a38025eb73a7df3d5256f389ae910a5fde728aedce86ac17ad1fd080f",
+  "rules": [
+    {
+      "id": "test.rule.sqli.union",
+      "name": "测试联合查询注入",
+      "family": "sqli",
+      "confidence": "high",
+      "matcher": "literal_insensitive",
+      "patterns": ["union select"],
+      "requires": null,
+      "keys": ["q", "search"],
+      "fields": ["query", "body"],
+      "default_enabled": true
+    },
+    {
+      "id": "test.rule.xss.script",
+      "name": "测试脚本标签注入",
+      "family": "xss",
+      "confidence": "medium",
+      "matcher": "literal",
+      "patterns": ["<script>"],
+      "requires": null,
+      "keys": [],
+      "fields": ["query", "body"],
+      "default_enabled": true
+    },
+    {
+      "id": "test.rule.code.exec",
+      "name": "测试代码执行",
+      "family": "code_injection",
+      "confidence": "high",
+      "matcher": "regex",
+      "patterns": ["(?i)(?:eval|exec)\\s*\\("],
+      "requires": "(?i)(?:php|python|node)",
+      "keys": [],
+      "fields": ["query", "body"],
+      "default_enabled": true
+    },
+    {
+      "id": "test.rule.cmd.exec",
+      "name": "测试命令执行",
+      "family": "cmd_injection",
+      "confidence": "high",
+      "matcher": "regex",
+      "patterns": ["(?:;|&&)\\s*(?:id|whoami)(?:\\s|$|;)"],
+      "requires": null,
+      "keys": ["cmd", "exec"],
+      "fields": ["query", "form_pair"],
+      "default_enabled": false
+    },
+    {
+      "id": "test.rule.sqli.regex",
+      "name": "测试报错注入",
+      "family": "sqli",
+      "confidence": "medium",
+      "matcher": "regex",
+      "patterns": ["(?i)extractvalue\\s*\\("],
+      "requires": "(?i)select",
+      "keys": [],
+      "fields": ["query", "body"],
+      "default_enabled": true
+    },
+    {
+      "id": "test.rule.xss.regex",
+      "name": "测试链接协议注入",
+      "family": "xss",
+      "confidence": "low",
+      "matcher": "regex",
+      "patterns": ["javascript\\s*:"],
+      "requires": "(?i)href|src",
+      "keys": ["redirect"],
+      "fields": ["query"],
+      "default_enabled": false
+    },
+    {
+      "id": "test.rule.scanner.ua",
+      "name": "测试扫描器",
+      "family": "scanner",
+      "confidence": "medium",
+      "matcher": "literal_insensitive",
+      "patterns": ["testscanner"],
+      "requires": null,
+      "keys": [],
+      "fields": ["user_agent"],
+      "default_enabled": true
+    },
+    {
+      "id": "test.rule.xxe.doctype",
+      "name": "测试外部实体",
+      "family": "xxe",
+      "confidence": "high",
+      "matcher": "regex",
+      "patterns": ["<!DOCTYPE[^>]*\\[\\s*<!ENTITY"],
+      "requires": null,
+      "keys": ["xml"],
+      "fields": ["body"],
+      "default_enabled": true
+    }
+  ]
+}

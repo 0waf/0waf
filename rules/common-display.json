@@ -1,0 +1,1169 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "id": "sqli.comment",
+      "family": "sqli",
+      "name": "SQL 注入（注释符探测）",
+      "description": "检测利用 SQL 注释符截断查询或配合引号逃逸的注入。"
+    },
+    {
+      "id": "sqli.command",
+      "family": "sqli",
+      "name": "SQL 注入（命令语句）",
+      "description": "检测通过 SQL 语句执行系统命令或扩展过程调用的特征。"
+    },
+    {
+      "id": "sqli.error",
+      "family": "sqli",
+      "name": "SQL 注入（报错注入）",
+      "description": "检测利用 EXTRACTVALUE、UPDATEXML 等函数触发数据库报错回显的注入。"
+    },
+    {
+      "id": "sqli.file",
+      "family": "sqli",
+      "name": "SQL 注入（文件读写）",
+      "description": "检测 LOAD_FILE、INTO OUTFILE 等通过 SQL 读写服务器文件的特征。"
+    },
+    {
+      "id": "sqli.function",
+      "family": "sqli",
+      "name": "SQL 注入（函数调用）",
+      "description": "检测嵌套函数、IF 表达式或数据库函数构造的注入载荷。"
+    },
+    {
+      "id": "sqli.meta",
+      "family": "sqli",
+      "name": "SQL 注入（元数据探测）",
+      "description": "检测访问 information_schema、系统变量等数据库元数据的探测行为。"
+    },
+    {
+      "id": "sqli.obfusc",
+      "family": "sqli",
+      "name": "SQL 注入（混淆编码）",
+      "description": "检测使用注释、十六进制、CHAR() 拼接等方式混淆的 SQL 注入。"
+    },
+    {
+      "id": "sqli.oracle",
+      "family": "sqli",
+      "name": "SQL 注入（Oracle 特征）",
+      "description": "检测 FROM dual 等 Oracle 数据库特有的 SQL 注入特征。"
+    },
+    {
+      "id": "sqli.order",
+      "family": "sqli",
+      "name": "SQL 注入（ORDER BY 探测）",
+      "description": "检测利用 ORDER BY、注释符或排序子句探测列数与数据的注入。"
+    },
+    {
+      "id": "sqli.predicate",
+      "family": "sqli",
+      "name": "SQL 注入（布尔谓词）",
+      "description": "检测恒真、逻辑运算或 WHERE 谓词构造等布尔盲注特征。"
+    },
+    {
+      "id": "sqli.probe",
+      "family": "sqli",
+      "name": "SQL 注入（探测载荷）",
+      "description": "检测数据库版本、表达式计算等低噪声 SQL 注入探测载荷。"
+    },
+    {
+      "id": "sqli.rlike",
+      "family": "sqli",
+      "name": "SQL 注入（RLIKE 查询）",
+      "description": "检测结合 RLIKE、REGEXP 与 SELECT 的 SQL 注入探测。"
+    },
+    {
+      "id": "sqli.statement",
+      "family": "sqli",
+      "name": "SQL 注入（语句构造）",
+      "description": "检测堆叠语句、内联 SELECT、DROP 或 CASE 等完整 SQL 语句特征。"
+    },
+    {
+      "id": "sqli.tautology",
+      "family": "sqli",
+      "name": "SQL 注入（恒真条件）",
+      "description": "检测通过恒真比较或闭合引号逃逸原查询条件的注入。"
+    },
+    {
+      "id": "sqli.time",
+      "family": "sqli",
+      "name": "SQL 注入（时间盲注）",
+      "description": "检测通过 SLEEP、BENCHMARK、PG_SLEEP 等延时函数推断数据的注入。"
+    },
+    {
+      "id": "sqli.union",
+      "family": "sqli",
+      "name": "SQL 注入（UNION 查询）",
+      "description": "检测利用 UNION SELECT 合并查询读取数据或探测列数的 SQL 注入。"
+    },
+    {
+      "id": "xss.css-expression",
+      "family": "xss",
+      "name": "跨站脚本（CSS 表达式）",
+      "description": "检测利用 CSS expression() 等旧式样式执行脚本的特征。"
+    },
+    {
+      "id": "xss.data-svg-script",
+      "family": "xss",
+      "name": "跨站脚本（SVG 数据脚本）",
+      "description": "检测借助 data:image/svg+xml 内嵌脚本执行的 XSS 载荷。"
+    },
+    {
+      "id": "xss.delimited-sink",
+      "family": "xss",
+      "name": "跨站脚本（分隔符危险函数）",
+      "description": "检测被引号或分隔符包裹的危险脚本函数调用。"
+    },
+    {
+      "id": "xss.dom-chain",
+      "family": "xss",
+      "name": "跨站脚本（DOM 利用链）",
+      "description": "检测通过 DOM 接收器与属性链操作注入脚本的特征。"
+    },
+    {
+      "id": "xss.dom-write",
+      "family": "xss",
+      "name": "跨站脚本（DOM 写入）",
+      "description": "检测 document.write 等 DOM 写入接口触发脚本执行的特征。"
+    },
+    {
+      "id": "xss.entity-call",
+      "family": "xss",
+      "name": "跨站脚本（实体编码函数调用）",
+      "description": "检测经 HTML 实体编码的 JavaScript 危险函数调用。"
+    },
+    {
+      "id": "xss.entity-scheme",
+      "family": "xss",
+      "name": "跨站脚本（实体编码协议）",
+      "description": "检测使用 HTML 实体编码隐藏的危险协议 XSS 载荷。"
+    },
+    {
+      "id": "xss.handler+sink",
+      "family": "xss",
+      "name": "跨站脚本（事件处理器与危险函数）",
+      "description": "检测事件处理器中调用 alert、eval 等危险函数的脚本片段。"
+    },
+    {
+      "id": "xss.handler-markup",
+      "family": "xss",
+      "name": "跨站脚本（事件处理器标记）",
+      "description": "检测 HTML 标记内注入 on* 事件处理器的 XSS 特征。"
+    },
+    {
+      "id": "xss.js-gadget-sink",
+      "family": "xss",
+      "name": "跨站脚本（JavaScript 利用链）",
+      "description": "检测依赖浏览器 JavaScript 利用链触发代码执行的特征。"
+    },
+    {
+      "id": "xss.js.base64",
+      "family": "xss",
+      "name": "跨站脚本（Base64 脚本）",
+      "description": "检测经 Base64 编码隐藏的 JavaScript XSS 载荷。"
+    },
+    {
+      "id": "xss.js.bracket-call",
+      "family": "xss",
+      "name": "跨站脚本（方括号函数调用）",
+      "description": "检测通过 window['alert'] 等方括号属性访问调用危险函数的载荷。"
+    },
+    {
+      "id": "xss.js.jsfuck",
+      "family": "xss",
+      "name": "跨站脚本（JSFuck 混淆）",
+      "description": "检测使用 JSFuck 风格字符组合构造的混淆脚本载荷。"
+    },
+    {
+      "id": "xss.markup.base64",
+      "family": "xss",
+      "name": "跨站脚本（Base64 标记）",
+      "description": "检测经 Base64 编码隐藏的 HTML 标记型 XSS 载荷。"
+    },
+    {
+      "id": "xss.meta-refresh",
+      "family": "xss",
+      "name": "跨站脚本（Meta 刷新跳转）",
+      "description": "检测通过 meta refresh 跳转到危险脚本协议的 XSS 载荷。"
+    },
+    {
+      "id": "xss.obfuscated-script",
+      "family": "xss",
+      "name": "跨站脚本（混淆脚本）",
+      "description": "检测大小写、空白或字符编码混淆的脚本标签与载荷。"
+    },
+    {
+      "id": "xss.php-code-sink",
+      "family": "xss",
+      "name": "跨站脚本（PHP 代码输出）",
+      "description": "检测在脚本上下文中注入 PHP 代码输出片段的特征。"
+    },
+    {
+      "id": "xss.scheme",
+      "family": "xss",
+      "name": "跨站脚本（危险协议）",
+      "description": "检测 javascript:、data: 等危险 URL 协议触发的 XSS。"
+    },
+    {
+      "id": "xss.script-body",
+      "family": "xss",
+      "name": "跨站脚本（脚本内容）",
+      "description": "检测 <script> 标签或可执行脚本内容中的 XSS 载荷。"
+    },
+    {
+      "id": "xss.script-markup",
+      "family": "xss",
+      "name": "跨站脚本（脚本标签标记）",
+      "description": "检测标记中注入脚本标签的 XSS 特征。"
+    },
+    {
+      "id": "xss.sink",
+      "family": "xss",
+      "name": "跨站脚本（危险函数调用）",
+      "description": "检测 alert、eval 等危险 JavaScript 函数调用等 XSS 特征。"
+    },
+    {
+      "id": "xss.tag+handler",
+      "family": "xss",
+      "name": "跨站脚本（标签与事件处理器）",
+      "description": "检测 HTML 标签中内联事件处理器触发脚本执行的 XSS 载荷。"
+    },
+    {
+      "id": "xss.tag+sink",
+      "family": "xss",
+      "name": "跨站脚本（标签与危险函数）",
+      "description": "检测 HTML 标签与 JavaScript 危险执行函数同时出现的 XSS 载荷。"
+    },
+    {
+      "id": "xss.xxe",
+      "family": "xss",
+      "name": "跨站脚本（外部实体标记）",
+      "description": "检测在 HTML 上下文中注入 DOCTYPE 或实体声明的载荷。"
+    },
+    {
+      "id": "trav.bare-parent",
+      "family": "path_traversal",
+      "name": "路径遍历（独立上级路径）",
+      "description": "检测请求中仅包含 ../ 或 ..\\ 的上级目录访问。"
+    },
+    {
+      "id": "trav.base64-path",
+      "family": "path_traversal",
+      "name": "路径遍历（Base64 路径）",
+      "description": "检测经 Base64 编码的敏感文件路径穿越载荷。"
+    },
+    {
+      "id": "trav.body-path",
+      "family": "path_traversal",
+      "name": "路径遍历（请求体路径）",
+      "description": "检测请求体参数中构造的服务器文件路径访问行为。"
+    },
+    {
+      "id": "trav.encoded",
+      "family": "path_traversal",
+      "name": "路径遍历（编码穿越）",
+      "description": "检测 URL 编码或双重编码的 ../ 目录穿越序列。"
+    },
+    {
+      "id": "trav.file-uri",
+      "family": "path_traversal",
+      "name": "路径遍历（文件 URI）",
+      "description": "检测 file:// 协议 URI 形式的本地文件访问。"
+    },
+    {
+      "id": "trav.parent-dir",
+      "family": "path_traversal",
+      "name": "路径遍历（上级目录）",
+      "description": "检测多个上级目录跳转或连续 ../ 构成的路径穿越。"
+    },
+    {
+      "id": "trav.php-filter",
+      "family": "file_include",
+      "name": "文件包含（PHP Filter）",
+      "description": "检测利用 php://filter 等 PHP 包装器读取源码或执行文件包含。"
+    },
+    {
+      "id": "trav.semicolon",
+      "family": "path_traversal",
+      "name": "路径遍历（分号绕过）",
+      "description": "检测利用 ..;/ 等分号拼接绕过路径规范化的穿越载荷。"
+    },
+    {
+      "id": "trav.sensitive-file",
+      "family": "path_traversal",
+      "name": "路径遍历（敏感文件）",
+      "description": "检测读取 /etc/passwd、Web 配置等敏感系统文件的尝试。"
+    },
+    {
+      "id": "trav.ssi-include",
+      "family": "file_include",
+      "name": "文件包含（SSI 包含）",
+      "description": "检测 Server-Side Includes 包含读取本地文件的指令。"
+    },
+    {
+      "id": "trav.template-include",
+      "family": "file_include",
+      "name": "文件包含（模板包含）",
+      "description": "检测模板引擎包含或读取外部模板文件的载荷。"
+    },
+    {
+      "id": "trav.uri-scheme",
+      "family": "path_traversal",
+      "name": "路径遍历（危险 URI 协议）",
+      "description": "检测通过危险 URI 协议访问本地资源的路径遍历载荷。"
+    },
+    {
+      "id": "trav.windows-walk",
+      "family": "path_traversal",
+      "name": "路径遍历（Windows 路径）",
+      "description": "检测 Windows 盘符、反斜杠或系统目录穿越特征。"
+    },
+    {
+      "id": "ci.asp-directive",
+      "family": "code_injection",
+      "name": "代码注入（ASP 指令）",
+      "description": "检测 ASP 指令或服务端脚本标签注入。"
+    },
+    {
+      "id": "ci.asp-exec",
+      "family": "code_injection",
+      "name": "代码注入（ASP 执行）",
+      "description": "检测 ASP 中执行系统命令或脚本的代码特征。"
+    },
+    {
+      "id": "ci.groovy-string-execute",
+      "family": "code_injection",
+      "name": "代码注入（Groovy 执行字符串）",
+      "description": "检测 Groovy 动态执行字符串代码的特征。"
+    },
+    {
+      "id": "ci.java-bcel",
+      "family": "code_injection",
+      "name": "代码注入（Java BCEL）",
+      "description": "检测 $$BCEL$$ 编码字节码加载的 Java 代码注入。"
+    },
+    {
+      "id": "ci.js-child-process",
+      "family": "code_injection",
+      "name": "代码注入（Node 子进程）",
+      "description": "检测 Node.js child_process 或 require.main 调用子进程的特征。"
+    },
+    {
+      "id": "ci.js-constructor",
+      "family": "code_injection",
+      "name": "代码注入（JS Function 构造）",
+      "description": "检测 JavaScript 通过构造函数动态生成并执行代码的特征。"
+    },
+    {
+      "id": "ci.js-function-string",
+      "family": "code_injection",
+      "name": "代码注入（JS 函数字符串）",
+      "description": "检测将字符串传入 Function 构造器执行的代码注入。"
+    },
+    {
+      "id": "ci.js-timer-string",
+      "family": "code_injection",
+      "name": "代码注入（JS 定时器字符串）",
+      "description": "检测 setTimeout、setInterval 执行字符串代码的注入特征。"
+    },
+    {
+      "id": "ci.jsp-directive",
+      "family": "code_injection",
+      "name": "代码注入（JSP 指令）",
+      "description": "检测 JSP 指令标签注入服务端脚本的背景。"
+    },
+    {
+      "id": "ci.jsp-el",
+      "family": "code_injection",
+      "name": "代码注入（JSP EL 表达式）",
+      "description": "检测 JSP EL 表达式执行任意 Java 方法或属性的特征。"
+    },
+    {
+      "id": "ci.jsp-tag",
+      "family": "code_injection",
+      "name": "代码注入（JSP 标签）",
+      "description": "检测 JSP 脚本标签或表达式标签中的代码注入。"
+    },
+    {
+      "id": "ci.lua-execute",
+      "family": "code_injection",
+      "name": "代码注入（Lua 执行）",
+      "description": "检测 Lua 中 loadstring、dofile 等动态执行代码的特征。"
+    },
+    {
+      "id": "ci.nexus-el",
+      "family": "code_injection",
+      "name": "代码注入（Nexus EL 表达式）",
+      "description": "检测 Nexus Repository Manager 表达式注入执行代码的特征。"
+    },
+    {
+      "id": "ci.php-assert",
+      "family": "code_injection",
+      "name": "代码注入（PHP assert）",
+      "description": "检测 assert 执行用户输入或解码数据的代码注入。"
+    },
+    {
+      "id": "ci.php-command-sink",
+      "family": "code_injection",
+      "name": "代码注入（PHP 命令函数）",
+      "description": "检测 system、exec、shell_exec 等 PHP 命令执行函数的调用。"
+    },
+    {
+      "id": "ci.php-create-function",
+      "family": "code_injection",
+      "name": "代码注入（PHP create_function）",
+      "description": "检测 create_function 动态创建并执行 PHP 代码的特征。"
+    },
+    {
+      "id": "ci.php-eval-input",
+      "family": "code_injection",
+      "name": "代码注入（PHP eval 输入）",
+      "description": "检测 eval 直接执行用户输入参数的 PHP 代码注入。"
+    },
+    {
+      "id": "ci.php-eval-string",
+      "family": "code_injection",
+      "name": "代码注入（PHP eval 字符串）",
+      "description": "检测 eval 执行字符串常量的 PHP 动态代码特征。"
+    },
+    {
+      "id": "ci.php-phpinfo",
+      "family": "code_injection",
+      "name": "代码注入（PHP 信息探测）",
+      "description": "检测调用 phpinfo() 获取环境信息的探测行为。"
+    },
+    {
+      "id": "ci.php-preg-replace-e",
+      "family": "code_injection",
+      "name": "代码注入（PHP preg_replace /e）",
+      "description": "检测 preg_replace 使用 /e 修饰符执行代码的旧式漏洞特征。"
+    },
+    {
+      "id": "ci.php-superglobal",
+      "family": "code_injection",
+      "name": "代码注入（PHP 超全局变量）",
+      "description": "检测直接读取 $_GET、$_POST 等超全局变量的 PHP 代码片段。"
+    },
+    {
+      "id": "ci.php-tag",
+      "family": "code_injection",
+      "name": "代码注入（PHP 标签）",
+      "description": "检测 PHP 起止标签等可能执行服务端脚本的代码特征。"
+    },
+    {
+      "id": "ci.php-variable-function",
+      "family": "code_injection",
+      "name": "代码注入（PHP 变量函数）",
+      "description": "检测通过变量函数动态调用 PHP 函数的代码特征。"
+    },
+    {
+      "id": "ci.ssi-echo",
+      "family": "code_injection",
+      "name": "代码注入（SSI 指令）",
+      "description": "检测 SSI echo 或 exec 指令注入的代码执行特征。"
+    },
+    {
+      "id": "rce.cmd.bash",
+      "family": "cmd_injection",
+      "name": "命令注入（bash Shell）",
+      "description": "检测在命令上下文中调用 bash shell 的特征。"
+    },
+    {
+      "id": "rce.cmd.cat",
+      "family": "cmd_injection",
+      "name": "命令注入（cat 读取文件）",
+      "description": "检测利用 cat 命令读取服务器文件的命令注入。"
+    },
+    {
+      "id": "rce.cmd.chmod",
+      "family": "cmd_injection",
+      "name": "命令注入（chmod 修改权限）",
+      "description": "检测利用 chmod 命令修改文件权限的命令注入。"
+    },
+    {
+      "id": "rce.cmd.chown",
+      "family": "cmd_injection",
+      "name": "命令注入（chown 修改属主）",
+      "description": "检测利用 chown 命令修改文件属主的命令注入。"
+    },
+    {
+      "id": "rce.cmd.crontab",
+      "family": "cmd_injection",
+      "name": "命令注入（crontab 计划任务）",
+      "description": "检测利用 crontab 命令植入计划任务的命令注入。"
+    },
+    {
+      "id": "rce.cmd.curl",
+      "family": "cmd_injection",
+      "name": "命令注入（curl 下载）",
+      "description": "检测利用 curl 命令下载远程资源的命令注入。"
+    },
+    {
+      "id": "rce.cmd.echo",
+      "family": "cmd_injection",
+      "name": "命令注入（echo 输出）",
+      "description": "检测利用 echo 命令写入内容或拼接载荷的命令注入。"
+    },
+    {
+      "id": "rce.cmd.empty-quote",
+      "family": "cmd_injection",
+      "name": "命令注入（空引号绕过）",
+      "description": "检测利用空引号拆解关键字绕过检测的命令注入。"
+    },
+    {
+      "id": "rce.cmd.exec",
+      "family": "cmd_injection",
+      "name": "命令注入（exec 执行）",
+      "description": "检测在命令上下文中调用 exec 执行外部程序的特征。"
+    },
+    {
+      "id": "rce.cmd.f5-utilcmd",
+      "family": "cmd_injection",
+      "name": "命令注入（F5 utilcmd）",
+      "description": "检测 F5 BIG-IP 利用 utilcmd 参数执行系统命令的特征。"
+    },
+    {
+      "id": "rce.cmd.find",
+      "family": "cmd_injection",
+      "name": "命令注入（find 查找）",
+      "description": "检测利用 find 命令搜索或执行文件的命令注入。"
+    },
+    {
+      "id": "rce.cmd.id",
+      "family": "cmd_injection",
+      "name": "命令注入（id 查询）",
+      "description": "检测利用 id 命令探测当前用户身份的命令注入。"
+    },
+    {
+      "id": "rce.cmd.ifconfig",
+      "family": "cmd_injection",
+      "name": "命令注入（ifconfig 网络信息）",
+      "description": "检测利用 ifconfig 命令收集网络接口信息的命令注入。"
+    },
+    {
+      "id": "rce.cmd.java",
+      "family": "cmd_injection",
+      "name": "命令注入（java 执行）",
+      "description": "检测在命令上下文中调用 java 执行程序的特征。"
+    },
+    {
+      "id": "rce.cmd.ls",
+      "family": "cmd_injection",
+      "name": "命令注入（ls 列目录）",
+      "description": "检测利用 ls 命令枚举服务器目录的命令注入。"
+    },
+    {
+      "id": "rce.cmd.lsof",
+      "family": "cmd_injection",
+      "name": "命令注入（lsof 进程端口）",
+      "description": "检测利用 lsof 命令查看进程与端口的命令注入。"
+    },
+    {
+      "id": "rce.cmd.mkdir",
+      "family": "cmd_injection",
+      "name": "命令注入（mkdir 创建目录）",
+      "description": "检测利用 mkdir 命令创建目录的命令注入。"
+    },
+    {
+      "id": "rce.cmd.mount",
+      "family": "cmd_injection",
+      "name": "命令注入（mount 挂载）",
+      "description": "检测利用 mount 命令挂载文件系统的命令注入。"
+    },
+    {
+      "id": "rce.cmd.netstat",
+      "family": "cmd_injection",
+      "name": "命令注入（netstat 网络连接）",
+      "description": "检测利用 netstat 命令查看网络连接的命令注入。"
+    },
+    {
+      "id": "rce.cmd.nmap",
+      "family": "cmd_injection",
+      "name": "命令注入（nmap 扫描）",
+      "description": "检测利用 nmap 命令进行网络探测的命令注入。"
+    },
+    {
+      "id": "rce.cmd.nslookup",
+      "family": "cmd_injection",
+      "name": "命令注入（nslookup 解析）",
+      "description": "检测利用 nslookup 命令进行域名解析探测的命令注入。"
+    },
+    {
+      "id": "rce.cmd.option-value",
+      "family": "cmd_injection",
+      "name": "命令注入（选项参数注入）",
+      "description": "检测利用程序选项参数注入命令载荷的特征。"
+    },
+    {
+      "id": "rce.cmd.other",
+      "family": "cmd_injection",
+      "name": "命令注入（其他系统命令）",
+      "description": "检测其他常见 Unix/Windows 系统命令被调用执行的特征。"
+    },
+    {
+      "id": "rce.cmd.perl",
+      "family": "cmd_injection",
+      "name": "命令注入（perl 执行）",
+      "description": "检测在命令上下文中调用 perl 执行代码的特征。"
+    },
+    {
+      "id": "rce.cmd.ping",
+      "family": "cmd_injection",
+      "name": "命令注入（ping 探测）",
+      "description": "检测利用 ping 命令进行网络探测的命令注入。"
+    },
+    {
+      "id": "rce.cmd.printf",
+      "family": "cmd_injection",
+      "name": "命令注入（printf 格式化输出）",
+      "description": "检测利用 printf 命令写入格式化内容的命令注入。"
+    },
+    {
+      "id": "rce.cmd.ps",
+      "family": "cmd_injection",
+      "name": "命令注入（ps 进程枚举）",
+      "description": "检测利用 ps 命令枚举进程信息的命令注入。"
+    },
+    {
+      "id": "rce.cmd.python",
+      "family": "cmd_injection",
+      "name": "命令注入（python 执行）",
+      "description": "检测在命令上下文中调用 python 执行代码的特征。"
+    },
+    {
+      "id": "rce.cmd.redirection",
+      "family": "cmd_injection",
+      "name": "命令注入（重定向执行）",
+      "description": "检测利用输出重定向或输入重定向执行命令的特征。"
+    },
+    {
+      "id": "rce.cmd.rm",
+      "family": "cmd_injection",
+      "name": "命令注入（rm 删除文件）",
+      "description": "检测利用 rm 命令删除服务器文件的命令注入。"
+    },
+    {
+      "id": "rce.cmd.scp",
+      "family": "cmd_injection",
+      "name": "命令注入（scp 传输）",
+      "description": "检测利用 scp 命令传输文件的命令注入。"
+    },
+    {
+      "id": "rce.cmd.sed",
+      "family": "cmd_injection",
+      "name": "命令注入（sed 文本处理）",
+      "description": "检测利用 sed 命令编辑文件或执行表达式的命令注入。"
+    },
+    {
+      "id": "rce.cmd.sh",
+      "family": "cmd_injection",
+      "name": "命令注入（sh Shell）",
+      "description": "检测在命令上下文中调用 sh shell 的特征。"
+    },
+    {
+      "id": "rce.cmd.ssh",
+      "family": "cmd_injection",
+      "name": "命令注入（ssh 远程连接）",
+      "description": "检测利用 ssh 命令建立远程连接的命令注入。"
+    },
+    {
+      "id": "rce.cmd.tar",
+      "family": "cmd_injection",
+      "name": "命令注入（tar 打包）",
+      "description": "检测利用 tar 命令打包或解包文件的命令注入。"
+    },
+    {
+      "id": "rce.cmd.touch",
+      "family": "cmd_injection",
+      "name": "命令注入（touch 创建文件）",
+      "description": "检测利用 touch 命令创建或更新时间戳的命令注入。"
+    },
+    {
+      "id": "rce.cmd.uname",
+      "family": "cmd_injection",
+      "name": "命令注入（uname 系统信息）",
+      "description": "检测利用 uname 命令探测系统内核信息的命令注入。"
+    },
+    {
+      "id": "rce.cmd.unzip",
+      "family": "cmd_injection",
+      "name": "命令注入（unzip 解压）",
+      "description": "检测利用 unzip 命令解压文件的命令注入。"
+    },
+    {
+      "id": "rce.cmd.wget",
+      "family": "cmd_injection",
+      "name": "命令注入（wget 下载）",
+      "description": "检测利用 wget 命令下载远程资源的命令注入。"
+    },
+    {
+      "id": "rce.cmd.whoami",
+      "family": "cmd_injection",
+      "name": "命令注入（whoami 用户信息）",
+      "description": "检测利用 whoami 命令探测当前用户的命令注入。"
+    },
+    {
+      "id": "rce.cmd.xargs",
+      "family": "cmd_injection",
+      "name": "命令注入（xargs 批量执行）",
+      "description": "检测利用 xargs 命令批量构造并执行命令的特征。"
+    },
+    {
+      "id": "rce.cmd.zip",
+      "family": "cmd_injection",
+      "name": "命令注入（zip 压缩）",
+      "description": "检测利用 zip 命令压缩文件的命令注入。"
+    },
+    {
+      "id": "rce.ssi-exec",
+      "family": "cmd_injection",
+      "name": "命令注入（SSI 执行）",
+      "description": "检测 SSI exec 指令执行系统命令的特征。"
+    },
+    {
+      "id": "rce.deser-magic",
+      "family": "code_injection",
+      "name": "远程代码执行（反序列化利用链）",
+      "description": "检测 Java 反序列化利用链中的危险类与魔术方法特征。"
+    },
+    {
+      "id": "rce.exec-call",
+      "family": "code_injection",
+      "name": "远程代码执行（exec 调用）",
+      "description": "检测 .exec( 调用执行外部命令的特征。"
+    },
+    {
+      "id": "rce.freemarker",
+      "family": "code_injection",
+      "name": "远程代码执行（Freemarker 模板）",
+      "description": "检测 Freemarker utility 等模板引擎代码执行特征。"
+    },
+    {
+      "id": "rce.java-forname",
+      "family": "code_injection",
+      "name": "远程代码执行（Java 反射加载）",
+      "description": "检测 Class.forName 等反射加载类的代码执行特征。"
+    },
+    {
+      "id": "rce.java-gadget",
+      "family": "code_injection",
+      "name": "远程代码执行（Java 利用链）",
+      "description": "检测 Java 已知 Gadget 类组合触发代码执行的特征。"
+    },
+    {
+      "id": "rce.java-runtime",
+      "family": "code_injection",
+      "name": "远程代码执行（Java Runtime）",
+      "description": "检测 Java Runtime.getRuntime 调用执行系统命令的特征。"
+    },
+    {
+      "id": "rce.jndi",
+      "family": "code_injection",
+      "name": "远程代码执行（JNDI 注入）",
+      "description": "检测 Log4j 等通过 ${jndi:} 触发远程类加载的漏洞利用。"
+    },
+    {
+      "id": "rce.js-eval-obf",
+      "family": "code_injection",
+      "name": "远程代码执行（JS 混淆 eval）",
+      "description": "检测 eval 执行 Base64、atob 等解码结果的混淆脚本。"
+    },
+    {
+      "id": "rce.ldap-url",
+      "family": "code_injection",
+      "name": "远程代码执行（LDAP 回调）",
+      "description": "检测 LDAP URL 回调结合远程代码执行的利用特征。"
+    },
+    {
+      "id": "rce.node-exec",
+      "family": "code_injection",
+      "name": "远程代码执行（Node 命令执行）",
+      "description": "检测 Node.js child_process 与 execSync 等命令执行特征。"
+    },
+    {
+      "id": "rce.ognl-member",
+      "family": "code_injection",
+      "name": "远程代码执行（OGNL 成员访问）",
+      "description": "检测 OGNL 篡改 #_memberAccess 等成员访问执行代码的特征。"
+    },
+    {
+      "id": "rce.php-b64-decode",
+      "family": "code_injection",
+      "name": "远程代码执行（PHP Base64 解码）",
+      "description": "检测 base64_decode 结果被直接执行的代码特征。"
+    },
+    {
+      "id": "rce.php-callable",
+      "family": "code_injection",
+      "name": "远程代码执行（PHP 动态回调）",
+      "description": "检测 invokeFunction、call_user_func 等动态函数调用的代码执行。"
+    },
+    {
+      "id": "rce.php-create-func",
+      "family": "code_injection",
+      "name": "远程代码执行（PHP create_function）",
+      "description": "检测 PHP create_function 创建并执行匿名函数代码。"
+    },
+    {
+      "id": "rce.php-file-put",
+      "family": "code_injection",
+      "name": "远程代码执行（PHP 写入文件）",
+      "description": "检测 file_put_contents 写入脚本或可执行内容的特征。"
+    },
+    {
+      "id": "rce.php-object",
+      "family": "code_injection",
+      "name": "远程代码执行（PHP 对象注入）",
+      "description": "检测 PHP 反序列化对象或魔术方法利用链的特征。"
+    },
+    {
+      "id": "rce.php-passthru",
+      "family": "code_injection",
+      "name": "远程代码执行（PHP passthru）",
+      "description": "检测 PHP passthru 执行系统命令的特征。"
+    },
+    {
+      "id": "rce.php-shell-exec",
+      "family": "code_injection",
+      "name": "远程代码执行（PHP shell_exec）",
+      "description": "检测 PHP shell_exec 执行系统命令的特征。"
+    },
+    {
+      "id": "rce.popen",
+      "family": "code_injection",
+      "name": "远程代码执行（popen 调用）",
+      "description": "检测 popen( 打开进程管道的命令执行特征。"
+    },
+    {
+      "id": "rce.process-builder",
+      "family": "code_injection",
+      "name": "远程代码执行（Java ProcessBuilder）",
+      "description": "检测 Java ProcessBuilder 启动外部进程的代码特征。"
+    },
+    {
+      "id": "rce.shellshock",
+      "family": "code_injection",
+      "name": "远程代码执行（Shellshock）",
+      "description": "检测 Shellshock 漏洞利用的函数定义注入特征。"
+    },
+    {
+      "id": "rce.spel",
+      "family": "code_injection",
+      "name": "远程代码执行（SpEL 表达式）",
+      "description": "检测 Spring SpEL 表达式调用 Java 类执行代码的特征。"
+    },
+    {
+      "id": "rce.system-call",
+      "family": "code_injection",
+      "name": "远程代码执行（system 调用）",
+      "description": "检测 system( 等命令执行函数调用字符串。"
+    },
+    {
+      "id": "rce.tpl-dede",
+      "family": "code_injection",
+      "name": "远程代码执行（DedeCMS 模板）",
+      "description": "检测 DedeCMS 模板标签注入执行代码的特征。"
+    },
+    {
+      "id": "rce.tpl-drupal",
+      "family": "code_injection",
+      "name": "远程代码执行（Drupal 模板）",
+      "description": "检测 Drupal 模板渲染钩子注入执行代码的特征。"
+    },
+    {
+      "id": "phase3.ser.dotnet",
+      "family": "serialization",
+      "name": "反序列化（.NET 数据流）",
+      "description": "检测 .NET 序列化数据流或 BinaryFormatter 特征。"
+    },
+    {
+      "id": "ser.doc-marker",
+      "family": "serialization",
+      "name": "反序列化（文档标记）",
+      "description": "检测 <sorted-set>、$$BCEL$$ 等反序列化对象标记。"
+    },
+    {
+      "id": "ser.entry-class",
+      "family": "serialization",
+      "name": "反序列化（入口类）",
+      "description": "检测 XMLDecoder、ScriptEngineManager 等反序列化入口类。"
+    },
+    {
+      "id": "ser.ghost-bits",
+      "family": "serialization",
+      "name": "反序列化（Ghost Bits）",
+      "description": "检测利用编码幽灵位绕过过滤的序列化载荷。"
+    },
+    {
+      "id": "ser.hessian",
+      "family": "serialization",
+      "name": "反序列化（Hessian 协议）",
+      "description": "检测二进制 Hessian 序列化协议帧特征。"
+    },
+    {
+      "id": "ser.java-classes",
+      "family": "serialization",
+      "name": "反序列化（Java 危险类）",
+      "description": "检测 Java 反序列化载荷中聚集的危险类名。"
+    },
+    {
+      "id": "ser.java-hex",
+      "family": "serialization",
+      "name": "反序列化（Java 十六进制流）",
+      "description": "检测十六进制编码的 Java 序列化数据流。"
+    },
+    {
+      "id": "ser.java-magic",
+      "family": "serialization",
+      "name": "反序列化（Java 序列化魔数）",
+      "description": "检测 Java 对象序列化流头部魔数 0xACED 等特征。"
+    },
+    {
+      "id": "ser.jdbc",
+      "family": "serialization",
+      "name": "反序列化（JDBC 连接串）",
+      "description": "检测 JDBC 连接串中触发反序列化或本地文件读取的参数。"
+    },
+    {
+      "id": "ser.yonyou",
+      "family": "serialization",
+      "name": "反序列化（用友漏洞）",
+      "description": "检测用友系统反序列化漏洞利用特征。"
+    },
+    {
+      "id": "ssti.encoded-math",
+      "family": "ssti",
+      "name": "服务端模板注入（编码算术探测）",
+      "description": "检测 Base64 解码后的模板算术表达式探测载荷。"
+    },
+    {
+      "id": "ssti.freemarker.api",
+      "family": "ssti",
+      "name": "服务端模板注入（Freemarker API）",
+      "description": "检测 Freemarker 模板通过 ?api 访问 Java API 的注入。"
+    },
+    {
+      "id": "ssti.freemarker.directive",
+      "family": "ssti",
+      "name": "服务端模板注入（Freemarker 指令）",
+      "description": "检测 Freemarker 内置指令构造的模板注入特征。"
+    },
+    {
+      "id": "ssti.freemarker.new",
+      "family": "ssti",
+      "name": "服务端模板注入（Freemarker 实例化）",
+      "description": "检测 Freemarker 模板通过 ?new 实例化任意类的载荷。"
+    },
+    {
+      "id": "ssti.freemarker.read",
+      "family": "ssti",
+      "name": "服务端模板注入（Freemarker 文件读取）",
+      "description": "检测 Freemarker 模板遍历大范围或读取类信息的载荷。"
+    },
+    {
+      "id": "ssti.freemarker.utility",
+      "family": "ssti",
+      "name": "服务端模板注入（Freemarker Utility）",
+      "description": "检测 Freemarker utility 类访问执行任意代码的载荷。"
+    },
+    {
+      "id": "ssti.jinja2.dunder",
+      "family": "ssti",
+      "name": "服务端模板注入（Jinja2 双下划线）",
+      "description": "检测 Jinja2 模板访问 __class__、__mro__ 等双下划线属性。"
+    },
+    {
+      "id": "ssti.jinja2.filter",
+      "family": "ssti",
+      "name": "服务端模板注入（Jinja2 过滤器）",
+      "description": "检测 Jinja2 模板滥用过滤器访问危险对象或函数。"
+    },
+    {
+      "id": "ssti.jinja2.numeric-arithmetic",
+      "family": "ssti",
+      "name": "服务端模板注入（Jinja2 算术探测）",
+      "description": "检测查询串中 Jinja2 算术表达式探测模板求值。"
+    },
+    {
+      "id": "ssti.jinja2.rce",
+      "family": "ssti",
+      "name": "服务端模板注入（Jinja2 RCE）",
+      "description": "检测 Jinja2 模板中通过高危对象链执行命令的载荷。"
+    },
+    {
+      "id": "ssti.jinja2.tokens",
+      "family": "ssti",
+      "name": "服务端模板注入（Jinja2 表达式）",
+      "description": "检测 Jinja2 模板表达式与变量调用等注入特征。"
+    },
+    {
+      "id": "ssti.mixed-parameter",
+      "family": "ssti",
+      "name": "服务端模板注入（URL 参数模板）",
+      "description": "检测 URL 查询参数中混入的模板表达式载荷。"
+    },
+    {
+      "id": "ssti.ognl.class",
+      "family": "ssti",
+      "name": "服务端模板注入（OGNL 类引用）",
+      "description": "检测含 OGNL 类引用与方法调用的模板注入特征。"
+    },
+    {
+      "id": "ssti.ognl.context",
+      "family": "ssti",
+      "name": "服务端模板注入（OGNL 上下文）",
+      "description": "检测 OGNL 表达式访问上下文链执行代码的载荷。"
+    },
+    {
+      "id": "ssti.ognl.member",
+      "family": "ssti",
+      "name": "服务端模板注入（OGNL 成员访问）",
+      "description": "检测 OGNL 表达式访问 #_memberAccess 等成员对象。"
+    },
+    {
+      "id": "ssti.ognl.new",
+      "family": "ssti",
+      "name": "服务端模板注入（OGNL 实例化）",
+      "description": "检测 OGNL 表达式通过 new 创建任意类实例。"
+    },
+    {
+      "id": "ssti.smarty.call",
+      "family": "ssti",
+      "name": "服务端模板注入（Smarty 函数调用）",
+      "description": "检测 Smarty 模板中 system、exec 等函数调用标签。"
+    },
+    {
+      "id": "ssti.smarty.object",
+      "family": "ssti",
+      "name": "服务端模板注入（Smarty 对象）",
+      "description": "检测 Smarty 模板访问 template_object 等对象的注入。"
+    },
+    {
+      "id": "ssti.smarty.write-file",
+      "family": "ssti",
+      "name": "服务端模板注入（Smarty 写文件）",
+      "description": "检测 Smarty 模板通过 writeFile 写入文件的利用链。"
+    },
+    {
+      "id": "ssti.spel.preprocess",
+      "family": "ssti",
+      "name": "服务端模板注入（SpEL 预处理）",
+      "description": "检测 SpEL 双重表达式预处理触发二次求值的载荷。"
+    },
+    {
+      "id": "ssti.spel.type",
+      "family": "ssti",
+      "name": "服务端模板注入（SpEL 类型访问）",
+      "description": "检测 SpEL 表达式通过 T(java.lang...) 访问 Java 类型。"
+    },
+    {
+      "id": "ssti.template-signature",
+      "family": "ssti",
+      "name": "服务端模板注入（模板特征）",
+      "description": "检测请求中的模板语法特征与畸形赋值表达式。"
+    },
+    {
+      "id": "ssti.twig.callback",
+      "family": "ssti",
+      "name": "服务端模板注入（Twig 回调）",
+      "description": "检测 Twig 注册未定义过滤器回调执行代码的载荷。"
+    },
+    {
+      "id": "ssti.twig.env",
+      "family": "ssti",
+      "name": "服务端模板注入（Twig 环境）",
+      "description": "检测 Twig 通过 _self.env 访问内部环境的注入。"
+    },
+    {
+      "id": "ssti.twig.filter",
+      "family": "ssti",
+      "name": "服务端模板注入（Twig 过滤器）",
+      "description": "检测 Twig 过滤器映射到 system、exec 等危险函数。"
+    },
+    {
+      "id": "ssti.velocity.class-tool",
+      "family": "ssti",
+      "name": "服务端模板注入（Velocity 类工具）",
+      "description": "检测 Velocity 模板通过 $class 访问反射方法的注入。"
+    },
+    {
+      "id": "upload.executable-double-extension",
+      "family": "file_upload",
+      "name": "文件上传（双扩展名可执行文件）",
+      "description": "检测 .php.jpg 等双扩展名可执行文件上传绕过特征。"
+    },
+    {
+      "id": "ssrf.authority-userinfo",
+      "family": "ssrf",
+      "name": "服务端请求伪造（URL 用户信息绕过）",
+      "description": "检测 URL authority 中嵌入用户信息绕过主机校验的 SSRF 载荷。"
+    },
+    {
+      "id": "ssrf.private-target",
+      "family": "ssrf",
+      "name": "服务端请求伪造（内网目标）",
+      "description": "检测请求访问私网地址或云元数据地址的 SSRF 行为。"
+    },
+    {
+      "id": "phase3.scanner.backup-source",
+      "family": "scanner",
+      "name": "扫描器（备份文件探测）",
+      "description": "检测请求探测 .bak、.zip 等备份与源码文件的行为。"
+    },
+    {
+      "id": "scanner.coremail-config-dump",
+      "family": "scanner",
+      "name": "扫描器（Coremail 配置泄露探测）",
+      "description": "检测针对 Coremail 配置泄露路径的扫描请求。"
+    },
+    {
+      "id": "scanner.joomla-config-disclosure",
+      "family": "scanner",
+      "name": "扫描器（Joomla 配置泄露探测）",
+      "description": "检测针对 Joomla 配置泄露路径的扫描请求。"
+    },
+    {
+      "id": "scanner.nessus-probe",
+      "family": "scanner",
+      "name": "扫描器（Nessus 探测）",
+      "description": "检测 Nessus 扫描器留下的特征查询参数与请求路径。"
+    },
+    {
+      "id": "scanner.zgrab-user-agent",
+      "family": "scanner",
+      "name": "扫描器（zgrab User-Agent）",
+      "description": "检测 User-Agent 中包含 zgrab/ 的自动化扫描器。"
+    },
+    {
+      "id": "protocol.crlf-header",
+      "family": "protocol",
+      "name": "协议异常（CRLF 头注入）",
+      "description": "检测 URL 解码后包含 CRLF 与伪造请求头的协议注入。"
+    },
+    {
+      "id": "protocol.decoded-control",
+      "family": "protocol",
+      "name": "协议异常（解码控制字符）",
+      "description": "检测 URL 解码后暴露 CR/LF 等控制字符的请求路径。"
+    },
+    {
+      "id": "protocol.target-parser-ambiguity",
+      "family": "protocol",
+      "name": "协议异常（解析歧义）",
+      "description": "检测超长请求目标中利用 |http:// 等构造的解析歧义。"
+    },
+    {
+      "id": "protocol.track-method",
+      "family": "protocol",
+      "name": "协议异常（TRACK 方法）",
+      "description": "检测使用非标准 TRACK 方法的请求。"
+    },
+    {
+      "id": "ldap.filter-breakout",
+      "family": "ldap_injection",
+      "name": "LDAP 注入（过滤器逃逸）",
+      "description": "检测利用 *)( 等字符跳出 LDAP 过滤器的注入载荷。"
+    }
+  ]
+}

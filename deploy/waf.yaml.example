@@ -1,0 +1,154 @@
+# Example strict wafd configuration reference for the Docker appliance.
+# The container entrypoint generates /etc/waf/waf.yaml from environment
+# variables; this file documents and validates the complete schema.
+#
+# The loader in internal/config/config.go is strict: unknown keys are rejected,
+# and multiple YAML documents are not supported. Keep future session/TLS fields
+# commented out until internal/config actually implements them.
+
+control:
+  # Keep the control plane on loopback or a management-only interface.
+  listen: 127.0.0.1:8443
+  database: /var/lib/waf/control.db
+  # C waf-eval binary used to validate custom vulnerability rules and to run
+  # online custom-rule tests. The appliance image embeds it at this path.
+  waf_eval: /usr/local/bin/waf-eval
+  # Single-admin authentication. Disabled by default for local development.
+  # When enabled, set a valid Argon2id PHC password_hash (preferred), or
+  # bootstrap it at startup with WAFD_ADMIN_PASSWORD in the Docker container;
+  # use `wafd hash-password` to generate a PHC value offline.
+  # cookie_secure=true requires HTTPS; set it to false only for plain local
+  # HTTP testing.
+  auth:
+    enabled: false
+    admin_username: admin
+    password_hash: ""
+    session_ttl_seconds: 43200
+    cookie_secure: true
+    max_failed_attempts: 5
+    lockout_seconds: 300
+  # Optional encrypted certificate import and materialization.
+  # Leave master_key_file empty to disable certificate import: POST
+  # /api/v1/certificates then fails closed with HTTP 503 while the rest of the
+  # control API remains available.
+  # master_key_file must be an absolute clean path to a regular, non-symlink
+  # file with mode 0400 or 0600 containing a 32-byte key encoded as 64 hex
+  # characters or standard base64. The control service runs as user waf, so
+  # the file must be readable by waf (owner waf:waf). Never commit or log it,
+  # and never place it under /etc/waf/{packs,certs,geoip,nginx}, which
+  # waf-backup.sh --etc-waf-dir captures.
+  # materialize_dir defaults to <deployer.artifacts_root>/certs when empty
+  # (with the deployer.artifacts_root below, /var/lib/waf/artifacts/certs).
+  certificates:
+    master_key_file: ""
+    materialize_dir: ""
+  # Optional signed rule feed defaults. Environment variables
+  # WAF_RULE_FEED_URL, WAF_RULE_FEED_PUBLIC_KEY, WAF_RULE_FEED_PUBLIC_KEYS,
+  # WAF_RULE_FEED_KEY_ID, WAF_RULE_FEED_INTERVAL, and
+  # WAF_RULE_FEED_ALLOW_INSECURE override these values at wafd control startup.
+  # WAF_RULE_FEED_TOKEN is bootstrap-only and must never be stored in this
+  # file. Public builds have no default public key; online verification fails
+  # closed until a key is configured or injected. interval defaults to 24h;
+  # set "off" to disable periodic checks. allow_insecure only permits plain
+  # HTTP for loopback test addresses.
+  rule_feed:
+    url: ""
+    public_key: ""
+    key_id: ""
+    interval: 24h
+    allow_insecure: false
+
+deployer:
+  socket: /run/waf/deployer.sock
+  artifacts_root: /var/lib/waf/artifacts
+  # Local install root for versioned artifacts, active.conf, and deployer-
+  # installed imported certificates under <install_root>/certs/<cert_id>.
+  # Optional absolute clean path; empty defaults to /etc/waf. The
+  # --install-root CLI flag overrides this value when provided.
+  install_root: /etc/waf
+  # Optional loopback-only http/https URL for observed NGINX /__waf/status.
+  # Point it at nginx.status_listen below (default recommendation
+  # http://127.0.0.1:18080/__waf/status), not control.listen. A dedicated
+  # diagnostics listener stays available even before any public listener is
+  # configured. Empty disables read-only drift inspection; when set, the
+  # control plane only reads it and never overwrites NGINX configuration.
+  status_url: http://127.0.0.1:18080/__waf/status
+  # Optional absolute clean path to the dynamic NGINX module
+  # (ngx_http_waf_module.so). When set, the deployer generates and validates
+  # the NGINX main-config wrapper around active.conf. Shape is validated at
+  # config load; file existence, regular-file, and symlink checks happen in
+  # the deployer. The --nginx-module CLI flag overrides this value when
+  # provided.
+  nginx_module: ""
+  # Optional loopback-only http/https URL for the deployer's observed NGINX
+  # /__waf/status reader. Set it to the same dedicated diagnostics endpoint as
+  # status_url; the --nginx-status-url CLI flag overrides this value when
+  # provided.
+  nginx_status_url: http://127.0.0.1:18080/__waf/status
+  # When empty, the deployer allows only its own euid. The service runs as
+  # root, so production must list the numeric UID of the waf user here
+  # (`id -u waf`), for example [993]. Otherwise wafd control (user waf) is
+  # rejected by SO_PEERCRED.
+  allowed_uids: []
+  # Optional primary-GID allowlist applied in addition to allowed_uids.
+  allowed_gids: []
+  max_request_bytes: 65536
+
+logd:
+  socket: /run/waf/events.sock
+  event_database: /var/lib/waf/events.db
+  archive_dir: /var/log/waf/events
+  queue_capacity: 4096
+  request_samples: false
+  max_request_sample_bytes: 8192
+  retention_days: 30
+  archive_retention_days: 180
+  disk_watermark_percent: 90
+
+nginx:
+  # Runtime NGINX directives rendered into the inner active.conf included by
+  # the deployer-managed wrapper. The wrapper is rewritten on every reload, so
+  # configure them here instead of editing nginx.conf manually.
+  # Optional Unix datagram socket for logd event ingestion. Must be an
+  # absolute clean path of at most 107 bytes; empty disables event emission.
+  event_socket: /run/waf/events.sock
+  # Optional CC shared-memory zone. Name and size must either both be set or
+  # both be empty. Name allows [A-Za-z0-9_.-] (1-255 bytes); size is a
+  # canonical NGINX size between 64k and 64m (lowercase k/m or bytes) and must
+  # not collide with the metrics zone name.
+  cc_zone_name: waf_cc
+  cc_zone_size: 16m
+  # Optional ban shared-memory zone, Unix admin socket, and durable snapshot
+  # file. Name and size must either both be set or both be empty; size is
+  # 64k..64m and the name must not collide with the CC or metrics zone.
+  # The socket path must be an absolute clean path of at most 107 bytes.
+  ban_zone_name: waf_ban
+  ban_zone_size: 16m
+  ban_socket: /run/waf/ban.sock
+  ban_state: /run/waf/ban-state.bin
+  # Per-IP ban-hit event throttle in seconds (0 disables throttling).
+  ban_event_interval_seconds: 60
+  # Optional DB-IP Lite Country database path (ip-location-db). Defaults to
+  # the database embedded in the appliance image at
+  # /etc/waf/geoip/ip-country.mmdb; set to "" to disable GeoIP. The NGINX
+  # module validates that the file exists and is readable at nginx -t.
+  geoip_db: /etc/waf/geoip/ip-country.mmdb
+  # Optional trusted proxy IPv4/IPv6 CIDRs, for example
+  # ["10.0.0.0/8", "2001:db8::/32"]. Empty ignores X-Forwarded-For and uses
+  # the connection peer for the trusted client IP. Duplicates after
+  # canonicalization are rejected.
+  trusted_proxies: []
+  # Required loopback-only diagnostics listener rendered as a dedicated server
+  # into every active.conf (config default: 127.0.0.1:18080; explicit empty is
+  # rejected). It serves only /__waf/status and /__waf/metrics; business site
+  # servers use location / for all application paths and never reserve those
+  # diagnostics URLs. It keeps observed-state checks working before the first
+  # public listener exists and cannot overlap any user listener address/port.
+  status_listen: 127.0.0.1:18080
+
+# Future fields are not part of the current strict config schema and would be
+# rejected by config.Load if uncommented:
+#   control.session / control.csrf
+#   control.tls / acme.*
+#   deployer.nginx_binary / deployer.nginx_root
+#   logd.metrics / logd.alerting

@@ -1,0 +1,34 @@
+# Build and runtime artifacts
+/target/
+/build/
+/bin/
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+
+# Frontend
+/web/node_modules/
+/web/dist/
+/web/.vite/
+*.tsbuildinfo
+
+# Local configuration / logs
+opencode.json
+*.log
+.DS_Store
+docker/geoip/*.mmdb
+/.docs/
+
+# Local caches (re-fetchable, never committed)
+/.data/
+
+# Python
+__pycache__/
+*.pyc
+
+# Test and coverage output
+/coverage/
+*.prof
+*.out
