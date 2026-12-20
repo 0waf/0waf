@@ -21,7 +21,9 @@ repository root:
 The script never writes repository artifacts; temporary files live in a
 private temporary directory that is removed on exit. The script does not
 install govulncheck or other tools. Go commands honor the module toolchain
-directive with GOTOOLCHAIN=auto and disable module downloads with GOPROXY=off.
+directive with GOTOOLCHAIN=auto and run standalone with GOFLAGS=-mod=readonly
+so a clean CI checkout can resolve missing modules through the configured Go
+proxy before verification.
 
 Environment:
   WAF_GOVULNCHECK  Optional path to a govulncheck executable. Used when it
@@ -79,7 +81,7 @@ tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/waf-deps.XXXXXX")" \
 run_go() {
     (
         cd "$repo_root" &&
-            env GOWORK=off GOTOOLCHAIN=auto GOPROXY=off GOFLAGS=-mod=readonly \
+            env GOWORK=off GOTOOLCHAIN=auto GOFLAGS=-mod=readonly \
                 go "$@"
     )
 }
@@ -89,7 +91,7 @@ run_go_tool() {
     shift
     (
         cd "$repo_root" &&
-            env GOWORK=off GOTOOLCHAIN=auto GOPROXY=off "$tool" "$@"
+            env GOWORK=off GOTOOLCHAIN=auto "$tool" "$@"
     )
 }
 
