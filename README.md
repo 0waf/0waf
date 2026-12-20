@@ -4,6 +4,8 @@
 
 当前文档对应 **v0.1.0**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.0`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
 
+当前源码分支包含下一次镜像构建才会生效的包装配置改进（NGINX wrapper `client_body_buffer_size 1m` 等）；已发布的 `v0.1.0` 镜像不包含这些改动，需重新构建并发布镜像后生效。
+
 ## 许可与公开边界
 
 - 本仓库（`0waf`）的源码与文档采用 [Apache License 2.0](LICENSE)。

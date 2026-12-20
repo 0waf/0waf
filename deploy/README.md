@@ -130,6 +130,8 @@ wafd logd (waf)
 6. 启动 `logd`、NGINX、`deployer`、`control` 并等待就绪；
 7. 规则目录为空时正常启动并提示“未加载漏洞规则”；已配置 `WAF_RULE_FEED_URL` 且提供了可用公钥时，`wafd control` 自动尝试一次在线 feed（失败或未配置公钥时保持空规则并记录状态，不会跳过验签）。
 
+当前源码生成的 NGINX 包装配置包含 `client_body_buffer_size 1m`：每个活跃上传请求最多在内存中缓冲 1 MiB，超过后继续使用临时文件；并发 N 个大请求时应按约 N × 1 MiB 评估 worker 内存。该默认值将在重新构建镜像后生效，已发布的 `0waf/0waf:v0.1.0` 镜像不包含此改动。
+
 容器健康检查读取入口生成的 `/run/waf/control-health-url`，与 `WAF_CONTROL_LISTEN`/`WAF_CONTROL_PORT` 保持同步（`interval 10s`、`timeout 3s`、`retries 5`、`start_period 20s`）。
 
 ## 4. 网络、端口与防火墙
