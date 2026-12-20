@@ -173,7 +173,9 @@ RUN set -eu; \
     /usr/local/bin/wafd help >/dev/null; \
     /usr/local/bin/waf-eval --help >/dev/null
 
-EXPOSE 8443
+# Host networking only: run with `--network host` (or `network_mode: host`).
+# Do not publish ports with `-p`; console and business listeners bind host
+# ports directly. No EXPOSE metadata is declared because ports are not mapped.
 VOLUME ["/etc/waf", "/var/lib/waf", "/var/log/waf"]
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/local/bin/waf-entrypoint"]

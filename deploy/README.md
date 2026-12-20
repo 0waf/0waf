@@ -24,6 +24,24 @@
 
 ### 2.1 使用发布镜像
 
+直接用 `docker run` 启动时同样必须使用 host 网络，不要加 `-p` 端口映射：
+
+```bash
+docker run -d \
+  --name 0waf \
+  --restart unless-stopped \
+  --network host \
+  -v waf-etc:/etc/waf \
+  -v waf-lib:/var/lib/waf \
+  -v waf-log:/var/log/waf \
+  -e WAF_RULE_FEED_URL="${WAF_RULE_FEED_URL:-}" \
+  -e WAF_RULE_FEED_TOKEN="${WAF_RULE_FEED_TOKEN:-}" \
+  -e WAF_RULE_FEED_PUBLIC_KEY="${WAF_RULE_FEED_PUBLIC_KEY:-}" \
+  0waf/0waf:v0.1.0
+docker exec 0waf cat /var/lib/waf/initial-admin-password
+curl -fsS http://127.0.0.1:8443/healthz
+```
+
 仓库的 `compose.yaml` 默认引用本地镜像 `0waf:latest`，并已透传全部规则 feed 环境变量（默认空值，不写死 URL、token 或公钥）。使用已发布镜像时，添加一个 Compose 覆盖文件固定镜像版本：
 
 ```yaml

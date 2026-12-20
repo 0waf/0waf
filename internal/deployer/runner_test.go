@@ -173,6 +173,7 @@ func TestExecRunnerWrapperTestAndReload(t *testing.T) {
 		`fastcgi_temp_path "` + filepath.Join(prefix, "fastcgi_temp") + `";`,
 		`uwsgi_temp_path "` + filepath.Join(prefix, "uwsgi_temp") + `";`,
 		`scgi_temp_path "` + filepath.Join(prefix, "scgi_temp") + `";`,
+		"client_body_buffer_size 1m;",
 		"events {",
 		"worker_connections 128;",
 		"http {",
@@ -220,6 +221,7 @@ func TestExecRunnerWrapperTestAndReload(t *testing.T) {
 		`error_log "` + filepath.Join(nginxRoot, "error.log") + `" info;`,
 		`client_body_temp_path "` + filepath.Join(nginxRoot, "client_body_temp") + `";`,
 		`proxy_temp_path "` + filepath.Join(nginxRoot, "proxy_temp") + `";`,
+		"client_body_buffer_size 1m;",
 		`waf_config_file "` + activePath + `";`,
 		`include "` + activePath + `";`,
 	} {

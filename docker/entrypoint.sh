@@ -572,6 +572,7 @@ http {
     fastcgi_temp_path "$NGINX_DIR/fastcgi_temp";
     uwsgi_temp_path "$NGINX_DIR/uwsgi_temp";
     scgi_temp_path "$NGINX_DIR/scgi_temp";
+    client_body_buffer_size 1m;
     access_log off;
     waf_config_file "$ACTIVE_CONF";
     waf_config_dir "$NGINX_DIR/sites";

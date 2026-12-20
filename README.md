@@ -34,7 +34,24 @@
 
 ### 启动
 
-使用已发布镜像时，通过一个 Compose 覆盖文件固定镜像版本并注入环境变量：
+直接使用已发布镜像时，容器**必须**使用 host 网络模式启动，不要添加 `-p` 端口映射：
+
+```bash
+docker run -d \
+  --name 0waf \
+  --restart unless-stopped \
+  --network host \
+  -v waf-etc:/etc/waf \
+  -v waf-lib:/var/lib/waf \
+  -v waf-log:/var/log/waf \
+  -e WAF_RULE_FEED_URL="<deployer-provided-rule-feed-url>" \
+  -e WAF_RULE_FEED_PUBLIC_KEY="<deployer-provided-ed25519-public-key>" \
+  0waf/0waf:v0.1.0
+docker exec 0waf cat /var/lib/waf/initial-admin-password
+curl -fsS http://127.0.0.1:8443/healthz
+```
+
+使用 Compose 时，通过一个覆盖文件固定已发布镜像版本并注入环境变量（`compose.yaml` 已固定 `network_mode: host`）：
 
 ```yaml
 # compose.release.yaml

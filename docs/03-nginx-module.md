@@ -15,7 +15,7 @@
 
 0waf 由控制面生成以下文件，操作者不应手工编辑正在使用的文件：
 
-- `/etc/waf/nginx/nginx.conf`：主包装文件，加载模块、设置临时目录、关闭 access log、设置 `waf_config_file` 与 `waf_config_dir`，并 `include` 全局配置与站点配置；
+- `/etc/waf/nginx/nginx.conf`：主包装文件，加载模块、设置临时目录与 1 MiB `client_body_buffer_size`、关闭 access log、设置 `waf_config_file` 与 `waf_config_dir`，并 `include` 全局配置与站点配置；
 - `/etc/waf/nginx/active.conf`：全局指令、未绑定监听器的占位 `404` server 与专用回环诊断 server；
 - `/etc/waf/nginx/sites/<site-id>.conf`：每个站点一个文件，包含上游块与该站点的 `server`/`location /`；
 - `/etc/waf/packs/sha256-<id>.pack`：确定性 Pack v2，包含各站点策略、通用检测开关、规则与覆盖。
@@ -74,6 +74,7 @@
 load_module /usr/local/nginx/modules/ngx_http_waf_module.so;
 
 http {
+    client_body_buffer_size 1m;
     access_log off;
     waf_pack /etc/waf/packs/sha256-<pack-id>.pack;
     waf_config_file /etc/waf/nginx/active.conf;
