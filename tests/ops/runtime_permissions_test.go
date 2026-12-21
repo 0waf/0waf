@@ -46,7 +46,7 @@ func TestDockerAndEntrypointWorkerIsolationContract(t *testing.T) {
 	requireContains(t, dockerfile, "usermod -aG waf-events www-data", "Dockerfile")
 	requireContains(t, dockerfile, "install -d -m 0750 -o root -g waf /run/waf", "Dockerfile")
 	requireContains(t, dockerfile, "install -d -m 2750 -o waf -g waf-events /run/waf-events", "Dockerfile")
-	requireContains(t, dockerfile, "install -d -m 2750 -o www-data -g waf /run/waf-ban", "Dockerfile")
+	requireContains(t, dockerfile, "install -d -m 0750 -o root -g waf /run/waf-ban", "Dockerfile")
 	requireContains(t, dockerfile, "install -d -m 0710 -o root -g www-data /run/waf-nginx", "Dockerfile")
 	for _, dir := range []string{"client_body_temp", "proxy_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"} {
 		requireContains(t, dockerfile, "/run/waf-nginx/"+dir, "Dockerfile")
@@ -64,7 +64,7 @@ func TestDockerAndEntrypointWorkerIsolationContract(t *testing.T) {
 	requireContains(t, entrypoint, `readonly BAN_STATE_FILE="/var/lib/waf/ban-state.bin"`, "entrypoint")
 	requireContains(t, entrypoint, `"$RUNTIME_DIR|root:waf|0750"`, "entrypoint")
 	requireContains(t, entrypoint, `"$EVENTS_DIR|waf:waf-events|2750"`, "entrypoint")
-	requireContains(t, entrypoint, `"$BAN_DIR|www-data:waf|2750"`, "entrypoint")
+	requireContains(t, entrypoint, `"$BAN_DIR|root:waf|0750"`, "entrypoint")
 	requireContains(t, entrypoint, `"$NGINX_TEMP_DIR|root:www-data|0710"`, "entrypoint")
 	for _, dir := range []string{"client_body_temp", "proxy_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"} {
 		requireContains(
@@ -94,7 +94,7 @@ func TestDockerAndEntrypointWorkerIsolationContract(t *testing.T) {
 	requireContains(t, entrypoint, `initial_password_file: %s`, "entrypoint")
 	requireContains(t, entrypoint, `auth_secret_file: %s`, "entrypoint")
 	requireContains(t, entrypoint, `allowed_server_uids:`, "entrypoint")
-	requireContains(t, entrypoint, `ban_server_uid: %s`, "entrypoint")
+	requireContains(t, entrypoint, `ban_server_uid: 0`, "entrypoint")
 	requireContains(t, entrypoint, `ban_master_pid_file: %s`, "entrypoint")
 	requireContains(t, entrypoint, `client_body_temp_path "$NGINX_TEMP_DIR/client_body_temp"`, "entrypoint")
 	requireContains(t, entrypoint, `migrate_legacy_active_conf`, "entrypoint")
@@ -165,8 +165,8 @@ func TestWorkerPermissionBoundaryMatrix(t *testing.T) {
 	runtimeDir := fileModeContract{owner: "root", group: "waf", perm: 0o750}
 	runEvents := fileModeContract{owner: "waf", group: "waf-events", perm: 0o750}
 	eventsSock := fileModeContract{owner: "waf", group: "waf-events", perm: 0o660}
-	runBan := fileModeContract{owner: "www-data", group: "waf", perm: 0o750}
-	banSock := fileModeContract{owner: "www-data", group: "waf", perm: 0o660}
+	runBan := fileModeContract{owner: "root", group: "waf", perm: 0o750}
+	banSock := fileModeContract{owner: "root", group: "waf", perm: 0o660}
 	nginxTemp := fileModeContract{owner: "root", group: "www-data", perm: 0o710}
 	workerTemp := fileModeContract{owner: "www-data", group: "www-data", perm: 0o700}
 
@@ -212,7 +212,8 @@ func TestWorkerPermissionBoundaryMatrix(t *testing.T) {
 	}
 
 	// NGINX worker temp storage is reachable only through a traversal-only
-	// parent, while ban admin socket access still works for control user waf.
+	// parent. The NGINX master binds ban.sock; worker 0 inherits the fd, so
+	// www-data needs no filesystem access to /run/waf-ban.
 	if !canUse(nginxTemp, userWorker, workerGroups, x) {
 		t.Fatal("worker cannot traverse /run/waf-nginx")
 	}
@@ -231,7 +232,10 @@ func TestWorkerPermissionBoundaryMatrix(t *testing.T) {
 	if canUse(runBan, userWaf, wafGroups, w) {
 		t.Fatal("control user waf can replace files in /run/waf-ban")
 	}
-	if !canUse(runBan, userWorker, workerGroups, rwx) {
-		t.Fatal("NGINX worker 0 cannot bind its ban admin socket")
+	if canUse(runBan, userWorker, workerGroups, x) {
+		t.Fatal("worker can traverse /run/waf-ban")
+	}
+	if canUse(runBan, userWorker, workerGroups, w) {
+		t.Fatal("worker can replace files in /run/waf-ban")
 	}
 }

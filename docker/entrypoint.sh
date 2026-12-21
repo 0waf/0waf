@@ -48,7 +48,6 @@ deployer_pid=""
 control_pid=""
 tail_pid=""
 waf_uid=""
-www_data_uid=""
 control_listen=""
 status_port="18080"
 nginx_status_url=""
@@ -214,7 +213,6 @@ main() {
     if ! id www-data >/dev/null 2>&1; then
         die "www-data user is missing from the image"
     fi
-    www_data_uid="$(id -u www-data)"
     ensure_worker_group_isolation
     if [ ! -x "$WAF_EVAL_BIN" ] || ! "$WAF_EVAL_BIN" --help >/dev/null 2>&1; then
         die "waf-eval is missing, not executable, or cannot start: $WAF_EVAL_BIN"
@@ -278,7 +276,7 @@ prepare_runtime_dirs() {
         "/var/log/waf/events|waf:waf|0750"
         "$RUNTIME_DIR|root:waf|0750"
         "$EVENTS_DIR|waf:waf-events|2750"
-        "$BAN_DIR|www-data:waf|2750"
+        "$BAN_DIR|root:waf|0750"
         "$NGINX_TEMP_DIR|root:www-data|0710"
         "$NGINX_TEMP_DIR/client_body_temp|www-data:www-data|0700"
         "$NGINX_TEMP_DIR/proxy_temp|www-data:www-data|0700"
@@ -500,7 +498,7 @@ render_waf_yaml() {
     printf '  ban_zone_size: 16m\n'
     printf '  ban_socket: %s\n' "$BAN_SOCKET"
     printf '  ban_state: %s\n' "$BAN_STATE_FILE"
-    printf '  ban_server_uid: %s\n' "$www_data_uid"
+    printf '  ban_server_uid: 0\n'
     printf '  ban_master_pid_file: %s\n' "$NGINX_MASTER_PID_FILE"
     printf '  ban_event_interval_seconds: 60\n'
     printf '  geoip_db: "%s"\n' "$geoip_db"

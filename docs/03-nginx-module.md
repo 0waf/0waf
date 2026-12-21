@@ -198,7 +198,7 @@ Body 策略边界：
 - 自动封禁只统计 `enforce` 站点中 `waf_common`/`waf_vuln` 的**实际阻断**，不统计 CC、手动封禁、`observe` 或 fail-open/fail-closed 内部错误。
 - 自动封禁策略按 `Asia/Shanghai` 自然日计算当日第 N 次触发并选择分档时长，超过最高档仍按最高档；`ban_scope` 为 `site` 或 `global`。
 - 关闭自动封禁会清除自动运行态，但手动规则继续生效。
-- 封禁热更新通过 `waf_ban_sock`（`0660`）和 peer credentials 校验完成，不触发 reload；容器中该 socket 由 NGINX worker 0 在专用目录 `/run/waf-ban` 中绑定，控制面客户端另外校验服务端 peer UID 与受信 NGINX master PID 的父子关系；自动封禁表满时 fail-open 并递增 `waf_ban_zone_full_total`。
+- 封禁热更新通过 `waf_ban_sock`（`0660`）和 peer credentials 校验完成，不触发 reload；容器中该 socket 由 NGINX master 在 `/run/waf-ban`（`root:waf 0750`）中创建并监听，worker 0 继承监听 fd 后运行接收线程，worker 自身不绑定 socket；控制面客户端另外校验服务端 peer UID 与 socket 属主一致、peer PID 等于受信 NGINX master PID；自动封禁表满时 fail-open 并递增 `waf_ban_zone_full_total`。
 
 ## 7. GeoIP 语义
 

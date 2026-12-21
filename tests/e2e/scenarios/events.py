@@ -417,7 +417,10 @@ def _run_checks(
         image,
         shared,
         f"waf-events-logd-{os.getpid()}",
-        "exec setpriv --reuid=waf --regid=waf --init-groups "
+        # The production socket directory is setgid waf-events; this
+        # standalone scenario uses a host-mounted directory, so run logd with
+        # the dedicated event group to match the container socket contract.
+        "exec setpriv --reuid=waf --regid=waf-events --init-groups "
         "/usr/local/bin/wafd logd --config /data/wafd.yaml",
     )
     try:

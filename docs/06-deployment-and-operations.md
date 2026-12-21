@@ -73,7 +73,7 @@ wafd logd (waf)
 - `/var/lib/waf`、`/var/log/waf` 为 `waf:waf 0750`；`control.db`、`events.db`（含 WAL/SHM）与 `ban-state.bin` 为 `waf:waf 0600`；`admin-password.phc` 与首次登录前的 `initial-admin-password` 为 `root:root 0600`；
 - `/run/waf` 为 `root:waf 0750`；`deployer.sock` 为 `root:waf 0660`；`deployer.secret` 与 `nginx-master.pid` 为 `root:waf 0640`；
 - `/run/waf-events` 为 `waf:waf-events 2750`，`events.sock` 为 `waf:waf-events 0660`；
-- `/run/waf-ban` 为 `www-data:waf 2750`，`ban.sock` 为 `www-data:waf 0660`；
+- `/run/waf-ban` 为 `root:waf 0750`，`ban.sock` 为 `root:waf 0660`（NGINX master 绑定，worker 0 继承 fd）；
 - `/run/waf-nginx` 为 `root:www-data 0710`，其下临时子目录为 `www-data:www-data 0700`；
 - NGINX master 以 root 读取配置、Pack、证书、GeoIP 与拦截页面；worker `www-data` 不属于 `waf` 组，无法读取 `/etc/waf`、`/var/lib/waf`、初始密码或访问 `/run/waf` 下的部署器 socket 与认证密钥；
 - 自定义拦截页面写入 `/var/lib/waf/artifacts/pages/sha256-<hash>.html`，完整备份必须包含 artifacts 目录；

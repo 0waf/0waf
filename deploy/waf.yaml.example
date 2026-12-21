@@ -167,12 +167,13 @@ nginx:
   ban_zone_size: 16m
   ban_socket: /run/waf-ban/ban.sock
   ban_state: /var/lib/waf/ban-state.bin
-  # Optional ban admin server identity checks. The socket is bound by NGINX
-  # worker 0; the client verifies the peer UID and that the peer process is a
-  # direct child of the trusted NGINX master PID recorded in this root-owned
-  # file. The container entrypoint sets ban_server_uid to the www-data UID and
-  # ban_master_pid_file to /run/waf/nginx-master.pid.
-  ban_server_uid: 33
+  # Optional ban admin server identity checks. The socket is created and
+  # listened by the NGINX master (worker 0 inherits the fd to accept), so the
+  # client verifies the peer UID matches the socket owner (root in the
+  # container) and the peer PID equals the trusted NGINX master PID recorded
+  # in this root-owned file. The container entrypoint sets ban_server_uid to 0
+  # and ban_master_pid_file to /run/waf/nginx-master.pid.
+  ban_server_uid: 0
   ban_master_pid_file: /run/waf/nginx-master.pid
   # Per-IP ban-hit event throttle in seconds (0 disables throttling).
   ban_event_interval_seconds: 60

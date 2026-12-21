@@ -116,7 +116,7 @@ wafd logd (waf)
 
 - `/run/waf-events/events.sock`：`waf:waf-events 0660`，父目录 `waf:waf-events 2750`，NGINX worker 可写事件但不可替换 socket；
 - `/run/waf/deployer.sock`：`root:waf 0660`，父目录 `/run/waf` 为 `root:waf 0750`，仅 root 与 `waf` 可访问；
-- `/run/waf-ban/ban.sock`：`www-data:waf 0660`，父目录 `www-data:waf 2750`，封禁管理热更新使用。
+- `/run/waf-ban/ban.sock`：`root:waf 0660`，父目录 `root:waf 0750`；由 NGINX master 绑定监听，worker 0 继承 fd 接收，封禁管理热更新使用。
 
 固定账户为 `waf`（999:999）与 `www-data`（33:33），另有专用组 `waf-events`。`www-data` 不属于控制面组 `waf`，仅加入 `waf-events` 以写入事件 socket。NGINX worker 不以 root 运行。任一子进程异常退出会使入口以非零状态结束容器，由 `restart: unless-stopped` 重启；`SIGTERM`/`SIGINT` 优雅停止子进程。
 
@@ -232,11 +232,11 @@ volumes:
 - `/var/lib/waf`、`/var/log/waf`：`waf:waf 0750`；`control.db`、`events.db`（含 WAL/SHM）与 `ban-state.bin` 为 `0600 waf:waf`；`admin-password.phc` 与尚未删除的 `initial-admin-password` 为 `root:root 0600`；
 - `/run/waf`：`root:waf 0750`；`deployer.sock` `root:waf 0660`；`deployer.secret` 与 `nginx-master.pid` 为 `root:waf 0640`；`control-health-url` 为 `root:waf 0440`；
 - `/run/waf-events`：`waf:waf-events 2750`；`events.sock` `waf:waf-events 0660`；
-- `/run/waf-ban`：`www-data:waf 2750`；`ban.sock` `www-data:waf 0660`；
+- `/run/waf-ban`：`root:waf 0750`；`ban.sock` `root:waf 0660`（master 绑定，worker 0 继承 fd）；
 - `/run/waf-nginx`：`root:www-data 0710`；其下 `client_body_temp`、`proxy_temp`、`fastcgi_temp`、`uwsgi_temp`、`scgi_temp` 为 `www-data:www-data 0700`；
-- NGINX master 以 root 读取配置、Pack、证书、GeoIP、拦截页面与 ban 状态快照；worker `www-data` 不具有 `waf` 组权限，无法读取 `/etc/waf`、`/var/lib/waf`、初始密码或访问 `/run/waf` 下的部署器 socket 与认证密钥，只能访问事件 socket 和自身临时目录；
+- NGINX master 以 root 读取配置、Pack、证书、GeoIP、拦截页面与 ban 状态快照，并绑定 `/run/waf-ban/ban.sock`；worker `www-data` 不具有 `waf` 组权限，无法读取 `/etc/waf`、`/var/lib/waf`、初始密码，也无法访问 `/run/waf` 部署器 socket、`/run/waf-ban` 管理 socket 目录；worker 0 仅通过继承的 fd 接收 ban 管理连接，worker 只能访问事件 socket 和自身临时目录；
 - 部署器服务端通过 `SO_PEERCRED` 按 `allowed_uids`/`allowed_gids` 限制调用方，控制面客户端校验服务端 UID 与响应的 HMAC-SHA256 认证（`deployer.auth_secret_file`，容器入口每次启动生成 `/run/waf/deployer.secret`）；
-- 封禁管理客户端校验 `SO_PEERCRED` UID 与 socket 属主，并验证 ban 服务端进程是 `nginx.ban_master_pid_file`（容器为 `/run/waf/nginx-master.pid`）所记录 NGINX master 的直接子进程；
+- 封禁管理客户端校验 `SO_PEERCRED` UID 与 socket 属主，并验证 ban 服务端 peer PID 等于 `nginx.ban_master_pid_file`（容器为 `/run/waf/nginx-master.pid`）所记录的 NGINX master PID；
 - `/etc/waf/cert-master.key` 为 `waf:waf 0400`，必须与普通备份分开保存；
 - 入口脚本每次启动修正卷权限；
 - 不要手工编辑正在使用的 `/etc/waf/nginx/active.conf` 或 `/etc/waf/waf.yaml`；所有站点变更都通过控制台/API 完成。
@@ -655,7 +655,7 @@ python3 scripts/e2e-geoip.py --require
 | 订阅过期/更新失败 | 已安装规则应继续生效；检查 `GET /api/v1/rule-feed` 的 `has_token`/`token_available`/`token_error`/`subscription_hint`、token 是否有效及主密钥是否匹配；确认未删除已安装规则 |
 | 事件缺失 | 检查 `/run/waf-events/events.sock` 权限（`waf:waf-events 0660`）、`www-data` 是否在 `waf-events` 组、`logd` 日志、磁盘空间与 `logd.disk_watermark_percent`/`max_database_bytes`/`max_event_rows`；查看 `logd stats` 的 `db_watermark_dropped`、`db_quota_dropped`、`db_capacity_evicted`；事件丢失不改变判定 |
 | 审计日志增长或清理 | 检查 `control.audit.retention_days`/`max_rows`（容器 `WAF_AUDIT_RETENTION_DAYS`/`WAF_AUDIT_MAX_ROWS`）及控制日志中的审计保留告警；未认证失败与无会话登出按类别采样聚合 |
-| 封禁不生效 | 确认 `waf_ban_zone` 已配置、`/run/waf-ban/ban.sock` 权限 `0660`、`nginx.ban_master_pid_file` 与控制面 sync 无错误；自动封禁需启用且站点为 `enforce`，触发请求来自 common/vuln 实际阻断（CC 不计入） |
+| 封禁不生效 | 确认 `waf_ban_zone` 已配置、`/run/waf-ban` 为 `root:waf 0750`、`ban.sock` 为 `root:waf 0660`、`nginx.ban_master_pid_file` 与控制面 sync 无错误；自动封禁需启用且站点为 `enforce`，触发请求来自 common/vuln 实际阻断（CC 不计入） |
 | 封禁表满/状态短暂丢失 | 查看 `ban_zone_full_total` 与 `waf_ban_zone_full_total`，适当增大 `ban_zone_size`；非常规崩溃可能丢失最近约 1 秒自动触发 |
 | GeoIP 全部 `unknown` 或禁用 | 确认 `WAF_GEOIP_DB` 未设为 `off`；覆盖时检查绝对路径、只读挂载与 `/__waf/status` 的 `geoip_loaded` |
 | 数据库/备份恢复失败 | 确认目标为空或显式 `--allow-overwrite`、服务已停止、manifest 与文件哈希匹配、artifacts 已包含在备份中 |

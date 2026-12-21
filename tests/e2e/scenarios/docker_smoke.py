@@ -185,6 +185,10 @@ def _run_checks(
         not worker_test("-x", "/run/waf") and not worker_test("-w", "/run/waf"),
         "www-data can access /run/waf control socket directory",
     )
+    reporter.require(
+        not worker_test("-x", "/run/waf-ban") and not worker_test("-w", "/run/waf-ban"),
+        "www-data can access /run/waf-ban control socket directory",
+    )
     for path in (
         "/run/waf/deployer.sock",
         "/run/waf/deployer.secret",
@@ -432,8 +436,8 @@ def _run_checks(
         "/run/waf/nginx-master.pid": "640 root:waf",
         "/run/waf-events": "2750 waf:waf-events",
         "/run/waf-events/events.sock": "660 waf:waf-events",
-        "/run/waf-ban": "2750 www-data:waf",
-        "/run/waf-ban/ban.sock": "660 www-data:waf",
+        "/run/waf-ban": "750 root:waf",
+        "/run/waf-ban/ban.sock": "660 root:waf",
         "/run/waf-nginx": "710 root:www-data",
         "/run/waf-nginx/client_body_temp": "700 www-data:www-data",
     }

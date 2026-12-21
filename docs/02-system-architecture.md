@@ -172,7 +172,7 @@ Linux 主机（单容器，network_mode: host）
 ├── /var/log/waf/       事件归档
 ├── /run/waf/           控制面 Unix socket、部署器认证密钥与 master PID
 ├── /run/waf-events/    隔离的 logd 事件 socket 目录
-├── /run/waf-ban/       NGINX worker 0 绑定的封禁管理 socket 目录
+├── /run/waf-ban/       NGINX master 绑定、worker 0 继承接收的封禁管理 socket 目录
 └── /run/waf-nginx/     NGINX worker 可写的临时目录
 ```
 

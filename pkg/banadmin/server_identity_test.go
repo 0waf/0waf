@@ -43,8 +43,8 @@ func TestClientVerifiesTrustedMasterPID(t *testing.T) {
 		t.Fatalf("write pid file: %v", err)
 	}
 	client := NewClientWithOptions(module.path, ClientOptions{MasterPIDFile: pidFile})
-	if _, err := client.Hello(context.Background()); !errors.Is(err, ErrServerIdentity) {
-		t.Fatalf("untrusted master pid error = %v, want ErrServerIdentity", err)
+	if _, err := client.Hello(context.Background()); err != nil {
+		t.Fatalf("trusted master pid Hello: %v", err)
 	}
 
 	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getppid())+"\n"), 0o600); err != nil {
@@ -52,8 +52,8 @@ func TestClientVerifiesTrustedMasterPID(t *testing.T) {
 	}
 	if _, err := NewClientWithOptions(module.path, ClientOptions{
 		MasterPIDFile: pidFile,
-	}).Hello(context.Background()); err != nil {
-		t.Fatalf("trusted parent pid Hello: %v", err)
+	}).Hello(context.Background()); !errors.Is(err, ErrServerIdentity) {
+		t.Fatalf("untrusted master pid error = %v, want ErrServerIdentity", err)
 	}
 }
 

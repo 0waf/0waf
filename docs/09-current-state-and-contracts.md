@@ -75,7 +75,7 @@
 - `/var/lib/waf`、`/var/log/waf`：`waf:waf 0750`；`control.db`、`events.db`（含 WAL/SHM）与 `ban-state.bin` 为 `0600 waf:waf`；`admin-password.phc` 与首次登录前的 `initial-admin-password` 为 `root:root 0600`；
 - `/run/waf`：`root:waf 0750`；`deployer.sock` `root:waf 0660`；`deployer.secret` 与 `nginx-master.pid` `root:waf 0640`；
 - `/run/waf-events`：`waf:waf-events 2750`；`events.sock` `waf:waf-events 0660`；
-- `/run/waf-ban`：`www-data:waf 2750`；`ban.sock` `www-data:waf 0660`；
+- `/run/waf-ban`：`root:waf 0750`；`ban.sock` `root:waf 0660`（NGINX master 绑定，worker 0 继承 fd）；
 - `/run/waf-nginx`：`root:www-data 0710`；临时子目录 `www-data:www-data 0700`；
 - 拦截页面位于 `/var/lib/waf/artifacts/pages/sha256-<hash>.html`，完整备份必须包含 artifacts。
 

@@ -84,10 +84,10 @@ wafd help              # 用法
 | `nginx.trusted_proxies` | `[]` | 可信代理 CIDR 列表 |
 | `nginx.cc_zone_name` / `cc_zone_size` | 容器入口 `waf_cc` / `16m` | 必须同时设置或同时为空；名称不得与封禁/metrics zone 冲突 |
 | `nginx.ban_zone_name` / `ban_zone_size` | 容器入口 `waf_ban` / `16m` | 同上 |
-| `nginx.ban_socket` | 容器入口 `/run/waf-ban/ban.sock` | 封禁管理 socket（由 NGINX worker 0 绑定） |
+| `nginx.ban_socket` | 容器入口 `/run/waf-ban/ban.sock` | 封禁管理 socket（NGINX master 绑定监听，worker 0 继承 fd 接收） |
 | `nginx.ban_state` | 容器入口 `/var/lib/waf/ban-state.bin` | 封禁运行态快照 |
-| `nginx.ban_server_uid` | 空 | 可选封禁服务端 UID 白名单；容器入口设为 www-data UID |
-| `nginx.ban_master_pid_file` | 空 | 可选受信 NGINX master PID 文件；客户端要求封禁服务端进程是该 master 的直接子进程 |
+| `nginx.ban_server_uid` | 空 | 可选封禁服务端 UID 白名单；容器入口设为 0（root） |
+| `nginx.ban_master_pid_file` | 空 | 可选受信 NGINX master PID 文件；客户端要求封禁服务端 peer PID 等于该 master PID |
 | `nginx.ban_event_interval_seconds` | 容器入口 `60` | 同一封禁周期内事件限频；0 为不限频 |
 
 ### 2.2 严格路径与校验
@@ -173,7 +173,7 @@ waf {
 - **手动规则**：`id`（`ban_` 前缀）、`scope=global|site`、`site_id`（site 必填、global 为空）、规范化 CIDR/单 IP、`note`（≤256 字节）、`enabled`、可选 `expires_at`；global CIDR 唯一，site `(site_id, cidr)` 唯一；最多 4096 条；
 - **全局自动策略**（单例）：`enabled`（默认 false）、`threshold`（1–100000，默认 10）、`window_seconds`（1–86400，默认 120）、`tiers_seconds`（1–8 项，默认 `[300, 3600, 14400]`）、`ban_scope`（`site`/`global`，默认 `site`）；
 - **自动运行态**：按 `(scope, site_id, ip, family)` 保存当日 `day_key`、次数、档位、窗口计数、封禁到期等；由控制面从数据面周期拉取持久化；
-- **热更新**：控制面通过 `/run/waf-ban/ban.sock` 推送手动规则快照与策略，不经过 deployer、不触发 reload；客户端校验服务端 peer UID 与受信 NGINX master PID 的父子关系；写 API 串行于应用互斥锁，数据面推送失败返回 503 且不落库；关闭自动策略时清空自动运行态，但保留手动规则；
+- **热更新**：控制面通过 `/run/waf-ban/ban.sock` 推送手动规则快照与策略，不经过 deployer、不触发 reload；客户端校验服务端 peer UID 与受信 NGINX master PID 相等；写 API 串行于应用互斥锁，数据面推送失败返回 503 且不落库；关闭自动策略时清空自动运行态，但保留手动规则；
 - **边界**：自动策略仅统计 `enforce` 站点中 `waf_common`/`waf_vuln` 的实际阻断，不含 CC/observe/内部错误；自动运行态通常每约 1 秒同步一次，非正常崩溃可能丢失最近约 1 秒自动触发；自动表满 fail-open。
 
 ### 3.6 全局拦截页面

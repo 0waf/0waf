@@ -253,8 +253,10 @@ def _run(reporter: Reporter) -> None:
                 "sh",
                 "-c",
                 "cp /e2e/data/events.db /e2e/run/events.db; "
+                "chmod 0644 /e2e/run/events.db; "
                 "if [ -f /e2e/data/events.db-wal ]; then "
-                "cp /e2e/data/events.db-wal /e2e/run/events.db-wal; fi",
+                "cp /e2e/data/events.db-wal /e2e/run/events.db-wal; "
+                "chmod 0644 /e2e/run/events.db-wal; fi",
                 check=False,
             )
             if cp_result.returncode != 0 or not copied_db.is_file():

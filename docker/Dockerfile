@@ -143,7 +143,7 @@ RUN groupadd --system --gid 999 waf \
        /var/log/waf /var/log/waf/events \
     && install -d -m 0750 -o root -g waf /run/waf \
     && install -d -m 2750 -o waf -g waf-events /run/waf-events \
-    && install -d -m 2750 -o www-data -g waf /run/waf-ban \
+    && install -d -m 0750 -o root -g waf /run/waf-ban \
     && install -d -m 0710 -o root -g www-data /run/waf-nginx \
     && install -d -m 0700 -o www-data -g www-data \
        /run/waf-nginx/client_body_temp /run/waf-nginx/proxy_temp \

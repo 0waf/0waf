@@ -178,6 +178,7 @@ def _run(
                     reporter,
                 )
                 client.login(password)
+                _import_test_rule_catalog(reporter, client)
                 _verify_spa_shell(reporter, control_port)
                 _create_listener(reporter, client, listener_port)
                 _seed_event(
@@ -271,6 +272,24 @@ def _verify_spa_shell(reporter: Reporter, control_port: int) -> None:
     reporter.pass_(
         "control /healthz, /, and SPA fallback /system returned 200; API rejects unauthenticated requests"
     )
+
+
+def _import_test_rule_catalog(
+    reporter: Reporter,
+    client: harness.ControlClient,
+) -> None:
+    """Load the public test catalog so vulnerability-family UI has rules."""
+
+    package_path = harness.repo_root() / "rules" / "testdata" / "rule-package.json"
+    package_json = package_path.read_text(encoding="utf-8")
+    client.request(
+        "PUT",
+        "/api/v1/rule-catalog",
+        body=package_json,
+        headers={"Content-Type": "application/json"},
+        expect=200,
+    )
+    reporter.pass_("imported public test rule catalog for vulnerability policy UI")
 
 
 def _create_listener(

@@ -25,7 +25,3 @@ func getServerPeerCredential(_ net.Conn) (serverPeerCredential, error) {
 func socketFileOwnerUID(_ os.FileInfo) (uint32, bool) {
 	return 0, false
 }
-
-func processParentPID(_ int32) (int32, error) {
-	return 0, errors.New("/proc is only supported on Linux")
-}

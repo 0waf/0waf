@@ -99,8 +99,8 @@ func TestDeployConfigExampleLoadsWithStrictSchema(t *testing.T) {
 		t.Fatalf("nginx ban socket/state = %q/%q",
 			cfg.Nginx.BanSocket, cfg.Nginx.BanState)
 	}
-	if cfg.Nginx.BanServerUID == nil || *cfg.Nginx.BanServerUID != 33 {
-		t.Fatalf("nginx.ban_server_uid = %v, want 33", cfg.Nginx.BanServerUID)
+	if cfg.Nginx.BanServerUID == nil || *cfg.Nginx.BanServerUID != 0 {
+		t.Fatalf("nginx.ban_server_uid = %v, want 0", cfg.Nginx.BanServerUID)
 	}
 	if cfg.Nginx.BanMasterPIDFile != "/run/waf/nginx-master.pid" {
 		t.Fatalf("nginx.ban_master_pid_file = %q", cfg.Nginx.BanMasterPIDFile)

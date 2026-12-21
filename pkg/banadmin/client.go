@@ -34,8 +34,9 @@ type ClientOptions struct {
 	// AllowedServerUIDs restricts the peer UID returned by SO_PEERCRED.
 	AllowedServerUIDs []uint32
 	// MasterPIDFile points to a root-owned file containing the trusted NGINX
-	// master PID. When set, the server peer process must be a direct child of
-	// that master (the ban admin socket is bound by NGINX worker 0).
+	// master PID. The ban admin listener is created by that master and
+	// inherited by worker 0; when set, the SO_PEERCRED server PID must equal
+	// this master PID.
 	MasterPIDFile string
 }
 
@@ -291,23 +292,11 @@ func verifyBanServerConn(
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrServerIdentity, err)
 		}
-		if credential.PID == masterPID {
+		if credential.PID != masterPID {
 			return fmt.Errorf(
-				"%w: ban admin server pid %d is the master process, not a worker",
+				"%w: ban admin server pid %d is not trusted NGINX master %d",
 				ErrServerIdentity,
 				credential.PID,
-			)
-		}
-		parentPID, err := processParentPID(credential.PID)
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrServerIdentity, err)
-		}
-		if parentPID != masterPID {
-			return fmt.Errorf(
-				"%w: ban admin server pid %d parent %d is not trusted master %d",
-				ErrServerIdentity,
-				credential.PID,
-				parentPID,
 				masterPID,
 			)
 		}

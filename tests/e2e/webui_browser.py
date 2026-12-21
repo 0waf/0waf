@@ -675,8 +675,11 @@ class _WebUIFlow:
                 const familyTabs = document.querySelectorAll(
                     '[aria-label="漏洞子类"] [role="tab"]'
                 );
-                const firstTab = familyTabs[0] || null;
-                if (firstTab) firstTab.click();
+                const tabs = [...familyTabs];
+                const targetTab = tabs.find((tab) =>
+                    (tab.textContent || '').includes('代码注入')
+                ) || tabs[0] || null;
+                if (targetTab) targetTab.click();
                 const vulnRegion = document.querySelector('[aria-label="漏洞规则设置"]');
                 const familySwitch = vulnRegion
                     ? [...vulnRegion.querySelectorAll('input[role="switch"]')]
