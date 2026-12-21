@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/0waf/0waf/internal/textutil"
 )
 
 const (
@@ -145,7 +147,11 @@ func (f *Fetcher) Fetch(
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, normalized, nil)
 	if err != nil {
-		return nil, fmt.Errorf("%w: build request: %v", ErrUpstream, err)
+		return nil, fmt.Errorf(
+			"%w: build request: %s",
+			ErrUpstream,
+			textutil.RedactURLSecrets(err.Error()),
+		)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", feedUserAgent)
@@ -166,7 +172,7 @@ func (f *Fetcher) Fetch(
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUpstream, err)
+		return nil, wrapFetchError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -181,7 +187,11 @@ func (f *Fetcher) Fetch(
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, f.maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: read response: %v", ErrUpstream, err)
+		return nil, fmt.Errorf(
+			"%w: read response: %s",
+			ErrUpstream,
+			textutil.RedactURLSecrets(err.Error()),
+		)
 	}
 	if int64(len(data)) > f.maxResponseBytes {
 		return nil, fmt.Errorf(
@@ -191,6 +201,31 @@ func (f *Fetcher) Fetch(
 		)
 	}
 	return data, nil
+}
+
+func wrapFetchError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		safeURL := textutil.RedactURLSecrets(urlErr.URL)
+		if urlErr.Err != nil {
+			return fmt.Errorf(
+				"%w: %s %s: %s",
+				ErrUpstream,
+				urlErr.Op,
+				safeURL,
+				textutil.RedactURLSecrets(urlErr.Err.Error()),
+			)
+		}
+		return fmt.Errorf("%w: %s %s", ErrUpstream, urlErr.Op, safeURL)
+	}
+	return fmt.Errorf(
+		"%w: %s",
+		ErrUpstream,
+		textutil.RedactURLSecrets(err.Error()),
+	)
 }
 
 func safeRedirectCheck(

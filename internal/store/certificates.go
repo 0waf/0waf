@@ -235,6 +235,16 @@ type CertificateKeyRotation struct {
 	EncryptionKeyVersion     string
 }
 
+// RuleFeedTokenRotation carries the newly enveloped rule-feed subscription
+// token for an offline master key rotation. The token mask and URL override
+// remain unchanged.
+type RuleFeedTokenRotation struct {
+	Ciphertext     []byte
+	Nonce          []byte
+	KeyFingerprint string
+	KeyVersion     string
+}
+
 // RotateCertificateMasterKeys atomically replaces the encrypted private key
 // material for all rotations and appends audit in the same SQLite transaction.
 // Every rotated row receives the same updated_at value: updatedAt when
@@ -251,6 +261,21 @@ func (s *Store) RotateCertificateMasterKeys(
 	updatedAt string,
 	audit AuditEntry,
 ) (AuditEntry, error) {
+	return s.RotateMasterKeys(ctx, rotations, nil, updatedAt, audit)
+}
+
+// RotateMasterKeys atomically replaces all encrypted certificate private keys,
+// optionally re-encrypts the singleton rule-feed subscription token, and
+// appends one sanitized audit entry in a single SQLite transaction. Any
+// validation or database failure rolls back every certificate and token update
+// as well as the audit insert.
+func (s *Store) RotateMasterKeys(
+	ctx context.Context,
+	rotations []CertificateKeyRotation,
+	tokenRotation *RuleFeedTokenRotation,
+	updatedAt string,
+	audit AuditEntry,
+) (AuditEntry, error) {
 	seen := make(map[string]struct{}, len(rotations))
 	for _, rotation := range rotations {
 		if err := validateCertificateKeyRotation(rotation); err != nil {
@@ -264,6 +289,11 @@ func (s *Store) RotateCertificateMasterKeys(
 			)
 		}
 		seen[rotation.ID] = struct{}{}
+	}
+	if tokenRotation != nil {
+		if err := validateRuleFeedTokenRotation(*tokenRotation); err != nil {
+			return AuditEntry{}, err
+		}
 	}
 	if updatedAt == "" {
 		updatedAt = nowStoredTime()
@@ -314,6 +344,34 @@ func (s *Store) RotateCertificateMasterKeys(
 			}
 		}
 
+		if tokenRotation != nil {
+			result, err := tx.ExecContext(ctx, `
+				UPDATE rule_feed_config
+				SET token_ciphertext = ?,
+					token_nonce = ?,
+					token_key_fingerprint = ?,
+					token_key_version = ?,
+					updated_at = ?
+				WHERE id = 1
+			`,
+				tokenRotation.Ciphertext,
+				tokenRotation.Nonce,
+				tokenRotation.KeyFingerprint,
+				tokenRotation.KeyVersion,
+				updatedAt,
+			)
+			if err != nil {
+				return fmt.Errorf("update rule feed token encryption: %w", err)
+			}
+			affected, err := result.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("read rule feed token rotation count: %w", err)
+			}
+			if affected != 1 {
+				return fmt.Errorf("%w: rule feed token configuration", ErrNotFound)
+			}
+		}
+
 		entry, err := recordAuditWith(ctx, tx, audit)
 		if err != nil {
 			return err
@@ -325,6 +383,20 @@ func (s *Store) RotateCertificateMasterKeys(
 		return AuditEntry{}, err
 	}
 	return recorded, nil
+}
+
+func validateRuleFeedTokenRotation(rotation RuleFeedTokenRotation) error {
+	switch {
+	case len(rotation.Ciphertext) == 0:
+		return fmt.Errorf("%w: encrypted rule feed token is required", ErrInvalidInput)
+	case len(rotation.Nonce) != 12:
+		return fmt.Errorf("%w: rule feed token nonce must be 12 bytes", ErrInvalidInput)
+	case len(rotation.KeyFingerprint) != 64:
+		return fmt.Errorf("%w: rule feed token key fingerprint must be sha256 hex", ErrInvalidInput)
+	case rotation.KeyVersion == "":
+		return fmt.Errorf("%w: rule feed token key version is required", ErrInvalidInput)
+	}
+	return nil
 }
 
 func validateCertificateKeyRotation(rotation CertificateKeyRotation) error {

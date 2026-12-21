@@ -30,6 +30,12 @@ func TestDeployConfigExampleLoadsWithStrictSchema(t *testing.T) {
 	if cfg.Control.Certificates.MaterializeDir != "" {
 		t.Fatalf("control.certificates.materialize_dir = %q, want empty", cfg.Control.Certificates.MaterializeDir)
 	}
+	if len(cfg.Control.TrustedProxies) != 0 {
+		t.Fatalf("control.trusted_proxies = %v, want empty default", cfg.Control.TrustedProxies)
+	}
+	if cfg.Control.Audit.RetentionDays != 90 || cfg.Control.Audit.MaxRows != 200000 {
+		t.Fatalf("control.audit = %+v", cfg.Control.Audit)
+	}
 	if got := cfg.Control.Certificates.ResolveMaterializeDir(cfg.Deployer.ArtifactsRoot); got != "/var/lib/waf/artifacts/certs" {
 		t.Fatalf("resolved certificate materialize_dir = %q, want %q", got, "/var/lib/waf/artifacts/certs")
 	}
@@ -65,6 +71,9 @@ func TestDeployConfigExampleLoadsWithStrictSchema(t *testing.T) {
 	}
 	if cfg.Logd.ArchiveDir != "/var/log/waf/events" {
 		t.Fatalf("logd.archive_dir = %q", cfg.Logd.ArchiveDir)
+	}
+	if cfg.Logd.MaxDatabaseBytes != 268435456 || cfg.Logd.MaxEventRows != 200000 {
+		t.Fatalf("logd quotas = %d/%d", cfg.Logd.MaxDatabaseBytes, cfg.Logd.MaxEventRows)
 	}
 	if cfg.Logd.QueueCapacity != 4096 {
 		t.Fatalf("logd.queue_capacity = %d", cfg.Logd.QueueCapacity)

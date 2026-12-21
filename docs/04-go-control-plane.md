@@ -39,17 +39,20 @@ wafd help              # 用法
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `control.listen` | `127.0.0.1:8443` | 容器入口默认改为 `0.0.0.0:$WAF_CONTROL_PORT` |
+| `control.listen` | `127.0.0.1:8443` | 容器入口默认同样为 `127.0.0.1:$WAF_CONTROL_PORT`；非回环监听需认证、Secure Cookie 与受信反向代理 |
 | `control.database` | `/var/lib/waf/control.db` | 控制 SQLite |
+| `control.trusted_proxies` | `[]` | 控制面 HTTPS 反向代理 CIDR 白名单；默认不信任任何转发头 |
 | `control.waf_eval` | `/usr/local/bin/waf-eval` | 自定义规则校验工具路径 |
 | `control.auth.enabled` | `false` | 独立运行默认关闭；容器入口启用认证 |
 | `control.auth.admin_username` | `admin` | 单管理员用户名 |
 | `control.auth.password_hash` | 空 | Argon2id PHC 字符串；为空时启用认证需要 `WAFD_ADMIN_PASSWORD` 引导 |
 | `control.auth.session_ttl_seconds` | `43200` | 会话有效期（5 分钟–7 天） |
-| `control.auth.cookie_secure` | `true` | 独立配置默认 true；容器本地 HTTP 默认 false |
+| `control.auth.cookie_secure` | `true` | 独立配置与容器入口均默认 true；仅回环明文调试可显式关闭 |
 | `control.auth.max_failed_attempts` | `5` | 登录失败阈值（1–100） |
 | `control.auth.lockout_seconds` | `300` | 锁定时长（1–86400 秒） |
 | `control.auth.initial_password_file` | 空 | 可选一次性初始明文密码文件；容器入口设为 `/var/lib/waf/initial-admin-password`，首次成功登录后自动删除 |
+| `control.audit.retention_days` | `90` | 审计日志保留天数，后台维护定期清理（1–3650） |
+| `control.audit.max_rows` | `200000` | 审计日志行数上限；超限删除最旧行并输出告警（1000–1000000） |
 | `control.certificates.master_key_file` | 空 | 为空时证书导入 fail-closed 返回 503 |
 | `control.certificates.materialize_dir` | `<artifacts_root>/certs` | 证书物化目录 |
 | `control.rule_feed.url` | 空 | 默认规则 feed URL；`WAF_RULE_FEED_URL` 覆盖，控制面 URL override 优先 |
@@ -65,7 +68,7 @@ wafd help              # 用法
 | `deployer.auth_secret_file` | 空 | 可选 32 字节共享密钥文件；设置后部署器响应带 HMAC-SHA256 认证，容器入口设为 `/run/waf/deployer.secret` |
 | `deployer.max_request_bytes` | `65536` | 部署器请求上限 |
 | `logd.socket` | `/run/waf-events/events.sock` | 事件 socket |
-| `logd.event_database` | `/var/lib/waf/events.db` | 事件 SQLite |
+| `logd.event_database` | `/var/lib/waf/events.db` | 事件 SQLite；容器可通过 `WAF_EVENT_DATABASE` 指向独立卷中的路径 |
 | `logd.archive_dir` | `/var/log/waf/events` | JSONL.zstd 归档目录 |
 | `logd.queue_capacity` | `4096` | 有界事件队列（1–65536） |
 | `logd.request_samples` | `false` | 容器入口默认由 `WAF_LOG_REQUEST_SAMPLES` 设为 `true` |
@@ -73,6 +76,8 @@ wafd help              # 用法
 | `logd.retention_days` | `30` | 事件库保留天数（可为 0） |
 | `logd.archive_retention_days` | `180` | 归档保留天数（可为 0） |
 | `logd.disk_watermark_percent` | `90` | 磁盘水位（1–100） |
+| `logd.max_database_bytes` | `268435456`（256 MiB） | 事件库目标字节上限（主文件 + 有界 WAL）；写入前检查并驱逐/丢弃 |
+| `logd.max_event_rows` | `200000` | 事件库行数上限；写入前超限驱逐最旧行 |
 | `nginx.event_socket` | `/run/waf-events/events.sock` | 渲染到 NGINX 的事件 socket |
 | `nginx.geoip_db` | `/etc/waf/geoip/ip-country.mmdb` | 为空表示关闭 GeoIP |
 | `nginx.status_listen` | `127.0.0.1:18080` | 必填 loopback 诊断监听地址 |
@@ -273,12 +278,15 @@ waf {
 
 - 单管理员：Argon2id 密码哈希、登录失败限速/锁定、会话过期与撤销；
 - 登录并发保护：`/api/v1/auth/login` 在 KDF 前执行非阻塞的有界并发名额控制（默认全局 2、按客户端 1、按账号 1），并在 SQLite 事务中原子预占失败预算与检查锁定；超限快速返回 503/429，不在内存中排队等待；未知用户名仍执行 dummy Argon2id 以保持抗枚举语义；
+- 客户端 IP 与受信代理：仅当直连对端位于 `control.trusted_proxies` 时，才解析 `X-Forwarded-For` / `Forwarded` 并取最右侧非受信地址；否则一律使用 `RemoteAddr`。登录锁定按解析后的客户端 IP 隔离，账号维度保留 KDF 并发隔离而不用全局账号锁定（避免任意第三方锁死管理员）；回环直连使用独立锁定桶，保留本地恢复路径；
+- 登录日志放大防护：非法登录、锁定拒绝、无会话登出等未认证噪声按动作/错误码做全局限流与计数聚合，超限请求不逐条写审计，恢复采样时在后续审计明细中记录 `suppressed_since_last`；成功登录、已认证登出和所有管理员写操作不受采样影响；
 - 会话 Cookie：`HttpOnly`、`SameSite=Lax`，`Secure` 可配置（生产 HTTPS 环境必须启用）；
+- 控制面传输与响应头：默认仅回环监听；非回环监听必须启用认证、`Secure` Cookie 与受信反向代理配置，且拒绝非 HTTPS/非受信代理转发的远程请求。所有 API 与控制台响应设置 CSP（兼容 Vite）、`X-Frame-Options: DENY`（及 `frame-ancestors 'none'`）、`Referrer-Policy: no-referrer`，HTTPS 场景增加 HSTS；
 - CSRF token 由会话派生，写请求需要携带 `X-CSRF-Token`；
 - 初始密码可通过 `WAFD_ADMIN_PASSWORD` 一次性注入，永不写入日志或镜像；容器首次启动生成密码哈希与一次性明文文件（`root:root 0600`），首次成功登录后自动删除该明文文件；
-- 外部证书接口支持 `X-API-Key`：Key 仅保存 SHA-256 哈希；`POST /api/v1/certificates` 接受会话或 `X-API-Key`（使用 `cert`/`privkey` 字段时要求 API Key），`PATCH /api/v1/certificates/{id}` 仅接受 `X-API-Key`；外部调用无需会话 Cookie/CSRF；轮换与删除仍需管理员会话；
+- 外部证书接口支持 `X-API-Key`：Key 必须为 32–256 个可见 ASCII 字符且至少 8 种不同字符，拒绝空白/控制字符；仅保存 SHA-256 哈希（高熵 Key 足以抵抗离线预映像且不耦合主密钥轮换）。同一真实客户端每分钟 5 次验证失败后锁定 5 分钟并告警，返回 429 + `Retry-After`；`POST /api/v1/certificates` 接受会话或 `X-API-Key`（使用 `cert`/`privkey` 字段时要求 API Key），`PATCH /api/v1/certificates/{id}` 仅接受 `X-API-Key`；外部调用无需会话 Cookie/CSRF；轮换与删除仍需管理员会话；
 - 审计记录：actor、action、resource type/id、before/after hash、request ID、客户端 IP、User-Agent、结果、错误码与时间；
-- 审计不记录密码、私钥、完整 PEM、请求体、Cookie、Authorization、X-API-Key；敏感字段统一脱敏。
+- 审计不记录密码、私钥、完整 PEM、请求体、Cookie、Authorization、X-API-Key；敏感字段及 URL userinfo/查询串统一脱敏；后台按保留期与行数上限清理并输出告警；
 
 ## 7. 策略、证书与配置校验
 
@@ -417,6 +425,8 @@ waf {
 - 在线验签公钥通过 `WAF_RULE_FEED_PUBLIC_KEY`（配合 `WAF_RULE_FEED_KEY_ID`）、`WAF_RULE_FEED_PUBLIC_KEYS`（`key_id=public_key` 列表）或 `control.rule_feed` 配置；公开构建无默认公钥，未配置时在线验签 fail-closed；正式发布构建可通过 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY`/`WAF_RULE_FEED_DEFAULT_KEY_ID` Docker 构建参数注入默认公钥（底层固定 ldflags）；
 - 订阅 token 可通过 `PUT /api/v1/rule-feed` 配置/替换/清除，或通过 `WAF_RULE_FEED_TOKEN` 在数据库无 token 时一次性引导；`DELETE /api/v1/rule-feed/token` 清除已存 token（如环境变量仍设置请同步取消，避免重启后重新引导）；
 - token 使用主密钥派生密钥以 AES-256-GCM 加密存入 SQLite，只写不回显（状态仅显示掩码），日志、事件与错误信息脱敏；请求 feed 时通过 `Authorization: Bearer <token>` 传递，不写入规则包、事件或审计详情；
+- 主密钥离线轮换会同时校验并重加密已保存的规则 feed token（更新密文、nonce、fingerprint/version），与证书私钥、审计写入同事务提交；任一失败全部回滚；
+- 规则 feed URL 允许查询参数，但客户端错误、`last_error`、审计、日志、状态 URL 与前端提示都会移除 userinfo 并脱敏查询串/片段；运维仍不应把秘密放在 URL 中；
 - `WAF_RULE_FEED_INTERVAL` 默认 `24h`（带抖动），可设为 `off`（也接受 `disabled`/`false`/`0`）或 1s–168h 的 Go duration；`WAF_RULE_FEED_ALLOW_INSECURE` 默认 `false`，仅允许回环地址上的明文 HTTP 测试 feed，非回环 HTTP 仍被拒绝；
 - 无 token、token 无效或已过期时，feed 返回免费规则；有效订阅 token 返回全部已发布规则的最新完整快照。
 
@@ -496,6 +506,7 @@ waf {
 - 无 ACME 自动证书；仅 PEM 导入、轮换、重新物化与离线主密钥轮换；
 - 规则更新依赖官方托管服务的公开 feed/离线包契约，不自托管规则服务；
 - `waf-eval` 校验单条规则与在线测试，不替代完整站点/规则集集成验证；
-- 审计日志为 append-only，当前不提供自动清理/归档；
+- 审计日志保持不可变更新/普通删除保护，后台仅通过受控保留事务按保留期/行数上限清理，不提供外部归档回放；
+- 控制事件库默认限制大小与行数，写入前执行磁盘水位/配额检查；超限事件可能只保留在归档或被丢弃并计数。
 - 事件支持本地查询与导出，当前不提供离线归档回放或跨节点聚合；
 - 不对 NGINX 已拒绝的畸形请求做二次检测。

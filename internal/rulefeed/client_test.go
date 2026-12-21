@@ -3,11 +3,18 @@ package rulefeed
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
 
 func TestValidateFeedURL(t *testing.T) {
 	t.Parallel()
@@ -106,5 +113,32 @@ func TestFetcherSendsBearerAndLimitsResponses(t *testing.T) {
 	_, err = fetcher.Fetch(context.Background(), tlsFeed.URL+"/feed", "")
 	if !errors.Is(err, ErrUpstream) || !strings.Contains(strings.ToLower(err.Error()), "redirect") {
 		t.Fatalf("HTTPS downgrade redirect error = %v", err)
+	}
+}
+
+func TestFetcherRedactsURLQueryAndUserInfoSecretsFromErrors(t *testing.T) {
+	t.Parallel()
+
+	const secret = "QUERY_SECRET_FETCH_123456"
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return nil, fmt.Errorf("upstream failed for %s", req.URL.String())
+		}),
+	}
+	fetcher := NewFetcher(client, false, 1024)
+	_, err := fetcher.Fetch(
+		context.Background(),
+		"https://rules.example.com/feed?token="+secret+"&channel=latest",
+		"",
+	)
+	if !errors.Is(err, ErrUpstream) {
+		t.Fatalf("Fetch error = %v, want ErrUpstream", err)
+	}
+	if strings.Contains(err.Error(), secret) ||
+		strings.Contains(err.Error(), "token=") {
+		t.Fatalf("Fetch error leaked URL query secret: %v", err)
+	}
+	if !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("Fetch error missing redaction marker: %v", err)
 	}
 }

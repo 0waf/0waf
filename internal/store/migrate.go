@@ -355,6 +355,25 @@ var migrations = []migration{
 				CHECK (pending_attempts >= 0)`,
 		},
 	},
+	{
+		version: 3,
+		statements: []string{
+			`CREATE TABLE audit_logs_retention_guard (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				pruning INTEGER NOT NULL DEFAULT 0 CHECK (pruning IN (0, 1))
+			)`,
+			`INSERT INTO audit_logs_retention_guard (id, pruning) VALUES (1, 0)`,
+			`DROP TRIGGER IF EXISTS audit_logs_immutable_delete`,
+			`CREATE TRIGGER audit_logs_immutable_delete
+				BEFORE DELETE ON audit_logs
+				WHEN COALESCE((
+					SELECT pruning FROM audit_logs_retention_guard WHERE id = 1
+				), 0) = 0
+				BEGIN
+					SELECT RAISE(ABORT, 'audit logs are immutable');
+				END`,
+		},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

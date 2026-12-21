@@ -54,6 +54,7 @@ status_port="18080"
 nginx_status_url=""
 shutdown_requested=0
 tmp_files=()
+parsed_cidrs=()
 
 log() {
     printf '[waf-entrypoint] %s %s\n' \
@@ -91,6 +92,37 @@ ensure_dir() {
     mkdir -p -- "$path"
     chown -- "$owner" "$path"
     chmod -- "$mode" "$path"
+}
+
+parse_uint_env() {
+    local name="$1"
+    local value="$2"
+
+    if [[ ! "$value" =~ ^[0-9]+$ ]]; then
+        die "$name must be a non-negative integer"
+    fi
+    REPLY=$((10#$value))
+}
+
+parse_cidr_list() {
+    local name="$1"
+    local raw="$2"
+    local proxy
+    local -a raw_proxies=()
+
+    parsed_cidrs=()
+    if [ -z "$raw" ]; then
+        return 0
+    fi
+    IFS=',' read -r -a raw_proxies <<< "$raw"
+    for proxy in "${raw_proxies[@]}"; do
+        proxy="$(printf '%s' "$proxy" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        [ -n "$proxy" ] || continue
+        if [[ ! "$proxy" =~ ^[0-9A-Fa-f:.]+/[0-9]{1,3}$ ]]; then
+            die "$name contains an invalid CIDR entry: $proxy"
+        fi
+        parsed_cidrs+=("$proxy")
+    done
 }
 
 parse_bool_env() {
@@ -406,19 +438,41 @@ render_waf_yaml() {
     local request_samples="$4"
     local geoip_db="$5"
     local status_port="$6"
-    shift 6
+    local event_database="$7"
+    local max_db_bytes="$8"
+    local max_event_rows="$9"
+    local audit_retention_days="${10}"
+    local audit_max_rows="${11}"
+    shift 11
     local -a trusted_proxies=("$@")
+    local -a control_trusted_proxies=()
+    parse_cidr_list WAF_CONTROL_TRUSTED_PROXIES "${WAF_CONTROL_TRUSTED_PROXIES:-}"
+    if [ "${#parsed_cidrs[@]}" -gt 0 ]; then
+        control_trusted_proxies=("${parsed_cidrs[@]}")
+    fi
 
     # wafd merges this partial config over internal/config.Default(); only
     # container-specific overrides and environment-driven values are emitted.
     printf 'control:\n'
     printf '  listen: "%s"\n' "$control_listen"
     printf '  waf_eval: %s\n' "$WAF_EVAL_BIN"
+    if [ "${#control_trusted_proxies[@]}" -eq 0 ]; then
+        printf '  trusted_proxies: []\n'
+    else
+        printf '  trusted_proxies:\n'
+        local control_proxy
+        for control_proxy in "${control_trusted_proxies[@]}"; do
+            printf '    - "%s"\n' "$control_proxy"
+        done
+    fi
     printf '  auth:\n'
     printf '    enabled: true\n'
     printf "    password_hash: '%s'\n" "$password_hash"
     printf '    cookie_secure: %s\n' "$cookie_secure"
     printf '    initial_password_file: %s\n' "$INITIAL_PASSWORD_FILE"
+    printf '  audit:\n'
+    printf '    retention_days: %s\n' "$audit_retention_days"
+    printf '    max_rows: %s\n' "$audit_max_rows"
     printf '  certificates:\n'
     printf '    master_key_file: %s\n' "$MASTER_KEY_FILE"
     printf '    materialize_dir: /var/lib/waf/artifacts/certs\n'
@@ -434,7 +488,10 @@ render_waf_yaml() {
     printf '  auth_secret_file: %s\n' "$DEPLOYER_SECRET_FILE"
     printf 'logd:\n'
     printf '  socket: %s\n' "$EVENTS_SOCKET"
+    printf '  event_database: %s\n' "$event_database"
     printf '  request_samples: %s\n' "$request_samples"
+    printf '  max_database_bytes: %s\n' "$max_db_bytes"
+    printf '  max_event_rows: %s\n' "$max_event_rows"
     printf 'nginx:\n'
     printf '  event_socket: %s\n' "$EVENTS_SOCKET"
     printf '  cc_zone_name: waf_cc\n'
@@ -463,10 +520,47 @@ write_config() {
     control_listen="${WAF_CONTROL_LISTEN:-}"
     if [ -z "$control_listen" ]; then
         validate_port WAF_CONTROL_PORT "${WAF_CONTROL_PORT:-8443}"
-        control_listen="0.0.0.0:$REPLY"
+        control_listen="127.0.0.1:$REPLY"
     fi
     validate_port WAF_STATUS_PORT "${WAF_STATUS_PORT:-18080}"
     status_port="$REPLY"
+
+    local event_database_file="${WAF_EVENT_DATABASE:-$EVENTS_DB_FILE}"
+    if [[ ! "$event_database_file" =~ ^/[A-Za-z0-9._/-]+$ ]] ||
+        [[ "$event_database_file" == *"/../"* ]] ||
+        [[ "$event_database_file" == *"/.." ]] ||
+        [[ "$event_database_file" == *"//"* ]] ||
+        [[ "$event_database_file" == *"/./"* ]] ||
+        [[ "$event_database_file" == *"/." ]] ||
+        [[ "$event_database_file" == */ ]]; then
+        die "WAF_EVENT_DATABASE must be an absolute clean path without unsupported characters"
+    fi
+    local event_database_dir
+    event_database_dir="$(dirname -- "$event_database_file")"
+    case "$event_database_dir" in
+        /var/lib/waf | /var/lib/waf/*)
+            ensure_dir "$event_database_dir" "waf:waf" 0750
+            ;;
+        *)
+            if [ -L "$event_database_dir" ] || [ ! -d "$event_database_dir" ]; then
+                die "WAF_EVENT_DATABASE directory must already exist as a real directory or be under /var/lib/waf"
+            fi
+            ;;
+    esac
+    local event_candidate
+    local event_suffix
+    for event_suffix in "" "-wal" "-shm" "-journal"; do
+        event_candidate="${event_database_file}${event_suffix}"
+        [ -e "$event_candidate" ] || [ -L "$event_candidate" ] || continue
+        if [ -L "$event_candidate" ]; then
+            die "sensitive path must not be a symbolic link: $event_candidate"
+        fi
+        if [ ! -f "$event_candidate" ]; then
+            die "sensitive path must be a regular file: $event_candidate"
+        fi
+        chown waf:waf "$event_candidate"
+        chmod 0600 "$event_candidate"
+    done
 
     case "$control_listen" in
         *[[:space:]]* | *\"* | *\'* | *\\* | *\{* | *\}* | *'$'* | *';'* | *'#'*)
@@ -491,12 +585,28 @@ write_config() {
     esac
 
     local cookie_secure
-    parse_bool_env WAF_COOKIE_SECURE "${WAF_COOKIE_SECURE:-false}"
+    parse_bool_env WAF_COOKIE_SECURE "${WAF_COOKIE_SECURE:-true}"
     cookie_secure="$REPLY"
 
     local request_samples
     parse_bool_env WAF_LOG_REQUEST_SAMPLES "${WAF_LOG_REQUEST_SAMPLES:-true}"
     request_samples="$REPLY"
+
+    local max_db_bytes
+    parse_uint_env WAF_LOG_MAX_DB_BYTES "${WAF_LOG_MAX_DB_BYTES:-268435456}"
+    max_db_bytes="$REPLY"
+
+    local max_event_rows
+    parse_uint_env WAF_LOG_MAX_EVENT_ROWS "${WAF_LOG_MAX_EVENT_ROWS:-200000}"
+    max_event_rows="$REPLY"
+
+    local audit_retention_days
+    parse_uint_env WAF_AUDIT_RETENTION_DAYS "${WAF_AUDIT_RETENTION_DAYS:-90}"
+    audit_retention_days="$REPLY"
+
+    local audit_max_rows
+    parse_uint_env WAF_AUDIT_MAX_ROWS "${WAF_AUDIT_MAX_ROWS:-200000}"
+    audit_max_rows="$REPLY"
 
     local geoip_override="${WAF_GEOIP_DB:-}"
     local geoip_db=""
@@ -517,20 +627,16 @@ write_config() {
         fi
     fi
 
-    local trusted_proxies_raw="${WAF_TRUSTED_PROXIES:-}"
     local -a trusted_proxies=()
-    if [ -n "$trusted_proxies_raw" ]; then
-        local -a raw_proxies=()
-        local proxy
-        IFS=',' read -r -a raw_proxies <<< "$trusted_proxies_raw"
-        for proxy in "${raw_proxies[@]}"; do
-            proxy="$(printf '%s' "$proxy" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-            [ -n "$proxy" ] || continue
-            if [[ ! "$proxy" =~ ^[0-9A-Fa-f:.]+/[0-9]{1,3}$ ]]; then
-                die "WAF_TRUSTED_PROXIES contains an invalid CIDR entry: $proxy"
-            fi
-            trusted_proxies+=("$proxy")
-        done
+    parse_cidr_list WAF_TRUSTED_PROXIES "${WAF_TRUSTED_PROXIES:-}"
+    if [ "${#parsed_cidrs[@]}" -gt 0 ]; then
+        trusted_proxies=("${parsed_cidrs[@]}")
+    fi
+    parse_cidr_list WAF_CONTROL_TRUSTED_PROXIES "${WAF_CONTROL_TRUSTED_PROXIES:-}"
+    if [ -n "${WAF_CONTROL_TRUSTED_PROXIES:-}" ]; then
+        log "control trusted proxies: ${WAF_CONTROL_TRUSTED_PROXIES}"
+    elif [ "$cookie_secure" = "true" ]; then
+        log "control trusted proxies: none; remote HTTPS access requires an explicitly listed reverse proxy"
     fi
 
     local password_hash=""
@@ -549,6 +655,11 @@ write_config() {
         "$request_samples" \
         "$geoip_db" \
         "$status_port" \
+        "$event_database_file" \
+        "$max_db_bytes" \
+        "$max_event_rows" \
+        "$audit_retention_days" \
+        "$audit_max_rows" \
         "${trusted_proxies[@]}" > "$yaml_tmp"
 
     chown root:waf "$yaml_tmp"

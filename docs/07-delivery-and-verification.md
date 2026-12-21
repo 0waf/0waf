@@ -150,7 +150,9 @@ python3 -m unittest discover -s tests/e2e -p 'test_*.py'
 bash scripts/check-dependencies.sh
 ```
 
-脚本检查当前 Go 版本、`go mod verify`、`go list -m all` 模块摘要，并在 `govulncheck` 已安装（或 `WAF_GOVULNCHECK` 指向可执行文件）时运行 `govulncheck ./...`；未安装时显式输出 `SKIP: govulncheck not installed`。公开仓库不做自动 SBOM。
+脚本检查当前 Go 版本、`go mod verify`、`go list -m all` 模块摘要，并运行 `govulncheck ./...`（使用 `WAF_GOVULNCHECK` 或 PATH）。缺少 `govulncheck` 默认直接失败；CI 与发布任务安装固定版本 `golang.org/x/vuln/cmd/govulncheck@v1.11.0` 并执行 `--require-govulncheck`。仅本地无工具时可显式加 `--allow-missing-govulncheck` 输出显式 `SKIP`。公开仓库不做自动 SBOM。
+
+`docker/Dockerfile` 的基础镜像（Node、Go、Debian）固定到核验过的 OCI index digest，`.github/workflows/` 的 GitHub Actions 固定到完整 commit SHA；升级时必须显式更新并重新核验。`govulncheck` 版本、基础镜像 digest 与 Actions SHA 均为随仓库维护的供应链基线。
 
 ## 5. 验证矩阵
 

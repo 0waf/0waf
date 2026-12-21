@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -20,7 +21,13 @@ const eventSchemaVersion = 1
 // eventStore is the single-writer SQLite event database. The event_id primary
 // key makes replayed datagrams and archive imports idempotent.
 type eventStore struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
+	rows atomic.Int64
+	// bytes tracks the approximate or last-refreshed on-disk size of the main
+	// database and WAL file. It is refreshed before quota checks and on close.
+	bytes    atomic.Int64
+	walBytes atomic.Int64
 }
 
 func openEventStore(path string) (*eventStore, error) {
@@ -57,7 +64,16 @@ func openEventStore(path string) (*eventStore, error) {
 			return fail(fmt.Errorf("tighten event database permissions: %w", err))
 		}
 	}
-	return &eventStore{db: db}, nil
+	store := &eventStore{db: db, path: path}
+	if err := store.refreshDiskStats(); err != nil {
+		return fail(err)
+	}
+	rows, err := store.count(context.Background())
+	if err != nil {
+		return fail(err)
+	}
+	store.rows.Store(rows)
+	return store, nil
 }
 
 func ensureEventSchema(db *sql.DB) error {
@@ -137,6 +153,14 @@ func (s *eventStore) insert(ctx context.Context, event Event) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("marshal event: %w", err)
 	}
+	return s.insertEncoded(ctx, event, payload)
+}
+
+func (s *eventStore) insertEncoded(
+	ctx context.Context,
+	event Event,
+	payload []byte,
+) (bool, error) {
 	ts := event.OccurredAt()
 	wouldBlock := 0
 	if event.WouldBlock {
@@ -167,6 +191,10 @@ func (s *eventStore) insert(ctx context.Context, event Event) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("read inserted event count: %w", err)
 	}
+	if rows == 1 {
+		s.rows.Add(1)
+		s.bytes.Add(int64(len(payload)) + 512)
+	}
 	return rows == 1, nil
 }
 
@@ -179,7 +207,193 @@ func (s *eventStore) deleteOlderThan(ctx context.Context, cutoff time.Time) (int
 	if err != nil {
 		return 0, fmt.Errorf("delete expired events: %w", err)
 	}
-	return result.RowsAffected()
+	removed, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("read deleted event count: %w", err)
+	}
+	if removed > 0 {
+		s.rows.Add(-removed)
+	}
+	return removed, nil
+}
+
+func (s *eventStore) evictOldest(ctx context.Context, limit int64) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	result, err := s.db.ExecContext(ctx, `
+		DELETE FROM events
+		WHERE event_id IN (
+			SELECT event_id FROM events
+			ORDER BY ts_unix_ms ASC, event_id ASC
+			LIMIT ?
+		)
+	`, limit)
+	if err != nil {
+		return 0, fmt.Errorf("evict oldest events: %w", err)
+	}
+	removed, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("read evicted event count: %w", err)
+	}
+	if removed > 0 {
+		s.rows.Add(-removed)
+	}
+	return removed, nil
+}
+
+func (s *eventStore) refreshDiskStats() error {
+	if isMemoryDatabasePath(s.path) {
+		s.bytes.Store(0)
+		s.walBytes.Store(0)
+		return nil
+	}
+	mainInfo, err := os.Stat(s.path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat event database file: %w", err)
+	}
+	var mainSize int64
+	if mainInfo != nil {
+		mainSize = mainInfo.Size()
+	}
+	walInfo, err := os.Stat(s.path + "-wal")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat event database WAL: %w", err)
+	}
+	var walSize int64
+	if walInfo != nil {
+		walSize = walInfo.Size()
+	}
+	s.walBytes.Store(walSize)
+	s.bytes.Store(mainSize + walSize)
+	return nil
+}
+
+func (s *eventStore) checkpointTruncate(ctx context.Context) error {
+	if isMemoryDatabasePath(s.path) {
+		return nil
+	}
+	var busy, logFrames, checkpointed int
+	if err := s.db.QueryRowContext(
+		ctx,
+		"PRAGMA wal_checkpoint(TRUNCATE)",
+	).Scan(&busy, &logFrames, &checkpointed); err != nil {
+		return fmt.Errorf("checkpoint event database WAL: %w", err)
+	}
+	return nil
+}
+
+func (s *eventStore) freelistBytes(ctx context.Context) (int64, error) {
+	if isMemoryDatabasePath(s.path) {
+		return 0, nil
+	}
+	var pageSize, freelist int64
+	if err := s.db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize); err != nil {
+		return 0, fmt.Errorf("read event database page size: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&freelist); err != nil {
+		return 0, fmt.Errorf("read event database freelist: %w", err)
+	}
+	if freelist < 0 {
+		freelist = 0
+	}
+	return freelist * pageSize, nil
+}
+
+// enforceQuota keeps the event table within row and on-disk byte bounds before
+// a new event is written. It evicts oldest rows in batches, truncates the WAL,
+// and reuses freed pages. The caller counts evictions and drops the incoming
+// event when allowed is false.
+func (s *eventStore) enforceQuota(
+	ctx context.Context,
+	maxRows int64,
+	maxBytes int64,
+	incomingBytes int64,
+) (evicted int64, allowed bool, err error) {
+	if maxRows > 0 && s.rows.Load() >= maxRows {
+		batch := maxRows / 10
+		if batch < 1 {
+			batch = 1
+		}
+		if rows := s.rows.Load(); batch > rows {
+			batch = rows
+		}
+		removed, err := s.evictOldest(ctx, batch)
+		if err != nil {
+			return evicted, false, err
+		}
+		evicted += removed
+	}
+
+	if maxBytes <= 0 {
+		return evicted, true, nil
+	}
+	if err := s.refreshDiskStats(); err != nil {
+		return evicted, false, err
+	}
+	budget := incomingBytes + 512
+	walLimit := maxBytes / 8
+	if walLimit < 4<<10 {
+		walLimit = 4 << 10
+	}
+	if s.walBytes.Load() > walLimit {
+		if err := s.checkpointTruncate(ctx); err != nil {
+			return evicted, false, err
+		}
+		if err := s.refreshDiskStats(); err != nil {
+			return evicted, false, err
+		}
+	}
+	for attempt := 0; attempt < 8; attempt++ {
+		free, err := s.freelistBytes(ctx)
+		if err != nil {
+			return evicted, false, err
+		}
+		if s.bytes.Load()-free+budget <= maxBytes {
+			return evicted, true, nil
+		}
+		rows := s.rows.Load()
+		if rows <= 0 {
+			break
+		}
+		// Leave roughly 10% headroom so quota enforcement does not need an
+		// expensive WAL checkpoint on every subsequent event.
+		averageRowBytes := s.bytes.Load() / rows
+		if averageRowBytes < 512 {
+			averageRowBytes = 512
+		}
+		target := maxBytes - maxBytes/10 - budget
+		if target < 0 {
+			target = 0
+		}
+		need := s.bytes.Load() - free - target
+		if need < budget {
+			need = budget
+		}
+		batch := (need + averageRowBytes - 1) / averageRowBytes
+		if batch < 1 {
+			batch = 1
+		}
+		if batch > rows {
+			batch = rows
+		}
+		removed, err := s.evictOldest(ctx, batch)
+		if err != nil {
+			return evicted, false, err
+		}
+		evicted += removed
+		if err := s.checkpointTruncate(ctx); err != nil {
+			return evicted, false, err
+		}
+		if err := s.refreshDiskStats(); err != nil {
+			return evicted, false, err
+		}
+	}
+	free, err := s.freelistBytes(ctx)
+	if err != nil {
+		return evicted, false, err
+	}
+	return evicted, s.bytes.Load()-free+budget <= maxBytes, nil
 }
 
 func (s *eventStore) count(ctx context.Context) (int64, error) {

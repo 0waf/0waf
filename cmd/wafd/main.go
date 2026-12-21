@@ -47,8 +47,9 @@ The config file is YAML or JSON with strict unknown-field rejection.
   rotate-master-key
             Offline operator command (requires wafd control to be stopped).
             Re-encrypts every stored certificate private key from
-            control.certificates.master_key_file to --new-master-key-file in
-            one SQLite transaction, appends a safe audit entry, leaves both
+            control.certificates.master_key_file to --new-master-key-file and
+            re-encrypts the stored rule-feed subscription token (when present)
+            in one SQLite transaction, appends a safe audit entry, leaves both
             key files untouched, and prints one non-secret JSON summary. Any
             failure leaves the database unchanged.
   hash-password

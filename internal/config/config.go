@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -19,6 +21,7 @@ import (
 	"github.com/0waf/0waf/internal/deployer"
 	"github.com/0waf/0waf/internal/domain"
 	"github.com/0waf/0waf/internal/nginxconf"
+	"github.com/0waf/0waf/internal/trustproxy"
 )
 
 const (
@@ -59,11 +62,25 @@ type Config struct {
 type ControlConfig struct {
 	Listen   string `yaml:"listen" json:"listen"`
 	Database string `yaml:"database" json:"database"`
+	// TrustedProxies is the explicit CIDR allowlist for a TLS-terminating
+	// reverse proxy in front of the control listener. Forwarding headers from
+	// any other peer are ignored. Forwarding headers from a trusted peer are
+	// used for the real client IP (login lockout and audit) and for TLS
+	// detection.
+	TrustedProxies []string `yaml:"trusted_proxies" json:"trusted_proxies"`
 	// WAFEval is the C waf-eval binary used for custom-rule validation/testing.
 	WAFEval      string            `yaml:"waf_eval" json:"waf_eval"`
 	Auth         AuthConfig        `yaml:"auth" json:"auth"`
+	Audit        AuditConfig       `yaml:"audit" json:"audit"`
 	Certificates CertificateConfig `yaml:"certificates" json:"certificates"`
 	RuleFeed     RuleFeedConfig    `yaml:"rule_feed" json:"rule_feed"`
+}
+
+// AuditConfig bounds the append-only audit log table. Rows older than
+// RetentionDays and the oldest rows above MaxRows are pruned periodically.
+type AuditConfig struct {
+	RetentionDays int `yaml:"retention_days" json:"retention_days"`
+	MaxRows       int `yaml:"max_rows" json:"max_rows"`
 }
 
 // RuleFeedConfig configures the signed online rule feed client. The default
@@ -220,6 +237,8 @@ type LogdConfig struct {
 	RetentionDays         int    `yaml:"retention_days" json:"retention_days"`
 	ArchiveRetentionDays  int    `yaml:"archive_retention_days" json:"archive_retention_days"`
 	DiskWatermarkPercent  int    `yaml:"disk_watermark_percent" json:"disk_watermark_percent"`
+	MaxDatabaseBytes      int64  `yaml:"max_database_bytes" json:"max_database_bytes"`
+	MaxEventRows          int64  `yaml:"max_event_rows" json:"max_event_rows"`
 }
 
 const (
@@ -260,6 +279,10 @@ func Default() Config {
 				MaxFailedAttempts: defaultMaxFailedAttempts,
 				LockoutSeconds:    defaultLockoutSeconds,
 			},
+			Audit: AuditConfig{
+				RetentionDays: domain.DefaultAuditRetentionDays,
+				MaxRows:       domain.DefaultAuditMaxRows,
+			},
 			RuleFeed: RuleFeedConfig{
 				Interval: "24h",
 			},
@@ -280,6 +303,8 @@ func Default() Config {
 			RetentionDays:         defaultLogdRetentionDays,
 			ArchiveRetentionDays:  defaultLogdArchiveRetentionDays,
 			DiskWatermarkPercent:  defaultLogdDiskWatermarkPercent,
+			MaxDatabaseBytes:      domain.DefaultLogdMaxDatabaseBytes,
+			MaxEventRows:          domain.DefaultLogdMaxEventRows,
 		},
 		Nginx: NginxConfig{
 			GeoIPDB:      defaultGeoIPDB,
@@ -357,8 +382,15 @@ func (c ControlConfig) validate() error {
 	if c.Listen == "" {
 		return errors.New("control.listen must not be empty")
 	}
+	loopbackListen, err := validateControlListen(c.Listen)
+	if err != nil {
+		return err
+	}
 	if c.Database == "" {
 		return errors.New("control.database must not be empty")
+	}
+	if _, err := trustproxy.ParseCIDRs(c.TrustedProxies); err != nil {
+		return fmt.Errorf("control.trusted_proxies: %w", err)
 	}
 	if err := validateRequiredAbsoluteCleanPath("control.waf_eval", c.WAFEval); err != nil {
 		return err
@@ -366,10 +398,80 @@ func (c ControlConfig) validate() error {
 	if err := c.Auth.Validate(); err != nil {
 		return err
 	}
+	if err := c.Audit.Validate(); err != nil {
+		return err
+	}
 	if err := c.Certificates.Validate(); err != nil {
 		return err
 	}
+	if !loopbackListen {
+		if !c.Auth.Enabled {
+			return errors.New(
+				"control.listen may bind a non-loopback address only when control.auth.enabled is true",
+			)
+		}
+		if !c.Auth.CookieSecure {
+			return errors.New(
+				"control.listen may bind a non-loopback address only when control.auth.cookie_secure is true",
+			)
+		}
+		if len(c.TrustedProxies) == 0 {
+			return errors.New(
+				"control.listen may bind a non-loopback address only behind an HTTPS reverse proxy listed in control.trusted_proxies",
+			)
+		}
+	}
 	return c.RuleFeed.Validate()
+}
+
+// validateControlListen validates host:port syntax and reports whether the
+// listen address is loopback-only. Wildcard and non-loopback hosts return
+// false so callers can enforce the explicit external-exposure contract.
+func validateControlListen(listen string) (bool, error) {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false, errors.New("control.listen must use host:port syntax")
+	}
+	if strings.ContainsAny(listen, " \t\r\n\"'\\;{}$#") {
+		return false, errors.New("control.listen contains unsupported characters")
+	}
+	for _, character := range port {
+		if character < '0' || character > '9' {
+			return false, errors.New("control.listen port must be numeric")
+		}
+	}
+	number, err := strconv.Atoi(port)
+	if err != nil || number < 1 || number > 65535 {
+		return false, errors.New("control.listen port must be between 1 and 65535")
+	}
+	host = strings.TrimSpace(host)
+	if host == "localhost" {
+		return true, nil
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback(), nil
+	}
+	// Any other hostname or wildcard form is treated as externally reachable
+	// unless it explicitly names a loopback address above.
+	if host == "" {
+		return false, nil
+	}
+	for _, r := range host {
+		if !(r == '.' || r == '-' || r == ':' ||
+			(r >= '0' && r <= '9') ||
+			(r >= 'a' && r <= 'z') ||
+			(r >= 'A' && r <= 'Z')) {
+			return false, errors.New("control.listen host contains invalid characters")
+		}
+	}
+	return false, nil
+}
+
+// ControlListenIsLoopback reports whether a control.listen value is a valid
+// loopback-only host:port address. Invalid values return false.
+func ControlListenIsLoopback(listen string) bool {
+	loopback, err := validateControlListen(listen)
+	return err == nil && loopback
 }
 
 func (c DeployerConfig) validate() error {
@@ -451,6 +553,43 @@ func (c LogdConfig) validate() error {
 			"logd.disk_watermark_percent must be between %d and %d",
 			domain.MinLogdDiskWatermarkPercent,
 			domain.MaxLogdDiskWatermarkPercent,
+		)
+	}
+	if c.MaxDatabaseBytes < domain.MinLogdMaxDatabaseBytes ||
+		c.MaxDatabaseBytes > domain.MaxLogdMaxDatabaseBytes {
+		return fmt.Errorf(
+			"logd.max_database_bytes must be between %d and %d",
+			domain.MinLogdMaxDatabaseBytes,
+			domain.MaxLogdMaxDatabaseBytes,
+		)
+	}
+	if c.MaxEventRows < domain.MinLogdMaxEventRows ||
+		c.MaxEventRows > domain.MaxLogdMaxEventRows {
+		return fmt.Errorf(
+			"logd.max_event_rows must be between %d and %d",
+			domain.MinLogdMaxEventRows,
+			domain.MaxLogdMaxEventRows,
+		)
+	}
+	return nil
+}
+
+// Validate checks the audit retention and capacity bounds.
+func (a AuditConfig) Validate() error {
+	if a.RetentionDays < domain.MinAuditRetentionDays ||
+		a.RetentionDays > domain.MaxAuditRetentionDays {
+		return fmt.Errorf(
+			"control.audit.retention_days must be between %d and %d",
+			domain.MinAuditRetentionDays,
+			domain.MaxAuditRetentionDays,
+		)
+	}
+	if a.MaxRows < domain.MinAuditMaxRows ||
+		a.MaxRows > domain.MaxAuditMaxRows {
+		return fmt.Errorf(
+			"control.audit.max_rows must be between %d and %d",
+			domain.MinAuditMaxRows,
+			domain.MaxAuditMaxRows,
 		)
 	}
 	return nil

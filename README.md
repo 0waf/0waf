@@ -91,9 +91,11 @@ docker compose up -d
 
 控制面与本机诊断入口：
 
-- Web 控制台与 API：`http://<host>:8443`（可通过 `WAF_CONTROL_PORT` 或 `WAF_CONTROL_LISTEN` 调整）。
+- Web 控制台与 API：默认仅监听 `http://127.0.0.1:8443`（可通过 `WAF_CONTROL_PORT` 或 `WAF_CONTROL_LISTEN` 调整）。
 - 健康检查：`http://127.0.0.1:8443/healthz`。
 - NGINX 诊断：`http://127.0.0.1:18080/__waf/status` 与 `http://127.0.0.1:18080/__waf/metrics`，仅监听回环地址。
+
+控制面默认不对外监听。需要远程访问时，显式设置非回环 `WAF_CONTROL_LISTEN`，同时启用认证、保持 `WAF_COOKIE_SECURE=true`，并通过 `WAF_CONTROL_TRUSTED_PROXIES` 仅信任实际终止 HTTPS 的反向代理 CIDR；远程明文 HTTP 会被拒绝。控制面反向代理应透传 `X-Forwarded-Proto: https`，且 `WAF_CONTROL_TRUSTED_PROXIES` 与 NGINX 业务流量使用的 `WAF_TRUSTED_PROXIES` 是独立配置。
 
 ### 首次登录
 
@@ -103,7 +105,9 @@ docker compose up -d
 docker compose exec waf cat /var/lib/waf/initial-admin-password
 ```
 
-本地 HTTP 访问控制台时 `WAF_COOKIE_SECURE` 默认 `false`；在前端反向代理终止 HTTPS 后，应设置为 `true`。证书主密钥首次启动时自动生成到 `/etc/waf/cert-master.key`（`0400 waf:waf`），请单独、加密备份。
+`WAF_COOKIE_SECURE` 默认 `true`，会话 Cookie 仅通过 HTTPS（或可信 HTTPS 反向代理）发送。仅在本机回环做明文 HTTP 调试时，才显式设置 `WAF_COOKIE_SECURE=false`；非回环监听搭配 `cookie_secure=false` 或关闭认证会被配置校验拒绝。证书主密钥首次启动时自动生成到 `/etc/waf/cert-master.key`（`0400 waf:waf`），请单独、加密备份。
+
+审计日志默认保留 90 天、最多 200,000 行，后台定期清理并在清理或达到上限时输出告警日志；可通过 `WAF_AUDIT_RETENTION_DAYS` 与 `WAF_AUDIT_MAX_ROWS` 调整。事件库同样默认限制为 256 MiB / 200,000 行，写入前检查磁盘水位与配额，超限事件从事件库丢弃/驱逐并计数，详见 [deploy/README.md](deploy/README.md)。
 
 ### 规则源与离线导入
 
@@ -123,6 +127,7 @@ docker compose exec waf cat /var/lib/waf/initial-admin-password
 
 - **在线更新**：后端已实现首次空规则自动检查（配置了 URL 时）、手动检查（`POST /api/v1/rule-feed/check`）、默认 24 小时定时检查（带抖动，可设 `off`）与状态查询（`GET /api/v1/rule-feed`）。首次自动检查只有在 URL 已配置且公钥可用时才能验签成功；未配置公钥、拉取失败或返回空规则时保持当前/空规则并记录状态，不会跳过验签。
 - **订阅 token**：可通过 `PUT /api/v1/rule-feed` 配置/替换/清除，或通过 `WAF_RULE_FEED_TOKEN` 在无已存 token 时一次性引导。token 使用主密钥派生密钥以 AES-256-GCM 加密存入 SQLite，只写不回显（状态只显示掩码），日志与错误信息脱敏；请求 feed 时使用 `Authorization: Bearer <token>`。清除方式：调用 `DELETE /api/v1/rule-feed/token`（或 `PUT /api/v1/rule-feed` 传 `{"token":""}`）；如同时设置了 `WAF_RULE_FEED_TOKEN`，还需取消设置，避免重启后再次引导。
+- **URL 脱敏与密钥轮换**：规则 feed URL 的 userinfo 与查询串不会进入 `last_error`、审计、日志、状态展示或前端提示（统一脱敏为 `[REDACTED]`）；不要把秘密放在 URL 查询参数中。离线执行 `wafd rotate-master-key` 时会在同一事务中重加密证书私钥与已保存的规则 feed token，任何失败全部回滚。
 - **公钥与 fail-closed**：公开构建不内置官方公钥；需通过 `WAF_RULE_FEED_PUBLIC_KEY`/`WAF_RULE_FEED_PUBLIC_KEYS` 或 `control.rule_feed` 配置（正式发布构建可通过 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY`/`WAF_RULE_FEED_DEFAULT_KEY_ID` 构建参数注入默认公钥）。未配置公钥时在线 feed 检查失败并保留旧规则，不会降级为跳过签名校验。
 - **离线导入与回滚**：离线场景可通过 `PUT/POST /api/v1/rule-catalog` 导入最小全量规则包或签名 feed 规则包（签名包使用已配置公钥校验 Ed25519 签名、`key_id` 与 `sequence` 防回滚），同样走 Pack 编译、部署器校验、失败保留与审计，并记录到最近 5 个应用历史供 `POST /api/v1/rule-feed/rollback` 手动回滚。在线 feed 快照与签名离线规则包回滚时都会重新校验签名，且不会降低已接受的 `sequence` 水印；在线自动更新不会降级。
 - **校验与兼容性**：在线更新时校验来源与 TLS、schema、SHA-256/`ruleset_version`、Ed25519 签名（含 `key_id`）与单调 `sequence` 防回滚，再编译并原子应用；任何失败都保留旧规则。规则 ID 不复用；下架通过 `deprecated` 标记。若新规则包移除了仍被站点策略引用的规则 ID，0waf 会拒绝应用并提示具体站点。

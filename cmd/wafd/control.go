@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,7 +19,9 @@ import (
 	"github.com/0waf/0waf/internal/config"
 	"github.com/0waf/0waf/internal/deployer"
 	"github.com/0waf/0waf/internal/nginxconf"
+	"github.com/0waf/0waf/internal/securityheaders"
 	"github.com/0waf/0waf/internal/store"
+	"github.com/0waf/0waf/internal/trustproxy"
 	"github.com/0waf/0waf/internal/webui"
 	"github.com/0waf/0waf/pkg/banadmin"
 	"github.com/0waf/0waf/pkg/wafeval"
@@ -79,6 +82,43 @@ func buildControlHandler(
 	return webui.Wrap(apiHandler, webui.Options{Dir: uiDir, Logger: logger}), uiAvailable
 }
 
+// wrapControlHandler enforces the external-exposure contract for both API and
+// web console requests. Loopback peers remain usable as the local recovery
+// path; remote peers must present TLS or arrive through a trusted proxy that
+// reports HTTPS. Security headers (including HSTS for HTTPS) are applied here
+// for the combined API and UI surface.
+func wrapControlHandler(
+	next http.Handler,
+	trustedProxyValues []string,
+	requireSecureTransport bool,
+) (http.Handler, error) {
+	prefixes, err := trustproxy.ParseCIDRs(trustedProxyValues)
+	if err != nil {
+		return nil, fmt.Errorf("control trusted proxies: %w", err)
+	}
+	localAddrs := trustproxy.LocalAddresses()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secure := trustproxy.RequestIsHTTPS(r, prefixes)
+		securityheaders.Apply(w.Header(), secure)
+		if requireSecureTransport && !secure {
+			peer, _ := trustproxy.ParseRemoteAddr(r.RemoteAddr)
+			if !trustproxy.IsLocalAddress(peer, localAddrs) {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Content-Type", "application/problem+json; charset=utf-8")
+				w.WriteHeader(http.StatusUpgradeRequired)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"type":   "about:blank",
+					"title":  http.StatusText(http.StatusUpgradeRequired),
+					"status": http.StatusUpgradeRequired,
+					"detail": "控制面仅接受 HTTPS 或受信反向代理转发的请求",
+				})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	}), nil
+}
+
 func runControl(args []string, stderr io.Writer) error {
 	opts, err := parseControlFlags(args, stderr)
 	if err != nil {
@@ -93,6 +133,18 @@ func runControl(args []string, stderr io.Writer) error {
 	ctx, stop := commandContext()
 	defer stop()
 	logger := newLogger(stderr)
+	if !cfg.Control.Auth.Enabled {
+		logger.Warn(
+			"control authentication is disabled; keep control.listen on loopback only",
+			"listen", cfg.Control.Listen,
+		)
+	}
+	if !cfg.Control.Auth.CookieSecure {
+		logger.Warn(
+			"control session cookies are not marked Secure; use only for plain loopback HTTP testing",
+			"listen", cfg.Control.Listen,
+		)
+	}
 	authOptions, err := buildAuthOptions(cfg.Control.Auth)
 	if err != nil {
 		return fmt.Errorf("control: %w", err)
@@ -174,10 +226,16 @@ func runControl(args []string, stderr io.Writer) error {
 			URL:        cfg.Deployer.StatusURL,
 			HTTPClient: deployerStatusHTTPClient,
 		},
-		Auth:         authOptions,
-		Certificates: certificateOptions,
-		Bans:         banService,
-		RuleFeed:     ruleFeedOptions,
+		Auth: authOptions,
+		Audit: api.AuditOptions{
+			RetentionDays: cfg.Control.Audit.RetentionDays,
+			MaxRows:       cfg.Control.Audit.MaxRows,
+		},
+		Certificates:           certificateOptions,
+		Bans:                   banService,
+		RuleFeed:               ruleFeedOptions,
+		TrustedProxies:         cfg.Control.TrustedProxies,
+		RequireSecureTransport: !config.ControlListenIsLoopback(cfg.Control.Listen),
 	})
 	if err := apiService.BootstrapRuleFeed(ctx); err != nil {
 		logger.Error(
@@ -186,6 +244,14 @@ func runControl(args []string, stderr io.Writer) error {
 		)
 	}
 	handler, uiAvailable := buildControlHandler(apiService, opts.uiDir, logger)
+	handler, err = wrapControlHandler(
+		handler,
+		cfg.Control.TrustedProxies,
+		!config.ControlListenIsLoopback(cfg.Control.Listen),
+	)
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
 	ruleFeedIntervalLabel := "off"
 	if ruleFeedOptions.Interval > 0 {
 		ruleFeedIntervalLabel = ruleFeedOptions.Interval.String()
@@ -234,7 +300,12 @@ func runControl(args []string, stderr io.Writer) error {
 
 	errCh := make(chan error, 1)
 	feedDone := make(chan struct{})
+	auditDone := make(chan struct{})
 	go banService.Run(ctx)
+	go func() {
+		apiService.RunAuditMaintenance(ctx)
+		close(auditDone)
+	}()
 	go func() {
 		apiService.RunRuleFeed(ctx)
 		close(feedDone)
@@ -245,6 +316,12 @@ func runControl(args []string, stderr io.Writer) error {
 
 	select {
 	case err := <-errCh:
+		stop()
+		select {
+		case <-auditDone:
+		case <-time.After(2 * time.Second):
+			logger.Warn("audit maintenance did not stop before shutdown timeout")
+		}
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
@@ -270,6 +347,11 @@ func runControl(args []string, stderr io.Writer) error {
 		case <-feedDone:
 		case <-shutdownCtx.Done():
 			logger.Warn("rule feed scheduler did not stop before shutdown timeout")
+		}
+		select {
+		case <-auditDone:
+		case <-shutdownCtx.Done():
+			logger.Warn("audit maintenance did not stop before shutdown timeout")
 		}
 		err := <-errCh
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {

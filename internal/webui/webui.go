@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/0waf/0waf/internal/securityheaders"
 )
 
 const (
@@ -137,7 +139,7 @@ func isAPIPath(p string) bool {
 }
 
 func (h *handler) serveUI(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("X-Content-Type-Options", "nosniff")
+	securityheaders.Apply(w.Header(), requestIsHTTPS(r))
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		writePlain(w, r, http.StatusMethodNotAllowed, "method not allowed")
@@ -197,6 +199,22 @@ func (h *handler) serveUI(w http.ResponseWriter, r *http.Request) {
 	}
 	defer index.Close()
 	h.serveFile(w, r, "/"+indexFile, index)
+}
+
+func requestIsHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	// The production control wrapper validates trusted proxies and also sets
+	// HSTS. For direct handler tests, honor an explicit HTTPS forwarding hint.
+	for _, value := range r.Header.Values("X-Forwarded-Proto") {
+		parts := strings.Split(value, ",")
+		last := strings.ToLower(strings.TrimSpace(parts[len(parts)-1]))
+		if last == "https" {
+			return true
+		}
+	}
+	return false
 }
 
 // openRegular opens rel only when it resolves to a regular file within root.

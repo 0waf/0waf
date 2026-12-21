@@ -20,7 +20,7 @@ bash scripts/check-dependencies.sh
 
 - `scripts/acceptance.py --quick` 覆盖 Go test/vet/build、Python E2E harness 单测、rules 校验/测试（如存在）、公开边界检查、备份/恢复测试与 Web `pnpm install/build/test/typecheck`；缺少 pnpm 时显式 `SKIP`；
 - 完整模式（不带 `--quick`）额外运行 Go race、Go fuzz smoke 与全部 E2E 脚本；缺少 Docker 的 E2E 输出显式 `SKIP`；
-- `scripts/check-dependencies.sh` 检查 Go 版本、`go mod verify`、`go list -m all` 与 `govulncheck`（已安装时），不依赖 SBOM。
+- `scripts/check-dependencies.sh` 检查 Go 版本、`go mod verify`、`go list -m all` 并运行 `govulncheck`；缺失工具默认失败，仅本地可显式 `--allow-missing-govulncheck` 输出 `SKIP`，不依赖 SBOM。
 
 ## Go 测试
 

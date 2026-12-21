@@ -10,6 +10,7 @@ package logd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -34,6 +35,7 @@ const (
 	retentionInterval       = time.Hour
 	archiveFailureBackoff   = 5 * time.Second
 	diskUsageCheckInterval  = 2 * time.Second
+	statsLogInterval        = 5 * time.Minute
 	dropLogInterval         = time.Second
 	sinkErrorLogInterval    = 5 * time.Second
 )
@@ -61,6 +63,8 @@ type Options struct {
 	RetentionDays         int
 	ArchiveRetentionDays  int
 	DiskWatermarkPercent  int
+	MaxDatabaseBytes      int64
+	MaxEventRows          int64
 
 	now       func() time.Time
 	diskUsage func(string) (float64, error)
@@ -80,9 +84,15 @@ type Stats struct {
 	QueueDepth       int    `json:"queue_depth"`
 	QueueCapacity    int    `json:"queue_capacity"`
 
-	Persisted  uint64 `json:"persisted"`
-	Duplicates uint64 `json:"duplicates"`
-	DBErrors   uint64 `json:"db_errors"`
+	Persisted     uint64 `json:"persisted"`
+	Duplicates    uint64 `json:"duplicates"`
+	DBErrors      uint64 `json:"db_errors"`
+	DatabaseBytes int64  `json:"database_bytes"`
+	DatabaseRows  int64  `json:"database_rows"`
+
+	DBWatermarkDropped uint64 `json:"db_watermark_dropped"`
+	DBQuotaDropped     uint64 `json:"db_quota_dropped"`
+	DBCapacityEvicted  uint64 `json:"db_capacity_evicted"`
 
 	Archived                uint64 `json:"archived"`
 	ArchiveErrors           uint64 `json:"archive_errors"`
@@ -118,9 +128,12 @@ type Server struct {
 	oversizedDropped atomic.Uint64
 	queueFullDropped atomic.Uint64
 
-	persisted  atomic.Uint64
-	duplicates atomic.Uint64
-	dbErrors   atomic.Uint64
+	persisted          atomic.Uint64
+	duplicates         atomic.Uint64
+	dbErrors           atomic.Uint64
+	dbWatermarkDropped atomic.Uint64
+	dbQuotaDropped     atomic.Uint64
+	dbCapacityEvicted  atomic.Uint64
 
 	archived                atomic.Uint64
 	archiveErrors           atomic.Uint64
@@ -136,6 +149,8 @@ type Server struct {
 	diskCheckedAt      time.Time
 	diskBlocked        bool
 	archiveBlockedTill time.Time
+	dbDiskCheckedAt    time.Time
+	dbDiskBlocked      bool
 }
 
 // Listen opens persistence, creates the local Unix datagram socket with mode
@@ -260,6 +275,26 @@ func normalizeOptions(opts *Options) error {
 			domain.MaxLogdDiskWatermarkPercent,
 		)
 	}
+	if opts.MaxDatabaseBytes <= 0 {
+		opts.MaxDatabaseBytes = domain.DefaultLogdMaxDatabaseBytes
+	}
+	if opts.MaxDatabaseBytes > domain.MaxLogdMaxDatabaseBytes {
+		return fmt.Errorf(
+			"logd max database bytes %d exceeds %d",
+			opts.MaxDatabaseBytes,
+			domain.MaxLogdMaxDatabaseBytes,
+		)
+	}
+	if opts.MaxEventRows <= 0 {
+		opts.MaxEventRows = domain.DefaultLogdMaxEventRows
+	}
+	if opts.MaxEventRows > domain.MaxLogdMaxEventRows {
+		return fmt.Errorf(
+			"logd max event rows %d exceeds %d",
+			opts.MaxEventRows,
+			domain.MaxLogdMaxEventRows,
+		)
+	}
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -280,6 +315,12 @@ func (s *Server) SocketPath() string {
 // Stats returns a race-safe snapshot of sink counters.
 func (s *Server) Stats() Stats {
 	depth, capacity := s.queue.snapshot()
+	var databaseBytes, databaseRows int64
+	if s.store != nil {
+		_ = s.store.refreshDiskStats()
+		databaseBytes = s.store.bytes.Load()
+		databaseRows = s.store.rows.Load()
+	}
 	return Stats{
 		Datagrams:               s.datagrams.Load(),
 		Bytes:                   s.bytesReceived.Load(),
@@ -293,6 +334,11 @@ func (s *Server) Stats() Stats {
 		Persisted:               s.persisted.Load(),
 		Duplicates:              s.duplicates.Load(),
 		DBErrors:                s.dbErrors.Load(),
+		DatabaseBytes:           databaseBytes,
+		DatabaseRows:            databaseRows,
+		DBWatermarkDropped:      s.dbWatermarkDropped.Load(),
+		DBQuotaDropped:          s.dbQuotaDropped.Load(),
+		DBCapacityEvicted:       s.dbCapacityEvicted.Load(),
 		Archived:                s.archived.Load(),
 		ArchiveErrors:           s.archiveErrors.Load(),
 		ArchiveSkippedWatermark: s.archiveSkippedWatermark.Load(),
@@ -402,17 +448,59 @@ func (s *Server) processEvent(event Event) {
 	defer cancel()
 
 	if s.store != nil {
-		inserted, err := s.store.insert(ctx, event)
-		if err != nil {
-			s.dbErrors.Add(1)
-			s.logSinkError(&s.lastDBLog, "persist event", err)
-		} else if !inserted {
-			// The event ID is already present; do not append a second
-			// archive line for a replay.
-			s.duplicates.Add(1)
-			return
+		if !s.databaseDiskAllowed() {
+			s.dbWatermarkDropped.Add(1)
+			s.throttledWarn(
+				&s.lastDBLog,
+				sinkErrorLogInterval,
+				"event database write skipped at disk watermark",
+				"event_database", s.opts.EventDBPath,
+				"disk_watermark_percent", s.opts.DiskWatermarkPercent,
+			)
 		} else {
-			s.persisted.Add(1)
+			payload, marshalErr := json.Marshal(event)
+			if marshalErr != nil {
+				s.dbErrors.Add(1)
+				s.logSinkError(&s.lastDBLog, "marshal event", marshalErr)
+			} else {
+				incomingBytes := int64(len(payload)) + 512
+				evicted, allowed, quotaErr := s.store.enforceQuota(
+					ctx,
+					s.opts.MaxEventRows,
+					s.opts.MaxDatabaseBytes,
+					incomingBytes,
+				)
+				if evicted > 0 {
+					s.dbCapacityEvicted.Add(uint64(evicted))
+				}
+				switch {
+				case quotaErr != nil:
+					s.dbErrors.Add(1)
+					s.logSinkError(&s.lastDBLog, "enforce event database quota", quotaErr)
+				case !allowed:
+					s.dbQuotaDropped.Add(1)
+					s.throttledWarn(
+						&s.lastDBLog,
+						sinkErrorLogInterval,
+						"event database quota exceeded; event persisted to archive only",
+						"max_database_bytes", s.opts.MaxDatabaseBytes,
+						"max_event_rows", s.opts.MaxEventRows,
+					)
+				default:
+					inserted, err := s.store.insertEncoded(ctx, event, payload)
+					if err != nil {
+						s.dbErrors.Add(1)
+						s.logSinkError(&s.lastDBLog, "persist event", err)
+					} else if !inserted {
+						// The event ID is already present; do not append a
+						// second archive line for a replay.
+						s.duplicates.Add(1)
+						return
+					} else {
+						s.persisted.Add(1)
+					}
+				}
+			}
 		}
 	}
 
@@ -429,6 +517,25 @@ func (s *Server) processEvent(event Event) {
 		return
 	}
 	s.archived.Add(1)
+}
+
+func (s *Server) databaseDiskAllowed() bool {
+	if isMemoryDatabasePath(s.opts.EventDBPath) {
+		return true
+	}
+	now := s.opts.now()
+	if now.Sub(s.dbDiskCheckedAt) >= diskUsageCheckInterval {
+		s.dbDiskCheckedAt = now
+		usage, err := s.opts.diskUsage(filepath.Dir(s.opts.EventDBPath))
+		if err != nil {
+			// A stat failure must not stop SQLite persistence or crash logd.
+			s.dbDiskBlocked = false
+			s.logSinkError(&s.lastDBLog, "inspect event database disk", err)
+		} else {
+			s.dbDiskBlocked = diskWatermarkExceeded(usage, s.opts.DiskWatermarkPercent)
+		}
+	}
+	return !s.dbDiskBlocked
 }
 
 func (s *Server) archiveAllowed(ctx context.Context) bool {
@@ -463,12 +570,16 @@ func (s *Server) maintenanceWorker() {
 	s.runRetention()
 	ticker := time.NewTicker(retentionInterval)
 	defer ticker.Stop()
+	statsTicker := time.NewTicker(statsLogInterval)
+	defer statsTicker.Stop()
 	for {
 		select {
 		case <-s.done:
 			return
 		case <-ticker.C:
 			s.runRetention()
+		case <-statsTicker.C:
+			s.logger.Info("logd stats", "stats", s.Stats())
 		}
 	}
 }
@@ -478,13 +589,38 @@ func (s *Server) runRetention() {
 	ctx, cancel := context.WithTimeout(s.shutdownCtx, operationTimeout)
 	defer cancel()
 
-	if s.store != nil && s.opts.RetentionDays > 0 {
-		cutoff := now.AddDate(0, 0, -s.opts.RetentionDays)
-		removed, err := s.store.deleteOlderThan(ctx, cutoff)
+	if s.store != nil {
+		if s.opts.RetentionDays > 0 {
+			cutoff := now.AddDate(0, 0, -s.opts.RetentionDays)
+			removed, err := s.store.deleteOlderThan(ctx, cutoff)
+			if err != nil {
+				s.logSinkError(&s.lastDBLog, "prune event database", err)
+			} else {
+				s.retentionDeleted.Add(uint64(removed))
+			}
+		}
+		evicted, allowed, err := s.store.enforceQuota(
+			ctx,
+			s.opts.MaxEventRows,
+			s.opts.MaxDatabaseBytes,
+			0,
+		)
+		if evicted > 0 {
+			s.dbCapacityEvicted.Add(uint64(evicted))
+		}
 		if err != nil {
-			s.logSinkError(&s.lastDBLog, "prune event database", err)
-		} else {
-			s.retentionDeleted.Add(uint64(removed))
+			s.logSinkError(&s.lastDBLog, "enforce event database quota", err)
+		} else if !allowed {
+			s.throttledWarn(
+				&s.lastDBLog,
+				sinkErrorLogInterval,
+				"event database remains above configured quota",
+				"max_database_bytes", s.opts.MaxDatabaseBytes,
+				"max_event_rows", s.opts.MaxEventRows,
+			)
+		}
+		if err := s.store.refreshDiskStats(); err != nil {
+			s.logSinkError(&s.lastDBLog, "inspect event database files", err)
 		}
 	}
 	if s.archive != nil && s.opts.ArchiveRetentionDays > 0 {
@@ -536,6 +672,9 @@ func (s *Server) Close() error {
 		}
 		s.shutdownCancel()
 
+		if s.store != nil {
+			_ = s.store.refreshDiskStats()
+		}
 		if err := s.store.close(); err != nil {
 			errs = append(errs, fmt.Errorf("close event database: %w", err))
 		}

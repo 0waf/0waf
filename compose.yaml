@@ -8,7 +8,9 @@
 #   and client source IPs are preserved without Docker bridge port mapping or
 #   remote_ip/trusted-proxy workarounds.
 #   WAF_CONTROL_LISTEN controls the web console/API listen address (default
-#   0.0.0.0:8443). WAF_STATUS_PORT controls the persistent loopback-only
+#   127.0.0.1:8443). Remote access requires an explicit non-loopback listen,
+#   authentication, Secure cookies, and WAF_CONTROL_TRUSTED_PROXIES for the
+#   HTTPS reverse proxy. WAF_STATUS_PORT controls the persistent loopback-only
 #   diagnostics port (default 18080) used by the deployer and drift checks;
 #   public HTTP/HTTPS listeners (for example 80/443) are created directly in
 #   the console and bind the host ports immediately without recreating the
@@ -28,9 +30,15 @@ services:
       WAFD_ADMIN_PASSWORD: "${WAFD_ADMIN_PASSWORD:-}"
       WAF_CONTROL_PORT: "${WAF_CONTROL_PORT:-8443}"
       WAF_CONTROL_LISTEN: "${WAF_CONTROL_LISTEN:-}"
+      WAF_CONTROL_TRUSTED_PROXIES: "${WAF_CONTROL_TRUSTED_PROXIES:-}"
       WAF_STATUS_PORT: "${WAF_STATUS_PORT:-18080}"
-      WAF_COOKIE_SECURE: "${WAF_COOKIE_SECURE:-false}"
+      WAF_COOKIE_SECURE: "${WAF_COOKIE_SECURE:-true}"
+      WAF_AUDIT_RETENTION_DAYS: "${WAF_AUDIT_RETENTION_DAYS:-90}"
+      WAF_AUDIT_MAX_ROWS: "${WAF_AUDIT_MAX_ROWS:-200000}"
       WAF_LOG_REQUEST_SAMPLES: "${WAF_LOG_REQUEST_SAMPLES:-true}"
+      WAF_EVENT_DATABASE: "${WAF_EVENT_DATABASE:-}"
+      WAF_LOG_MAX_DB_BYTES: "${WAF_LOG_MAX_DB_BYTES:-268435456}"
+      WAF_LOG_MAX_EVENT_ROWS: "${WAF_LOG_MAX_EVENT_ROWS:-200000}"
       WAF_NGINX_STATUS_URL: "${WAF_NGINX_STATUS_URL:-}"
       WAF_GEOIP_DB: "${WAF_GEOIP_DB:-}"
       WAF_TRUSTED_PROXIES: "${WAF_TRUSTED_PROXIES:-}"

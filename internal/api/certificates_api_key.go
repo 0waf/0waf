@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/0waf/0waf/internal/auth"
 	"github.com/0waf/0waf/internal/store"
@@ -53,15 +52,9 @@ func (a *API) putCertificateAPIKey(w http.ResponseWriter, r *http.Request) {
 		setAuditErrorCode(r, auditErrInvalidRequest)
 		return
 	}
-	if input.APIKey == "" || len(input.APIKey) > maxCertificateAPIKeyLen ||
-		strings.ContainsAny(input.APIKey, "\r\n") {
+	if err := validateCertificateAPIKey(input.APIKey); err != nil {
 		setAuditErrorCode(r, auditErrValidationFailed)
-		a.writeProblem(
-			w,
-			r,
-			http.StatusBadRequest,
-			"api_key 必须为 1-256 个字符且不能包含换行",
-		)
+		a.writeProblem(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 

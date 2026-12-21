@@ -39,7 +39,10 @@ ARG LIBWAF_TOOLS_IMAGE=0waf/libwaf-tools@sha256:5239a7e1ac1f41d120477cdd73b6d1f2
 ARG GEOIP_DB_URL=https://github.com/sapics/ip-location-db/releases/download/latest/dbip-country.mmdb
 ARG GEOIP_DB_SHA256=90870db29d500078c1ae3691160f538bbeab329208c97dc9c0de8d43550ef01d
 
-FROM node:24-trixie-slim AS web-builder
+# Public base image tags resolved to verified multi-arch index digests on
+# 2026-12-21. Refresh all three deliberately when upgrading; do not replace
+# with mutable tags.
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS web-builder
 WORKDIR /src/web
 
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
@@ -49,7 +52,7 @@ RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-FROM golang:1.26.12-trixie AS go-builder
+FROM golang:1.26.12-trixie@sha256:b2c8c53becd3d01a624909c470eb30447fd04bbdd6785b24dfc6ec9842f73045 AS go-builder
 WORKDIR /src
 
 ARG WAF_RULE_FEED_DEFAULT_PUBLIC_KEY=""
@@ -84,7 +87,7 @@ RUN set -eu; \
 
 FROM ${LIBWAF_TOOLS_IMAGE} AS libwaf-tools
 
-FROM debian:trixie-slim AS geoip-builder
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS geoip-builder
 ARG GEOIP_DB_URL
 ARG GEOIP_DB_SHA256
 

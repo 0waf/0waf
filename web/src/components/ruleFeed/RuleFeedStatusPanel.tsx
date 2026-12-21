@@ -9,6 +9,7 @@ import {
   channelLabel,
   checkStatusPresentation,
   isRuleHistoryActive,
+  redactURLSecrets,
   sanitizeRuleFeedError,
   sourceLabel,
 } from '../../lib/ruleFeed';
@@ -93,7 +94,7 @@ export function RuleFeedStatusPanel({
           </KvRow>
           <KvRow label="规则源地址">
             {status.url ? (
-              <code className="hash-cell">{status.url}</code>
+              <code className="hash-cell">{redactURLSecrets(status.url)}</code>
             ) : (
               <span className="muted">未配置规则源地址</span>
             )}
@@ -213,7 +214,11 @@ export function RuleFeedStatusPanel({
         <AdvancedDetails>
           <dl className="kv">
             <KvRow label="控制台覆盖地址">
-              <code>{status.url_override || '未设置（使用默认配置）'}</code>
+              <code>
+                {status.url_override
+                  ? redactURLSecrets(status.url_override)
+                  : '未设置（使用默认配置）'}
+              </code>
             </KvRow>
             <KvRow label="自动检查间隔">
               <span className="mono">{status.interval || '—'}</span>

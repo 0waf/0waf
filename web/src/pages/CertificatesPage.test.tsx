@@ -483,6 +483,7 @@ describe('CertificatesPage external API key panel', () => {
     const input = within(panel).getByLabelText('API Key') as HTMLInputElement;
     fireEvent.click(within(panel).getByRole('button', { name: '生成' }));
     expect(input.value.startsWith('waf_')).toBe(true);
+    expect(input.value).toMatch(/^waf_[0-9a-f]{64}$/);
     const generated = input.value;
     fireEvent.click(within(panel).getByRole('button', { name: '保存 API Key' }));
 
@@ -497,6 +498,38 @@ describe('CertificatesPage external API key panel', () => {
     await waitFor(() => expect(deleteCalls).toBe(1));
     expect(await within(panel).findByText('未配置')).toBeInTheDocument();
     expect(within(panel).getByRole('button', { name: '清除 API Key' })).toBeDisabled();
+  });
+
+  it('rejects weak API keys locally before sending them to the server', async () => {
+    let putCalls = 0;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/api/v1/certificates' && method === 'GET') return json([validCertificate]);
+      if (url === '/api/v1/certificates/api-key' && method === 'GET') {
+        return json({ configured: false });
+      }
+      if (url === '/api/v1/certificates/api-key' && method === 'PUT') {
+        putCalls += 1;
+        return json({ configured: true });
+      }
+      throw new Error(`unexpected request ${method} ${url}`);
+    });
+
+    renderPage();
+    await screen.findByRole('region', { name: '证书列表表格' });
+    fireEvent.click(screen.getByRole('tab', { name: '接口导入' }));
+    fireEvent.click(screen.getByRole('button', { name: '配置外部 API Key' }));
+    const panel = screen.getByRole('heading', { name: '外部 API Key' }).closest('section') as HTMLElement;
+    await within(panel).findByText('未配置');
+    const input = within(panel).getByLabelText('API Key') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'too-short-key' } });
+    fireEvent.click(within(panel).getByRole('button', { name: '保存 API Key' }));
+    expect(await within(panel).findByText(/API Key 长度必须为 32-256 个字符/)).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'has whitespace in this api key 0123456789abcdef' } });
+    fireEvent.click(within(panel).getByRole('button', { name: '保存 API Key' }));
+    expect(await within(panel).findByText('API Key 只能包含可见 ASCII 字符，不能含空白或控制字符。')).toBeInTheDocument();
+    expect(putCalls).toBe(0);
   });
 });
 

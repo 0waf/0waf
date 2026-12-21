@@ -92,12 +92,12 @@ curl -fsS http://127.0.0.1:8443/healthz
 curl -fsS http://127.0.0.1:18080/__waf/status
 ```
 
-- Web 控制台：`http://<host>:8443`；
+- Web 控制台：默认 `http://127.0.0.1:8443`；远程访问需显式配置受信 HTTPS 反向代理；
 - 健康检查：`/healthz`；
 - 诊断状态：`127.0.0.1:18080/__waf/status`；
 - Prometheus 指标：`127.0.0.1:18080/__waf/metrics`（仅回环）。
 
-控制面默认监听 `0.0.0.0:8443`；请用防火墙/VPN 限制来源，或在其前面放置 HTTPS 反向代理并设置 `WAF_COOKIE_SECURE=true`。
+控制面默认仅监听 `127.0.0.1:8443`，`WAF_COOKIE_SECURE` 默认 `true`。需要远程访问时显式设置非回环 `WAF_CONTROL_LISTEN`，同时保持认证启用和 Secure Cookie，并通过 `WAF_CONTROL_TRUSTED_PROXIES` 列出实际终止 HTTPS 的反向代理 CIDR；否则 `wafd validate` 拒绝启动。控制面会拒绝非回环明文请求（HTTP 426），并仅在 HTTPS（直连 TLS 或受信代理 `X-Forwarded-Proto: https`）下发送 HSTS。
 
 ## 3. 容器拓扑与启动行为
 
@@ -137,11 +137,12 @@ wafd logd (waf)
 ## 4. 网络、端口与防火墙
 
 - `compose.yaml` 固定 `network_mode: host`，没有 `ports:` 映射；容器与宿主机共享网络命名空间；
-- 控制面默认监听 `0.0.0.0:8443`（`WAF_CONTROL_LISTEN` 或 `WAF_CONTROL_PORT` 可调整）；
+- 控制面默认监听 `127.0.0.1:8443`（`WAF_CONTROL_LISTEN` 或 `WAF_CONTROL_PORT` 可调整）；
+- 非回环控制面监听要求 `control.auth.enabled=true`、`control.auth.cookie_secure=true` 与 `WAF_CONTROL_TRUSTED_PROXIES`/`control.trusted_proxies` 非空；远程明文 HTTP 会被拒绝。反向代理必须覆盖或追加 `X-Forwarded-For`/`Forwarded` 并设置 `X-Forwarded-Proto: https`；
 - 诊断 server 只监听 `127.0.0.1:18080`（`WAF_STATUS_PORT` 可调整），提供 `/__waf/status` 与 `/__waf/metrics`；
 - 在控制台创建 HTTP/HTTPS 监听器后，直接绑定宿主机地址与端口（例如 `80`/`443`），无需重建容器或修改端口映射；
 - host 网络保留真实客户端源 IP，不使用 `remote_ip` 或 Docker 网桥网关变通方案；
-- 只有明确部署在可信反向代理之后时，才通过 `WAF_TRUSTED_PROXIES` 配置可信代理 CIDR；否则使用连接对端 IP；
+- `WAF_TRUSTED_PROXIES` 只作用于业务 NGINX 数据面；控制面的可信反向代理必须使用独立的 `WAF_CONTROL_TRUSTED_PROXIES`（`control.trusted_proxies`）。未列入控制面受信列表的直连请求会忽略 `X-Forwarded-For`/`Forwarded`；登录锁定与审计使用解析后的真实客户端 IP，直连回环地址保留独立本地恢复桶；
 - 容器不挂载 Docker socket，不依赖宿主机 NGINX 或宿主机服务管理器；
 - 不要把控制面或诊断端口暴露到不可信网络；诊断端口只应允许本机访问。
 
@@ -151,13 +152,19 @@ wafd logd (waf)
 | --- | --- | --- |
 | `WAFD_ADMIN_PASSWORD` | 空 | 无持久化哈希时首次启动的管理员密码；不记录到日志或镜像 |
 | `WAF_CONTROL_PORT` | `8443` | `WAF_CONTROL_LISTEN` 为空时控制面端口 |
-| `WAF_CONTROL_LISTEN` | 空（`0.0.0.0:$WAF_CONTROL_PORT`） | 显式控制面监听 `host:port`；设置后优先于 `WAF_CONTROL_PORT` |
+| `WAF_CONTROL_LISTEN` | 空（`127.0.0.1:$WAF_CONTROL_PORT`） | 显式控制面监听 `host:port`；设置后优先于 `WAF_CONTROL_PORT`。非回环地址要求认证、Secure Cookie 与 `WAF_CONTROL_TRUSTED_PROXIES` |
+| `WAF_CONTROL_TRUSTED_PROXIES` | 空 | 逗号分隔的控制面 HTTPS 反向代理 CIDR；仅来自这些对端的转发头用于真实客户端 IP、登录锁定/审计与 TLS 判定 |
 | `WAF_STATUS_PORT` | `18080` | 回环诊断端口 `127.0.0.1:$WAF_STATUS_PORT` |
-| `WAF_COOKIE_SECURE` | `false`（Compose/入口） | 会话 Cookie `Secure` 标志；HTTPS 反向代理后设为 `true` |
+| `WAF_COOKIE_SECURE` | `true`（Compose/入口） | 会话 Cookie `Secure` 标志；仅回环明文调试可显式设为 `false` |
+| `WAF_AUDIT_RETENTION_DAYS` | `90` | 审计日志保留天数（1–3650）；后台维护定期清理并告警 |
+| `WAF_AUDIT_MAX_ROWS` | `200000` | 审计日志行数上限（1000–1000000）；超限时删除最旧行并告警 |
 | `WAF_LOG_REQUEST_SAMPLES` | `true`（Compose/入口） | 是否存储有界、脱敏的 `request.body_excerpt`；`false` 清除已存 body 摘录 |
+| `WAF_EVENT_DATABASE` | 空（`/var/lib/waf/events.db`） | 可选事件库绝对路径；用于为控制库与事件库分配独立卷或文件系统 quota |
+| `WAF_LOG_MAX_DB_BYTES` | `268435456`（256 MiB） | 事件库目标字节上限（主库 + 有界 WAL）；写入前检查并驱逐最旧事件，无法容纳时丢弃并计数 |
+| `WAF_LOG_MAX_EVENT_ROWS` | `200000` | 事件库行数上限；超限时驱逐最旧事件并计数 |
 | `WAF_NGINX_STATUS_URL` | 派生为 `http://127.0.0.1:${WAF_STATUS_PORT}/__waf/status` | deployer 与漂移检查使用的状态 URL；必须为 `http(s)` |
 | `WAF_GEOIP_DB` | 空 | 空使用内嵌 DB-IP Lite；绝对路径覆盖；`off`/`false`/`disabled`/`none` 关闭 GeoIP |
-| `WAF_TRUSTED_PROXIES` | 空 | 逗号分隔的可信代理 CIDR；仅部署在明确反向代理后设置 |
+| `WAF_TRUSTED_PROXIES` | 空 | 逗号分隔的业务 NGINX 数据面可信代理 CIDR；与控制面 `WAF_CONTROL_TRUSTED_PROXIES` 独立 |
 | `WAF_RULE_FEED_URL` | 空 | 默认规则 feed 地址；不硬编码官方域名，未配置时不自动联网。控制面保存的 URL 覆盖优先于此默认值 |
 | `WAF_RULE_FEED_TOKEN` | 空 | 一次性 bootstrap 订阅 token：仅在数据库尚无 token 时使用，用主密钥派生密钥加密存入 SQLite；不写入 `waf.yaml`、不记录日志、只写不回显（状态只显示掩码）。清除方式见下方说明 |
 | `WAF_RULE_FEED_PUBLIC_KEY` | 空 | Ed25519 验签公钥（64 位 hex、base64 或 PKIX PEM）。公开构建不内置默认公钥；未配置时在线 feed 验签 fail-closed |
@@ -203,6 +210,21 @@ services:
 | `waf-etc` | `/etc/waf` | 生成的 `waf.yaml`、NGINX 包装文件/`active.conf`/`sites/`/历史、Pack、证书、GeoIP、`cert-master.key` |
 | `waf-lib` | `/var/lib/waf` | `control.db`、`events.db`、`artifacts/`（含 `pages/`）、管理员密码哈希/初始密码、`backups/` |
 | `waf-log` | `/var/log/waf` | 事件归档 `events/` |
+
+`control.db` 与 `events.db` 默认位于 `waf-lib` 同一卷。若需要更细的磁盘隔离，可挂载独立卷并通过 `WAF_EVENT_DATABASE` 指定事件库路径，同时配合文件系统 quota 与 `logd.max_database_bytes`/`max_event_rows`：
+
+```yaml
+services:
+  waf:
+    environment:
+      WAF_EVENT_DATABASE: /var/lib/waf/events/events.db
+    volumes:
+      - waf-events:/var/lib/waf/events
+volumes:
+  waf-events:
+```
+
+入口会创建并收紧事件库目录/文件权限（`waf:waf`、文件 `0600`）。审计日志默认保留 90 天、最多 200,000 行，容器可通过 `WAF_AUDIT_RETENTION_DAYS`/`WAF_AUDIT_MAX_ROWS` 调整。
 
 权限基线：
 
@@ -433,7 +455,9 @@ services:
 ### 11.2 外部证书更新 API Key
 
 - 在证书页或 `GET/PUT/DELETE /api/v1/certificates/api-key` 配置/清除外部 API Key（需要管理员会话与 CSRF）；
-- 仅保存 SHA-256 哈希，不返回明文；
+- API Key 必须为 32–256 个可见 ASCII 字符、不能含空白或控制字符，且至少包含 8 种不同字符；控制台“生成”按钮创建 32 字节（256 位）随机值，后端拒绝弱 Key；
+- 仅保存 SHA-256 哈希，不返回明文；由于要求 256 位级高熵随机 Key，SHA-256 已足以抵抗离线预映像搜索，且避免与轮换的证书主密钥耦合导致 Key 失效；
+- 同一客户端每分钟连续失败 5 次后临时锁定 5 分钟，返回 HTTP 429 与 `Retry-After` 并记录告警日志（不含 Key）；全局另有每分钟失败上限。锁定按解析后的真实客户端 IP 隔离并自动过期；
 - 外部调用方使用 `X-API-Key`（无需 Cookie/CSRF）调用：
   - `POST /api/v1/certificates`，请求体包含 `name`、`cert`、`privkey`；
   - `PATCH /api/v1/certificates/{id}`（仅接受 `X-API-Key`），请求体包含 `cert`、`privkey`，可选 `name`，且新证书 `not_after` 必须晚于现有证书；
@@ -449,7 +473,7 @@ services:
 wafd rotate-master-key --config /etc/waf/waf.yaml --new-master-key-file /path/to/new.key
 ```
 
-该命令在一个 SQLite 事务中重加密所有证书私钥并写审计，不修改两个密钥文件；失败保持数据库不变。
+该命令在一个 SQLite 事务中重加密所有证书私钥、重新加密已保存的规则 feed 订阅 token（新密文、nonce、派生密钥 fingerprint/version），并写审计，不修改两个密钥文件；stdout 摘要包含 `rule_feed_token_rotated`。token 无法解密/校验、数据库更新或审计写入失败时整笔回滚，证书与 token 均保持原样。
 
 ## 12. 封禁配置与热更新
 
@@ -476,7 +500,8 @@ wafd rotate-master-key --config /etc/waf/waf.yaml --new-master-key-file /path/to
 
 - NGINX worker 向 `/run/waf-events/events.sock` 发送非阻塞、有界 schema v1 JSON 事件；
 - `wafd logd` 校验、脱敏并写入 `/var/lib/waf/events.db`（WAL）与 `/var/log/waf/events` 下按站点/UTC 日期划分的 `JSONL.zstd` 归档；
-- 默认：事件库保留 30 天、归档保留 180 天、磁盘水位 90%；达到水位后跳过新归档并计数；
+- 默认：事件库保留 30 天、归档保留 180 天、磁盘水位 90%、事件库上限 256 MiB / 200,000 行；每次写入前检查事件库所在文件系统水位与配额，超限时驱逐最旧行、回退到仅归档（归档也有水位检查），无法写入则丢弃并计数；
+- `logd` 统计包含 `database_bytes`、`database_rows`、`db_watermark_dropped`、`db_quota_dropped`、`db_capacity_evicted`，每 5 分钟输出 `logd stats` 结构化日志并在关闭时输出最终统计，可对接日志告警；底层 `events.db` 默认与 `control.db` 同卷，关键部署可通过独立挂载/卷或宿主机文件系统 quota 限制 `/var/lib/waf` 的事件库路径，并监控剩余空间；
 - 事件失败不改变请求判定；
 - 事件证据（安全 Header 白名单、脱敏 Query、可选 `body_excerpt`、`hits[].matched_text`）在 32 KiB 事件上限内显式标记截断；不保存完整 Body、Cookie 或 Authorization；
 - `WAF_LOG_REQUEST_SAMPLES=false` 禁用存储的 body 摘录；`logd.request_samples` 与 `max_request_sample_bytes` 控制存储，单事件摘录硬上限 2 KiB；
@@ -608,6 +633,7 @@ python3 scripts/e2e-geoip.py --require
 - 容器 E2E 需要 Docker/Compose 与固定版本基础镜像；未设置 `WAF_E2E_IMAGE` 时会构建镜像；
 - Phase 0 的真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.1` 镜像提供；本地未配置工具时显式 `SKIP`，要求真实工具的发布/验收环境缺失即失败；公开仓库基础 CI 不依赖该镜像；
 - 缺少条件时脚本输出显式 `SKIP` 并以 0 退出；带 `--require` 时失败；
+- `scripts/check-dependencies.sh` 现在默认要求 `govulncheck` 可执行，缺失即失败并返回非零；CI/发布任务安装固定版本 `golang.org/x/vuln/cmd/govulncheck@v1.11.0` 并执行 `--require-govulncheck`。仅本地无工具时可显式加 `--allow-missing-govulncheck`；
 - `SKIP` 不计为通过；不要将未运行的检查写成已通过；
 - 完整测试分层见 [tests/README.md](../tests/README.md)，交付验证见 [docs/07-delivery-and-verification.md](../docs/07-delivery-and-verification.md)。
 
@@ -617,6 +643,7 @@ python3 scripts/e2e-geoip.py --require
 | --- | --- |
 | 容器立即退出 | `docker compose logs waf`；检查 `wafd validate`、`nginx -t` 与基础镜像是否完整 |
 | `/healthz` 失败 | 检查 `WAF_CONTROL_LISTEN`/`WAF_CONTROL_PORT`、宿主机端口占用、控制日志与 `/run/waf/control-health-url` |
+| 控制面返回 426/无法远程登录 | 远程监听需认证启用、`WAF_COOKIE_SECURE=true` 和 `WAF_CONTROL_TRUSTED_PROXIES`；确认反代来源在 CIDR 内且发送 `X-Forwarded-Proto: https`；本机可直连回环恢复 |
 | 监听器保存 409 | 检查监听器地址/端口冲突、通配与具体绑定冲突、与 `WAF_STATUS_PORT` 冲突，或是否仍被站点引用 |
 | 站点保存 409 | 检查同一监听器重复 Host、HTTPS 证书选择、纯 HTTP 站点携带证书、上游/自定义配置校验 |
 | 保存 503 | 检查同一容器内 `wafd deployer` socket、`/run/waf/deployer.sock` 权限与部署器日志 |
@@ -626,7 +653,8 @@ python3 scripts/e2e-geoip.py --require
 | 所有站点请求 403 | 检查站点模式、`block_level`、白名单/例外、Host/监听器绑定、规则与手动封禁 |
 | 规则为空或未自动更新 | 查看 `GET /api/v1/rule-feed` 的 `configured`/`public_key_configured`/`interval`/`last_error`；确认 `WAF_RULE_FEED_URL` 与公钥已配置、周期未设为 `off`，并检查网络/TLS/签名/`sequence` 校验日志；必要时运行手动检查或导入 `/api/v1/rule-catalog` 规则包 |
 | 订阅过期/更新失败 | 已安装规则应继续生效；检查 `GET /api/v1/rule-feed` 的 `has_token`/`token_available`/`token_error`/`subscription_hint`、token 是否有效及主密钥是否匹配；确认未删除已安装规则 |
-| 事件缺失 | 检查 `/run/waf-events/events.sock` 权限（`waf:waf-events 0660`）、`www-data` 是否在 `waf-events` 组、`logd` 日志、磁盘空间与 `logd.disk_watermark_percent`；事件丢失不改变判定 |
+| 事件缺失 | 检查 `/run/waf-events/events.sock` 权限（`waf:waf-events 0660`）、`www-data` 是否在 `waf-events` 组、`logd` 日志、磁盘空间与 `logd.disk_watermark_percent`/`max_database_bytes`/`max_event_rows`；查看 `logd stats` 的 `db_watermark_dropped`、`db_quota_dropped`、`db_capacity_evicted`；事件丢失不改变判定 |
+| 审计日志增长或清理 | 检查 `control.audit.retention_days`/`max_rows`（容器 `WAF_AUDIT_RETENTION_DAYS`/`WAF_AUDIT_MAX_ROWS`）及控制日志中的审计保留告警；未认证失败与无会话登出按类别采样聚合 |
 | 封禁不生效 | 确认 `waf_ban_zone` 已配置、`/run/waf-ban/ban.sock` 权限 `0660`、`nginx.ban_master_pid_file` 与控制面 sync 无错误；自动封禁需启用且站点为 `enforce`，触发请求来自 common/vuln 实际阻断（CC 不计入） |
 | 封禁表满/状态短暂丢失 | 查看 `ban_zone_full_total` 与 `waf_ban_zone_full_total`，适当增大 `ban_zone_size`；非常规崩溃可能丢失最近约 1 秒自动触发 |
 | GeoIP 全部 `unknown` 或禁用 | 确认 `WAF_GEOIP_DB` 未设为 `off`；覆盖时检查绝对路径、只读挂载与 `/__waf/status` 的 `geoip_loaded` |

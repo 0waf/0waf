@@ -257,6 +257,7 @@ func TestMigrationAddsPendingAttemptsToExistingRateLimitTable(t *testing.T) {
 	for _, statement := range []string{
 		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`,
 		`INSERT INTO schema_migrations (version, applied_at) VALUES (1, '` + formatStoredTime(base) + `')`,
+		`CREATE TABLE audit_logs (id INTEGER PRIMARY KEY)`,
 		`CREATE TABLE login_rate_limits (
 			client_key TEXT PRIMARY KEY CHECK (length(client_key) BETWEEN 1 AND 128),
 			failed_attempts INTEGER NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),

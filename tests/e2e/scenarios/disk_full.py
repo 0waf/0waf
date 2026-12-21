@@ -291,14 +291,17 @@ def _run(reporter: Reporter) -> None:
             reporter.require_eq(count, persisted, "event DB row count vs stats")
             reporter.require(
                 int(stats.get("db_errors", 0)) > 0
-                or int(stats.get("archive_errors", 0)) > 0,
+                or int(stats.get("archive_errors", 0)) > 0
+                or int(stats.get("db_watermark_dropped", 0)) > 0
+                or int(stats.get("db_quota_dropped", 0)) > 0,
                 f"expected disk-pressure errors in shutdown stats: {stats}",
             )
             reporter.pass_(
                 f"[disk-full] shutdown stats recorded datagrams="
                 f"{stats.get('datagrams')} persisted={count} "
                 f"db_errors={stats.get('db_errors')} "
-                f"archive_errors={stats.get('archive_errors')}"
+                f"archive_errors={stats.get('archive_errors')} "
+                f"db_watermark_dropped={stats.get('db_watermark_dropped')}"
             )
             reporter.pass_("[disk-full] event DB integrity_check ok after recovery")
     finally:

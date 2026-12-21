@@ -43,8 +43,8 @@
 
 - **官方规则服务支付与账号能力**：管理员登录、订阅用户中心与签名规则包下载已实现；订阅者账号密码登录、token 自助管理与真实支付（Stripe/支付宝/微信等）为后续项；v0.1 订阅由服务方管理员手工开通、延期与禁用。
 - **闭源组件许可文本**：镜像随附的专有 EULA、第三方声明与官网许可摘要仍需法务复核定稿。
-- **验收与工具脚本迁移状态**：`scripts/acceptance.py`、`scripts/check-dependencies.sh`、Phase 0 包装与 `scripts/fuzz-smoke.sh` 已按公开仓库当前验证迁移（不再依赖 C 构建、SBOM、性能、语料或规则服务）；真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.1` 镜像提供，本地缺失显式 `SKIP`，要求真实工具的发布/验收环境缺失失败；公开仓库基础 CI 运行无外部工具门禁。
-- **托管 CI**：仓库已附带 `.github/workflows/ci.yml`，运行 Go/Python/边界/依赖/Web 验证；跨仓库 `libwaf` contract 一致性通过 `scripts/check-libwaf-contract.py` 在具备固定镜像时运行；发布镜像构建、digest 锁文件与容器 E2E 仍需发布凭据与环境。
+- **验收与工具脚本迁移状态**：`scripts/acceptance.py`、`scripts/check-dependencies.sh`、Phase 0 包装与 `scripts/fuzz-smoke.sh` 已按公开仓库当前验证迁移（不再依赖 C 构建、SBOM、性能、语料或规则服务）；`check-dependencies.sh` 默认要求 `govulncheck`，CI/发布安装固定版本 `golang.org/x/vuln/cmd/govulncheck@v1.11.0` 并执行 `--require-govulncheck`；真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.1` 镜像提供，本地缺失显式 `SKIP`，要求真实工具的发布/验收环境缺失失败。
+- **托管 CI**：仓库已附带 `.github/workflows/ci.yml`，运行 Go/Python/边界/依赖扫描/Web 验证；`docker/Dockerfile` 的公开基础镜像固定到核验的 OCI index digest，GitHub Actions 固定到完整 commit SHA；跨仓库 `libwaf` contract 一致性通过 `scripts/check-libwaf-contract.py` 在具备固定镜像时运行；发布镜像构建、digest 锁文件与容器 E2E 仍需发布凭据与环境。
 - **compose 默认镜像**：`compose.yaml` 当前引用本地 `0waf:latest`；使用发布镜像时应通过 Compose 覆盖文件指定 `0waf/0waf:v0.1.1`，本地开发可先构建 `0waf:latest`。
 
 ## 3. 固定运行契约
@@ -81,7 +81,7 @@
 
 ### 3.3 网络与端口
 
-- 控制面：容器默认 `0.0.0.0:8443`（`WAF_CONTROL_LISTEN` 或 `WAF_CONTROL_PORT`）；
+- 控制面：容器默认 `127.0.0.1:8443`（`WAF_CONTROL_LISTEN` 或 `WAF_CONTROL_PORT`）；非回环监听必须启用认证、Secure Cookie 与 `control.trusted_proxies`，远程明文请求被拒绝；
 - 诊断：仅回环 `127.0.0.1:18080`（`WAF_STATUS_PORT`），提供 `/__waf/status` 与 `/__waf/metrics`；
 - 业务监听器：控制台按需创建并绑定宿主机端口；
 - Prometheus 必须同机抓取或通过受保护的本地代理。
@@ -103,7 +103,8 @@
 
 - 事件 schema v1，最大 32 KiB；每事件最多 64 条命中；`matched_text` ≤256 字节；
 - 事件查询默认 50、最大 200；导出默认 1000、最大 10000；
-- 事件库默认保留 30 天，归档 180 天，磁盘水位 90%；
+- 事件库默认保留 30 天、256 MiB、200,000 行，归档 180 天，磁盘水位 90%；写入前执行水位/配额检查并计数驱逐/丢弃；
+- 审计日志默认保留 90 天并限制 200,000 行，后台清理时告警；未认证登录/无会话登出噪声按类别聚合限速，已认证管理员操作完整记录；
 - `request` 证据只包含安全 Header 白名单、脱敏 Query、可选 `body_excerpt`（硬上限 2 KiB）与命中摘要；不保存完整 Body/Cookie/Authorization；
 - `observe` 在事件中表示为 `action=allow` + `would_block=true`；
 - `/__waf/status` 与 `/__waf/metrics` 仅回环；Prometheus 标签白名单见 [03-nginx-module.md](03-nginx-module.md)，禁止规则 ID、路径、Query、客户端 IP 等高基数标签；

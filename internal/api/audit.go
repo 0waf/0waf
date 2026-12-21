@@ -238,6 +238,39 @@ func (a *API) recordAuthAudit(
 	a.recordAudit(r, entry)
 }
 
+// recordRateLimitedAuthAudit coalesces unauthenticated failures and no-session
+// logout requests. Successful logins, authenticated logouts, and all
+// authenticated management operations continue to use recordAuthAudit/finishAudit
+// without loss.
+func (a *API) recordRateLimitedAuthAudit(
+	r *http.Request,
+	actor string,
+	action string,
+	resourceType string,
+	result string,
+	errorCode string,
+	detail map[string]any,
+) {
+	meta := requestMetaFrom(r.Context())
+	category := action
+	if errorCode != "" {
+		category += ":" + errorCode
+	}
+	allowed, suppressed := a.auditNoise.allow(category, meta.ClientIP, a.now())
+	if !allowed {
+		return
+	}
+	if suppressed > 0 {
+		copied := make(map[string]any, len(detail)+1)
+		for key, value := range detail {
+			copied[key] = value
+		}
+		copied["suppressed_since_last"] = suppressed
+		detail = copied
+	}
+	a.recordAuthAudit(r, actor, action, resourceType, result, errorCode, detail)
+}
+
 func (a *API) finishAudit(r *http.Request, status int, state *auditState) {
 	if state == nil {
 		return

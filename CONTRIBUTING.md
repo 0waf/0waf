@@ -56,6 +56,8 @@ bash scripts/check-dependencies.sh
 
 `acceptance.py --quick` 覆盖 Go、Python E2E harness 单测、rules（如存在）、备份恢复、公开边界与 Web 构建/测试/类型检查；完整模式额外运行 race、Go fuzz smoke 与 E2E 脚本。缺少 Docker/pnpm/真实工具时对应项显式 `SKIP`。
 
+`scripts/check-dependencies.sh` 默认要求 `govulncheck` 可执行并运行漏洞扫描，缺失即失败；CI 与发布任务会安装固定版本 `golang.org/x/vuln/cmd/govulncheck@v1.11.0` 并通过 `--require-govulncheck` 执行。本地无工具时可显式传 `--allow-missing-govulncheck`。
+
 ### Go
 
 ```bash

@@ -142,6 +142,22 @@ func (a *API) enforceCertificateAPIKey(
 	r *http.Request,
 	required bool,
 ) (*http.Request, authDecision) {
+	values := r.Header.Values(certificateAPIKeyHeader)
+	if len(values) == 0 {
+		if required {
+			a.writeProblem(w, r, http.StatusUnauthorized, "API Key 无效")
+			return r, authRejected
+		}
+		return r, authNotApplicable
+	}
+	meta := requestMetaFrom(r.Context())
+	now := a.now()
+	allowed, retryAfter := a.certKeys.allow(meta.ClientIP, now)
+	if !allowed {
+		setRetryAfter(w.Header(), retryAfter)
+		a.writeProblem(w, r, http.StatusTooManyRequests, "API Key 验证失败次数过多，请稍后重试")
+		return r, authRejected
+	}
 	present, valid, err := a.verifyCertificateAPIKey(r)
 	if err != nil {
 		a.logger.Error("verify certificate API key", "error", err)
@@ -149,6 +165,7 @@ func (a *API) enforceCertificateAPIKey(
 		return r, authRejected
 	}
 	if valid {
+		a.certKeys.recordSuccess(meta.ClientIP)
 		r = r.WithContext(contextWithAuth(r, authContext{
 			Session: store.AdminSession{Actor: certificateAPIKeyActor},
 			APIKey:  true,
@@ -156,10 +173,29 @@ func (a *API) enforceCertificateAPIKey(
 		return r, authAllowed
 	}
 	if required || present {
+		locked, lockDuration := a.certKeys.recordFailure(meta.ClientIP, now)
+		if locked {
+			a.logger.Warn(
+				"certificate API key verification locked out after repeated failures",
+				"client_ip", meta.ClientIP,
+				"lockout_seconds", int(lockDuration/time.Second),
+			)
+			setRetryAfter(w.Header(), lockDuration)
+			a.writeProblem(w, r, http.StatusTooManyRequests, "API Key 验证失败次数过多，请稍后重试")
+			return r, authRejected
+		}
 		a.writeProblem(w, r, http.StatusUnauthorized, "API Key 无效")
 		return r, authRejected
 	}
 	return r, authNotApplicable
+}
+
+func setRetryAfter(header http.Header, duration time.Duration) {
+	seconds := int((duration + time.Second - 1) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	header.Set("Retry-After", strconv.Itoa(seconds))
 }
 
 func (a *API) enforceAdminSession(
@@ -303,7 +339,7 @@ func (a *API) recordLoginFailure(
 	errorCode string,
 	detail map[string]any,
 ) {
-	a.recordAuthAudit(
+	a.recordRateLimitedAuthAudit(
 		r,
 		actor,
 		"auth.login",
@@ -409,6 +445,11 @@ func (a *API) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		detail := map[string]any{}
 		if recordErr == nil && !state.LockedUntil.IsZero() {
 			detail["locked"] = true
+			a.logger.Warn(
+				"admin login locked after repeated failures",
+				"client_ip", clientKey,
+				"locked_until", state.LockedUntil.UTC().Format(time.RFC3339),
+			)
 		}
 		a.recordLoginFailure(r, anonymousActor, "invalid_credentials", detail)
 		a.writeProblem(w, r, http.StatusUnauthorized, "用户名或密码错误")
@@ -551,7 +592,7 @@ func (a *API) removeInitialPasswordFile() {
 func (a *API) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	if !a.auth.enabled {
 		a.clearSessionCookie(w)
-		a.recordAuthAudit(
+		a.recordRateLimitedAuthAudit(
 			r,
 			localActor,
 			"auth.logout",
@@ -567,7 +608,7 @@ func (a *API) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	session, ok := authContextFrom(r)
 	if !ok {
 		a.clearSessionCookie(w)
-		a.recordAuthAudit(
+		a.recordRateLimitedAuthAudit(
 			r,
 			anonymousActor,
 			"auth.logout",

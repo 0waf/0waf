@@ -53,6 +53,20 @@ const (
 	MaxLogdDiskWatermarkPercent     = 100
 	DefaultLogdDiskWatermarkPercent = 90
 	MinLogdRetentionDays            = 0
+	MinLogdMaxDatabaseBytes         = int64(1 << 20)
+	MaxLogdMaxDatabaseBytes         = int64(16 << 30)
+	DefaultLogdMaxDatabaseBytes     = int64(256 << 20)
+	MinLogdMaxEventRows             = int64(100)
+	MaxLogdMaxEventRows             = int64(10_000_000)
+	DefaultLogdMaxEventRows         = int64(200_000)
+
+	// Audit-log retention and row-cap defaults shared by config and API.
+	MinAuditRetentionDays     = 1
+	MaxAuditRetentionDays     = 3650
+	DefaultAuditRetentionDays = 90
+	MinAuditMaxRows           = 1000
+	MaxAuditMaxRows           = 1_000_000
+	DefaultAuditMaxRows       = 200_000
 )
 
 var (

@@ -931,3 +931,187 @@ func TestDefaultJitterBounds(t *testing.T) {
 		t.Fatalf("defaultJitter(0) = %v, want 0", got)
 	}
 }
+
+func TestServiceRedactsFeedURLQuerySecretsFromErrorsStatusAuditAndLogs(t *testing.T) {
+	t.Parallel()
+
+	env := newTestRuleFeedEnv(t)
+	service := env.mustService(nil)
+	const secret = "SERVICE_QUERY_SECRET_987654"
+	urlValue := env.feed.server.URL + "/feed?token=" + secret + "&channel=latest"
+	status, err := service.Configure(t.Context(), ConfigureInput{
+		URL:   &urlValue,
+		Token: ptrString("wrm_live_url_redact_token_1234"),
+	})
+	if err != nil {
+		t.Fatalf("Configure: %v", err)
+	}
+	if strings.Contains(status.URL, secret) ||
+		strings.Contains(status.URLOverride, secret) ||
+		!strings.Contains(status.URL, "[REDACTED]") ||
+		!strings.Contains(status.URLOverride, "[REDACTED]") {
+		t.Fatalf("configured status leaked query secret: %+v", status)
+	}
+
+	env.feed.server.Close()
+	_, checkErr := service.Check(t.Context())
+	if checkErr == nil {
+		t.Fatal("Check succeeded after feed server close")
+	}
+	if strings.Contains(checkErr.Error(), secret) ||
+		!strings.Contains(checkErr.Error(), "[REDACTED]") {
+		t.Fatalf("Check error not redacted: %v", checkErr)
+	}
+	status, err = service.Status(t.Context())
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if strings.Contains(status.LastError, secret) ||
+		!strings.Contains(status.LastError, "[REDACTED]") {
+		t.Fatalf("last_error not redacted: %q", status.LastError)
+	}
+	legacyError := `Get "https://rules.example.com/feed?token=LEGACY_SECRET": dial failed`
+	if _, err := env.store.UpdateRuleFeedState(
+		t.Context(),
+		store.RuleFeedStateUpdate{LastError: &legacyError},
+		"2026-12-20T10:01:00Z",
+	); err != nil {
+		t.Fatalf("UpdateRuleFeedState legacy error: %v", err)
+	}
+	status, err = service.Status(t.Context())
+	if err != nil {
+		t.Fatalf("Status after legacy error: %v", err)
+	}
+	if strings.Contains(status.LastError, "LEGACY_SECRET") ||
+		!strings.Contains(status.LastError, "[REDACTED]") {
+		t.Fatalf("legacy last_error was not re-sanitized on read: %q", status.LastError)
+	}
+
+	// Background audit details use the same sanitizer.
+	service.recordBackgroundAudit(t.Context(), "manual-secret-test", CheckResult{}, checkErr)
+	page, err := env.store.QueryAuditLogs(t.Context(), store.AuditQuery{
+		Action: "rule_feed.check",
+		Limit:  10,
+	})
+	if err != nil {
+		t.Fatalf("QueryAuditLogs: %v", err)
+	}
+	encoded, _ := json.Marshal(page)
+	if strings.Contains(string(encoded), secret) {
+		t.Fatalf("audit leaked query secret: %s", encoded)
+	}
+	if strings.Contains(env.logs.String(), secret) {
+		t.Fatalf("logs leaked query secret: %s", env.logs.String())
+	}
+}
+
+func TestReencryptStoredTokenForMasterKeyRotation(t *testing.T) {
+	t.Parallel()
+
+	env := newTestRuleFeedEnv(t)
+	service := env.mustService(nil)
+	const token = "wrm_live_rotation_secret_token_5678"
+	if _, err := service.Configure(t.Context(), ConfigureInput{
+		URL:   ptrString(env.feed.server.URL + "/feed"),
+		Token: ptrString(token),
+	}); err != nil {
+		t.Fatalf("Configure: %v", err)
+	}
+	before, err := env.store.GetRuleFeedConfig(t.Context())
+	if err != nil {
+		t.Fatalf("GetRuleFeedConfig: %v", err)
+	}
+	newRaw := bytes.Repeat([]byte{0x6b}, certificate.MasterKeyBytes)
+	newKey, err := certificate.NewMasterKey(newRaw)
+	if err != nil {
+		t.Fatalf("NewMasterKey: %v", err)
+	}
+	rotation, rotated, err := ReencryptStoredTokenForMasterKeyRotation(
+		env.masterKey,
+		newKey,
+		before,
+	)
+	if err != nil {
+		t.Fatalf("ReencryptStoredTokenForMasterKeyRotation: %v", err)
+	}
+	if !rotated || rotation == nil {
+		t.Fatal("stored token was not reported as rotated")
+	}
+	newTokenKey, err := newKey.DeriveKey(tokenKeyLabel)
+	if err != nil {
+		t.Fatalf("DeriveKey new: %v", err)
+	}
+	if bytes.Equal(rotation.Ciphertext, before.TokenCiphertext) ||
+		bytes.Equal(rotation.Nonce, before.TokenNonce) ||
+		rotation.KeyFingerprint != newTokenKey.Fingerprint() ||
+		rotation.KeyVersion != newKey.Version() {
+		t.Fatalf("rotation output = %+v", rotation)
+	}
+	plaintext, err := newTokenKey.Decrypt(rotation.Ciphertext, rotation.Nonce)
+	if err != nil || string(plaintext) != token {
+		t.Fatalf("decrypt rotated token = %q, %v", plaintext, err)
+	}
+	if _, err := newTokenKey.Decrypt(before.TokenCiphertext, before.TokenNonce); err == nil {
+		t.Fatal("old token ciphertext decrypted with new derived key")
+	}
+
+	// Persist through the normal config update path and verify old/new service
+	// behavior.
+	updated, err := env.store.UpdateRuleFeedConfig(t.Context(), store.RuleFeedConfigPatch{
+		Token: &store.RuleFeedTokenPatch{
+			Ciphertext:     rotation.Ciphertext,
+			Nonce:          rotation.Nonce,
+			Masked:         before.TokenMasked,
+			KeyFingerprint: rotation.KeyFingerprint,
+			KeyVersion:     rotation.KeyVersion,
+		},
+		UpdatedAt: "2026-12-20T11:00:00Z",
+	})
+	if err != nil {
+		t.Fatalf("UpdateRuleFeedConfig: %v", err)
+	}
+	if updated.URLOverride != before.URLOverride ||
+		updated.TokenMasked != before.TokenMasked ||
+		len(updated.TokenCiphertext) == 0 {
+		t.Fatalf("updated rule feed config = %+v", updated)
+	}
+	newService := env.mustService(func(options *Options) {
+		options.MasterKey = newKey
+	})
+	status, err := newService.Status(t.Context())
+	if err != nil || !status.TokenAvailable {
+		t.Fatalf("new-key status = %+v, %v", status, err)
+	}
+	oldService := env.mustService(func(options *Options) {
+		options.MasterKey = env.masterKey
+	})
+	oldStatus, err := oldService.Status(t.Context())
+	if err != nil || oldStatus.TokenAvailable {
+		t.Fatalf("old-key status = %+v, %v", oldStatus, err)
+	}
+
+	// No token is a no-op; corrupted or mismatched metadata fails closed.
+	if _, rotated, err := ReencryptStoredTokenForMasterKeyRotation(
+		env.masterKey,
+		newKey,
+		store.RuleFeedConfig{},
+	); err != nil || rotated {
+		t.Fatalf("empty token rotation = rotated=%v err=%v", rotated, err)
+	}
+	corrupt := before
+	corrupt.TokenCiphertext = []byte("corrupted")
+	if _, _, err := ReencryptStoredTokenForMasterKeyRotation(
+		env.masterKey,
+		newKey,
+		corrupt,
+	); err == nil {
+		t.Fatal("corrupt token ciphertext was accepted")
+	}
+	if _, _, err := ReencryptStoredTokenForMasterKeyRotation(
+		newKey,
+		newKey,
+		before,
+	); err == nil {
+		t.Fatal("old token with mismatched old key was accepted")
+	}
+}

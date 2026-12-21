@@ -31,10 +31,12 @@ type validateDeployerSummary struct {
 }
 
 type validateLogdSummary struct {
-	Socket        string `json:"socket"`
-	EventDatabase string `json:"event_database"`
-	ArchiveDir    string `json:"archive_dir"`
-	RetentionDays int    `json:"retention_days"`
+	Socket           string `json:"socket"`
+	EventDatabase    string `json:"event_database"`
+	ArchiveDir       string `json:"archive_dir"`
+	RetentionDays    int    `json:"retention_days"`
+	MaxDatabaseBytes int64  `json:"max_database_bytes"`
+	MaxEventRows     int64  `json:"max_event_rows"`
 }
 
 // runValidate performs a read-only config preflight. It never opens databases
@@ -77,10 +79,12 @@ func runValidate(args []string, stdout, stderr io.Writer) error {
 			AllowedGIDs:   append([]uint32{}, cfg.Deployer.AllowedGIDs...),
 		},
 		Logd: validateLogdSummary{
-			Socket:        cfg.Logd.Socket,
-			EventDatabase: cfg.Logd.EventDatabase,
-			ArchiveDir:    cfg.Logd.ArchiveDir,
-			RetentionDays: cfg.Logd.RetentionDays,
+			Socket:           cfg.Logd.Socket,
+			EventDatabase:    cfg.Logd.EventDatabase,
+			ArchiveDir:       cfg.Logd.ArchiveDir,
+			RetentionDays:    cfg.Logd.RetentionDays,
+			MaxDatabaseBytes: cfg.Logd.MaxDatabaseBytes,
+			MaxEventRows:     cfg.Logd.MaxEventRows,
 		},
 	}
 

@@ -7,9 +7,17 @@
 # commented out until internal/config actually implements them.
 
 control:
-  # Keep the control plane on loopback or a management-only interface.
+  # Default to loopback. A non-loopback listen is accepted only when auth is
+  # enabled, cookie_secure is true, and trusted_proxies explicitly lists the
+  # HTTPS-terminating reverse proxy; plain remote HTTP is rejected.
   listen: 127.0.0.1:8443
   database: /var/lib/waf/control.db
+  # Explicit CIDR allowlist for a control-plane reverse proxy. Forwarding
+  # headers (X-Forwarded-For / Forwarded) are ignored unless the direct peer is
+  # listed here and are used for login lockout, audit client_ip, and TLS
+  # detection. Default empty trusts no proxy. Entries must be canonical CIDRs;
+  # 0.0.0.0/0 and ::/0 are rejected.
+  trusted_proxies: []
   # C waf-eval binary used to validate custom vulnerability rules and to run
   # online custom-rule tests. The appliance image embeds it at this path.
   waf_eval: /usr/local/bin/waf-eval
@@ -17,8 +25,9 @@ control:
   # When enabled, set a valid Argon2id PHC password_hash (preferred), or
   # bootstrap it at startup with WAFD_ADMIN_PASSWORD in the Docker container;
   # use `wafd hash-password` to generate a PHC value offline.
-  # cookie_secure=true requires HTTPS; set it to false only for plain local
-  # HTTP testing.
+  # cookie_secure=true requires HTTPS; set it to false only for plain loopback
+  # HTTP testing. Non-loopback listen with cookie_secure=false or auth disabled
+  # is rejected at config validation.
   auth:
     enabled: false
     admin_username: admin
@@ -31,6 +40,12 @@ control:
     # control process after the first successful login. The container
     # entrypoint sets this to /var/lib/waf/initial-admin-password.
     initial_password_file: /var/lib/waf/initial-admin-password
+  # Automatic audit retention and row cap. Maintenance prunes expired rows and
+  # the oldest rows above max_rows, logs a warning when pruning or reaching the
+  # cap, and never rate-limits successful admin operations.
+  audit:
+    retention_days: 90
+    max_rows: 200000
   # Optional encrypted certificate import and materialization.
   # Leave master_key_file empty to disable certificate import: POST
   # /api/v1/certificates then fails closed with HTTP 503 while the rest of the
@@ -115,6 +130,8 @@ deployer:
 
 logd:
   socket: /run/waf-events/events.sock
+  # Optional separate event-DB path/volume; the container entrypoint exposes
+  # WAF_EVENT_DATABASE (for example /var/lib/waf/events/events.db).
   event_database: /var/lib/waf/events.db
   archive_dir: /var/log/waf/events
   queue_capacity: 4096
@@ -123,6 +140,11 @@ logd:
   retention_days: 30
   archive_retention_days: 180
   disk_watermark_percent: 90
+  # Hard event-database quotas enforced before each insert. Writes above the
+  # disk watermark or quotas are dropped from events.db (archived only when
+  # the archive volume has space) and counted in logd stats.
+  max_database_bytes: 268435456
+  max_event_rows: 200000
 
 nginx:
   # Runtime NGINX directives rendered into the inner active.conf included by

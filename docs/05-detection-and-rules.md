@@ -163,6 +163,7 @@ Authorization: Bearer <subscription-token>   # 可选
 - **应用**：成功后重组全部站点 Pack 并原子应用，提交审计；任何失败保留当前规则；
 - **历史回滚**：控制 SQLite 保留最近 5 个已应用历史快照及元数据；通过 `POST /api/v1/rule-feed/rollback` 提交 `history_id`/`sequence` 显式回滚并写审计，在线快照与签名离线包会重新验签，仍走完整校验与生效链路；在线自动更新不降级，回滚不降低已接受 `sequence` 水印；
 - **token 管理**：通过 `WAF_RULE_FEED_TOKEN` 一次性引导，或 `PUT /api/v1/rule-feed` 配置/替换/清除、`DELETE /api/v1/rule-feed/token` 清除；使用主密钥派生密钥 AES-256-GCM 加密落库，只写不回显（状态仅掩码），日志/事件/错误脱敏；清除后如环境变量仍设置需同步取消，避免重启后重新引导；
+- **URL 查询串与主密钥轮换**：feed URL 允许查询参数，但客户端错误、`last_error`、审计、日志、状态 URL 与前端提示都会移除 userinfo、脱敏查询串/片段；正式契约仍以 `Authorization: Bearer` 传递 token。离线 `wafd rotate-master-key` 会在与证书私钥、审计同一事务中校验并重加密已保存 token，失败回滚；
 - **其他环境变量**：`WAF_RULE_FEED_PUBLIC_KEYS` 为逗号分隔的 `key_id=public_key` 额外公钥；`WAF_RULE_FEED_KEY_ID` 为 `WAF_RULE_FEED_PUBLIC_KEY` 的 key ID；`WAF_RULE_FEED_ALLOW_INSECURE` 仅允许回环地址上的 HTTP 本地测试 feed。
 
 ### 5.4 当前仓库实现状态

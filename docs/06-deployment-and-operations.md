@@ -51,10 +51,10 @@ wafd logd (waf)
 ## 4. 网络、端口与防火墙
 
 - `compose.yaml` 使用 host 网络，无端口映射；真实客户端源 IP 由内核保留；
-- 控制面默认监听 `0.0.0.0:8443`（`WAF_CONTROL_LISTEN` 或 `WAF_CONTROL_PORT` 可调整）；Web 控制台与 API 共用该端口；
+- 控制面默认仅监听 `127.0.0.1:8443`（`WAF_CONTROL_LISTEN` 或 `WAF_CONTROL_PORT` 可调整）；Web 控制台与 API 共用该端口。非回环监听必须同时启用认证、`WAF_COOKIE_SECURE=true` 并配置 `WAF_CONTROL_TRUSTED_PROXIES`；远程明文请求返回 426，仅在 HTTPS（直连 TLS 或受信代理 `X-Forwarded-Proto: https`）下发送 HSTS；
 - 专用回环诊断监听 `127.0.0.1:18080`（`WAF_STATUS_PORT` 可调整），只提供 `/__waf/status` 与 `/__waf/metrics`；
 - 业务监听器由控制台创建，直接绑定宿主机地址/端口（如 `80`/`443`）；
-- 公网只应暴露业务监听器；控制面与诊断端口应通过防火墙/VPN 或前置 HTTPS 反向代理限制；
+- 公网只应暴露业务监听器；控制面与诊断端口应通过防火墙/VPN 或前置 HTTPS 反向代理限制。控制面代理 CIDR 使用独立于业务数据面的 `WAF_CONTROL_TRUSTED_PROXIES`；
 - 在每个生成的 `active.conf` 中，`nginx.status_listen` 都是必填的 loopback 地址；业务站点不占用诊断路径。
 
 ## 5. 持久化卷与权限
@@ -64,6 +64,8 @@ wafd logd (waf)
 | `waf-etc` | `/etc/waf` | 生成的 `waf.yaml`、NGINX 包装文件/`active.conf`/`sites/`/历史、Pack、证书、GeoIP、`cert-master.key` |
 | `waf-lib` | `/var/lib/waf` | `control.db`、`events.db`、`artifacts/`（含拦截页面 `pages/`）、管理员哈希/初始密码、备份目录 |
 | `waf-log` | `/var/log/waf` | 事件归档 `events/` |
+
+`control.db` 与 `events.db` 默认位于 `waf-lib` 同一卷。若需要更细的磁盘隔离，可为事件库挂载独立卷并通过 `WAF_EVENT_DATABASE` 指定绝对路径（例如 `/var/lib/waf/events/events.db`），同时配合文件系统 quota 与 `logd.max_database_bytes`/`max_event_rows` 使用；入口会创建并收紧事件库目录/文件权限。审计日志默认保留 90 天、最多 200,000 行，容器可通过 `WAF_AUDIT_RETENTION_DAYS`/`WAF_AUDIT_MAX_ROWS` 调整。
 
 权限基线：
 
@@ -92,9 +94,9 @@ wafd logd (waf)
 - 私钥在 `control.db` 中以 AES-256-GCM 加密存储，实例化到 artifacts 目录后由部署器安装到 `/etc/waf/certs/<cert_id>/`；
 - 证书或私钥不进入 API 响应、事件、审计日志或控制台输出；
 - 仅当站点绑定 HTTPS 监听器时允许选择证书；被活动站点引用的证书不能删除，轮换/重新物化会立即走生效管线并在失败时回滚；
-- 外部证书更新可使用 `X-API-Key`（仅存哈希）调用 `POST /api/v1/certificates` 与 `PATCH /api/v1/certificates/{id}`；
+- 外部证书更新可使用 `X-API-Key` 调用 `POST /api/v1/certificates` 与 `PATCH /api/v1/certificates/{id}`；Key 必须为 32–256 个可见 ASCII 字符且至少 8 种不同字符，仅存 SHA-256 哈希，连续失败按真实客户端 IP 临时锁定并告警；
 - 主密钥 `/etc/waf/cert-master.key` 丢失会导致已存私钥不可用，必须单独、加密备份；
-- 离线轮换主密钥使用 `wafd rotate-master-key --config <path> --new-master-key-file <path>`（需先停 control）。
+- 离线轮换主密钥使用 `wafd rotate-master-key --config <path> --new-master-key-file <path>`（需先停 control）；同一事务会重加密证书私钥与已保存的规则 feed token，任一失败全部回滚。
 
 ## 8. 规则源、订阅 token 与 GeoIP
 
@@ -106,6 +108,7 @@ wafd logd (waf)
 - 配置 feed 且规则为空时，首次启动自动请求一次免费 feed；需要配置或构建注入 Ed25519 公钥，未配置时在线验签 fail-closed，失败/返回空保持空规则；
 - 支持手动检查（`POST /api/v1/rule-feed/check`）与默认 24 小时定时检查（`WAF_RULE_FEED_INTERVAL` 可设 `off` 或 1s–168h；启动时读取，不热更新）；
 - 订阅 token 通过 `PUT /api/v1/rule-feed` 或 `WAF_RULE_FEED_TOKEN`（仅在无已存 token 时一次性引导）配置，使用主密钥派生密钥 AES-256-GCM 加密落库、只写不回显、日志脱敏；`DELETE /api/v1/rule-feed/token` 或 `PUT` 传空字符串清除（如仍设置环境变量需同步取消，避免重启后重新引导）；以 `Authorization: Bearer` 访问 feed；
+- 规则 feed URL 中的 userinfo 与查询参数不会进入 `last_error`、审计、日志、状态展示或前端错误提示（统一脱敏为 `[REDACTED]`）；不要把秘密放在 URL 查询串，仍应使用 `Authorization: Bearer`；
 - `WAF_RULE_FEED_ALLOW_INSECURE` 仅允许回环地址上的明文 HTTP 本地测试 feed，非回环 HTTP 仍被拒绝；
 - 订阅失效保留已安装规则；免费规则与基准规则继续更新；
 - 在线规则包 Ed25519 签名，含 `key_id`、`sequence` 防回滚与 `ruleset_version`；校验失败保留旧规则；
@@ -128,7 +131,8 @@ wafd logd (waf)
 
 - 控制面健康检查：`GET /healthz`；系统状态与漂移：`GET /api/v1/system/status`、`/api/v1/system/deployer`；
 - NGINX 诊断：`/__waf/status` 与 `/__waf/metrics`，仅回环；Prometheus 示例见 `deploy/prometheus/`；
-- 事件：`/run/waf-events/events.sock` 非阻塞进入 `logd`，事件库默认保留 30 天，归档默认 180 天，磁盘水位默认 90%；事件丢失不改变请求判定；
+- 事件：`/run/waf-events/events.sock` 非阻塞进入 `logd`，事件库默认保留 30 天、上限 256 MiB / 200,000 行，归档默认 180 天，磁盘水位默认 90%；写入前执行水位与配额检查，超限驱逐/丢弃并计数，事件丢失不改变请求判定；
+- 审计：默认保留 90 天、最多 200,000 行，后台任务按保留期与行数上限清理并在清理/达上限时告警；未认证失败与无会话登出聚合采样，已认证管理员操作完整记录；
 - 备份：停止容器后用 `docker cp` 复制三个卷，或运行 `scripts/waf-backup.sh`（要求显式指定配置、控制库，以及可选的 events 库、artifacts 与 etc-waf 目录）；备份包含敏感数据，主密钥应单独保存；
 - 恢复：停止服务后使用 `scripts/waf-restore.sh --backup-dir ... --target ...` 恢复到暂存目录或显式允许覆盖；恢复前会校验 manifest、文件哈希与 SQLite 完整性；
 - 升级：备份 → 拉取/构建固定版本镜像 → 保留命名卷重建容器 → 验证 `/healthz`、站点生效与漂移；不兼容 schema 的旧卷应归档后重建或恢复匹配备份；
@@ -139,11 +143,12 @@ wafd logd (waf)
 ## 10. 单节点限制与安全基线
 
 - 无 HA、多节点、远程 Agent、跨节点 CC 或封禁同步；
-- 单管理员，无 RBAC/多租户；管理面必须置于可信网络，并在公网访问时通过 HTTPS 反向代理 + `WAF_COOKIE_SECURE=true`；
+- 单管理员，无 RBAC/多租户；控制面默认仅回环，公网访问时必须通过受信 HTTPS 反向代理并保持认证与 `WAF_COOKIE_SECURE=true`；
 - 控制面与部署器/封禁通道只使用本地 Unix socket；部署器校验客户端 peer credentials 并由控制面校验服务端 UID 与响应 HMAC，封禁通道由控制面校验服务端 peer UID 与受信 NGINX master PID 的父子关系；
 - NGINX worker 不以 root 运行；容器不挂载 Docker socket；
 - 不保存完整 Body、Cookie、Authorization 或完整原始 Header 到事件；`body_excerpt` 默认受 `WAF_LOG_REQUEST_SAMPLES` 与体量上限控制；
-- 订阅 token 与证书私钥不进入日志、事件、审计或 API 回显；
+- 订阅 token 与证书私钥不进入日志、事件、审计或 API 回显；规则 feed URL 查询串在错误/界面中脱敏；
+- 控制台/API 默认发送 CSP、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`，HTTPS 场景发送 HSTS；基础镜像与 GitHub Actions 在仓库中固定 digest/commit SHA；
 - 规则包必须验签；不要绕过失败保护或手工编辑生效中的 NGINX 配置；
 - 保持基础镜像、NGINX、系统运行库与 Go/前端依赖更新，并在发布前执行 [07-delivery-and-verification.md](07-delivery-and-verification.md) 中的检查。
 

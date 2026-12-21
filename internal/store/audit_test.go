@@ -325,6 +325,100 @@ func TestAuditLogRedactionAndBounds(t *testing.T) {
 	}
 }
 
+func TestAuditLogRetentionPruneAndURLCredaction(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "control.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for index := 0; index < 6; index++ {
+		detail := json.RawMessage(`{"note":"ok"}`)
+		if index == 4 {
+			detail = json.RawMessage(
+				`{"source":"https://user:urlpass@rules.example.com/feed?token=QUERY_SECRET&channel=x"}`,
+			)
+		}
+		if _, err := st.RecordAudit(ctx, AuditEntry{
+			TS:         base.Add(time.Duration(index) * 24 * time.Hour).Format(time.RFC3339Nano),
+			Actor:      "admin",
+			Action:     "site.create",
+			Result:     AuditResultSuccess,
+			ResourceID: "site_" + string(rune('a'+index)),
+			Detail:     detail,
+		}); err != nil {
+			t.Fatalf("RecordAudit[%d]: %v", index, err)
+		}
+	}
+
+	// A malformed request cannot satisfy an empty retention policy.
+	if _, err := st.PruneAuditLogs(ctx, time.Time{}, 0); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("empty prune error = %v, want ErrInvalidInput", err)
+	}
+	if _, err := st.PruneAuditLogs(ctx, time.Time{}, -1); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("negative max rows error = %v, want ErrInvalidInput", err)
+	}
+
+	// First prune removes rows older than two days (the first two rows).
+	result, err := st.PruneAuditLogs(ctx, base.Add(2*24*time.Hour), 100)
+	if err != nil {
+		t.Fatalf("PruneAuditLogs expired: %v", err)
+	}
+	if result.DeletedExpired != 2 || result.DeletedOverflow != 0 || result.Remaining != 4 {
+		t.Fatalf("expired prune result = %+v", result)
+	}
+	// Then enforce a row cap of three, removing the oldest remaining row.
+	result, err = st.PruneAuditLogs(ctx, time.Time{}, 3)
+	if err != nil {
+		t.Fatalf("PruneAuditLogs cap: %v", err)
+	}
+	if result.DeletedExpired != 0 || result.DeletedOverflow != 1 || result.Remaining != 3 {
+		t.Fatalf("capacity prune result = %+v", result)
+	}
+	page, err := st.QueryAuditLogs(ctx, AuditQuery{Limit: 10})
+	if err != nil {
+		t.Fatalf("QueryAuditLogs: %v", err)
+	}
+	assertAuditResourceIDs(t, page.AuditLogs, "site_f", "site_e", "site_d")
+
+	// The retention guard is restored after pruning; ordinary DELETE is again
+	// rejected by the immutability trigger.
+	if _, err := st.db.ExecContext(ctx, "DELETE FROM audit_logs"); err == nil ||
+		!strings.Contains(err.Error(), "audit logs are immutable") {
+		t.Fatalf("DELETE after prune error = %v, want immutability trigger", err)
+	}
+
+	// Query-string and userinfo secrets are redacted from stored audit fields.
+	all, err := json.Marshal(page)
+	if err != nil {
+		t.Fatalf("marshal page: %v", err)
+	}
+	for _, secret := range []string{"urlpass", "QUERY_SECRET"} {
+		if strings.Contains(string(all), secret) {
+			t.Fatalf("pruned audit output leaked %q: %s", secret, all)
+		}
+	}
+
+	recorded, err := st.RecordAudit(ctx, AuditEntry{
+		Action: "rule_feed.configure",
+		Result: AuditResultSuccess,
+		Detail: json.RawMessage(
+			`{"url":"https://rules.example.com/feed?token=URL_SECRET","password":"hidden"}`,
+		),
+	})
+	if err != nil {
+		t.Fatalf("RecordAudit URL detail: %v", err)
+	}
+	if strings.Contains(string(recorded.Detail), "URL_SECRET") ||
+		!strings.Contains(string(recorded.Detail), "[REDACTED]") {
+		t.Fatalf("audit detail was not URL-redacted: %s", recorded.Detail)
+	}
+}
+
 func assertAuditResourceIDs(t *testing.T, entries []AuditEntry, want ...string) {
 	t.Helper()
 	if len(entries) != len(want) {

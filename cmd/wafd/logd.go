@@ -56,6 +56,8 @@ Flags:
 		RetentionDays:         cfg.Logd.RetentionDays,
 		ArchiveRetentionDays:  cfg.Logd.ArchiveRetentionDays,
 		DiskWatermarkPercent:  cfg.Logd.DiskWatermarkPercent,
+		MaxDatabaseBytes:      cfg.Logd.MaxDatabaseBytes,
+		MaxEventRows:          cfg.Logd.MaxEventRows,
 	})
 	if err != nil {
 		return fmt.Errorf("logd: %w", err)
@@ -78,6 +80,8 @@ Flags:
 		"retention_days", cfg.Logd.RetentionDays,
 		"archive_retention_days", cfg.Logd.ArchiveRetentionDays,
 		"disk_watermark_percent", cfg.Logd.DiskWatermarkPercent,
+		"max_database_bytes", cfg.Logd.MaxDatabaseBytes,
+		"max_event_rows", cfg.Logd.MaxEventRows,
 		"event_schema_version", logd.SchemaVersion,
 	)
 	if err := srv.Serve(ctx); err != nil {
