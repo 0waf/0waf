@@ -42,7 +42,7 @@ ARG GEOIP_DB_SHA256=90870db29d500078c1ae3691160f538bbeab329208c97dc9c0de8d43550e
 # Public base image tags resolved to verified multi-arch index digests on
 # 2026-12-21. Refresh all three deliberately when upgrading; do not replace
 # with mutable tags.
-FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS web-builder
+FROM node:25-trixie-slim@sha256:aabbe39553d15ede8a97cc60c9e1a97034ff772afcf696ea42b94e7f5f2ec71b AS web-builder
 WORKDIR /src/web
 
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
