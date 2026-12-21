@@ -31,6 +31,10 @@ services:
       WAF_CONTROL_PORT: "${WAF_CONTROL_PORT:-8443}"
       WAF_CONTROL_LISTEN: "${WAF_CONTROL_LISTEN:-}"
       WAF_CONTROL_TRUSTED_PROXIES: "${WAF_CONTROL_TRUSTED_PROXIES:-}"
+      # Opt-in escape hatch for plain HTTP control access on a non-loopback
+      # listener (trusted networks only). OFF by default; authentication is
+      # still required. Set WAF_COOKIE_SECURE=false for plaintext sessions.
+      WAF_CONTROL_ALLOW_INSECURE: "${WAF_CONTROL_ALLOW_INSECURE:-false}"
       WAF_STATUS_PORT: "${WAF_STATUS_PORT:-18080}"
       WAF_COOKIE_SECURE: "${WAF_COOKIE_SECURE:-true}"
       WAF_AUDIT_RETENTION_DAYS: "${WAF_AUDIT_RETENTION_DAYS:-90}"

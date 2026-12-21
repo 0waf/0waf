@@ -36,6 +36,12 @@ const (
 // logs or persists the plaintext.
 const AdminPasswordEnv = "WAFD_ADMIN_PASSWORD"
 
+// ControlAllowInsecureEnv is the opt-in escape hatch for running the control
+// plane on a non-loopback address over plain HTTP. It maps to
+// control.allow_insecure and defaults to false; it never disables
+// authentication, only the transport-security requirements.
+const ControlAllowInsecureEnv = "WAF_CONTROL_ALLOW_INSECURE"
+
 // Rule feed environment variables. Values override the matching
 // control.rule_feed YAML/JSON fields at control startup; WAF_RULE_FEED_TOKEN
 // is encrypted into SQLite once when no stored token exists.
@@ -68,6 +74,12 @@ type ControlConfig struct {
 	// used for the real client IP (login lockout and audit) and for TLS
 	// detection.
 	TrustedProxies []string `yaml:"trusted_proxies" json:"trusted_proxies"`
+	// AllowInsecure relaxes the transport-security requirements for a
+	// non-loopback control.listen: it permits cookie_secure=false and an empty
+	// trusted_proxies list, and disables the runtime plaintext (HTTP 426)
+	// rejection. It is OFF by default and is intended only for plain HTTP
+	// access on a trusted network. Authentication is always still required.
+	AllowInsecure bool `yaml:"allow_insecure" json:"allow_insecure"`
 	// WAFEval is the C waf-eval binary used for custom-rule validation/testing.
 	WAFEval      string            `yaml:"waf_eval" json:"waf_eval"`
 	Auth         AuthConfig        `yaml:"auth" json:"auth"`
@@ -410,18 +422,31 @@ func (c ControlConfig) validate() error {
 				"control.listen may bind a non-loopback address only when control.auth.enabled is true",
 			)
 		}
-		if !c.Auth.CookieSecure {
-			return errors.New(
-				"control.listen may bind a non-loopback address only when control.auth.cookie_secure is true",
-			)
-		}
-		if len(c.TrustedProxies) == 0 {
-			return errors.New(
-				"control.listen may bind a non-loopback address only behind an HTTPS reverse proxy listed in control.trusted_proxies",
-			)
+		// AllowInsecure is an explicit, off-by-default escape hatch for plain
+		// HTTP access on a trusted network. It waives only the transport
+		// requirements; authentication above is still mandatory.
+		if !c.AllowInsecure {
+			if !c.Auth.CookieSecure {
+				return errors.New(
+					"control.listen may bind a non-loopback address only when control.auth.cookie_secure is true",
+				)
+			}
+			if len(c.TrustedProxies) == 0 {
+				return errors.New(
+					"control.listen may bind a non-loopback address only behind an HTTPS reverse proxy listed in control.trusted_proxies",
+				)
+			}
 		}
 	}
 	return c.RuleFeed.Validate()
+}
+
+// RequiresSecureTransport reports whether the control plane must reject
+// plaintext requests from non-loopback peers. It is the single source of truth
+// for both config validation and runtime request handling: loopback listeners
+// and an explicit AllowInsecure opt-in disable the requirement.
+func (c ControlConfig) RequiresSecureTransport() bool {
+	return !c.AllowInsecure && !ControlListenIsLoopback(c.Listen)
 }
 
 // validateControlListen validates host:port syntax and reports whether the

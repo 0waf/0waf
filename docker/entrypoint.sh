@@ -441,7 +441,8 @@ render_waf_yaml() {
     local max_event_rows="$9"
     local audit_retention_days="${10}"
     local audit_max_rows="${11}"
-    shift 11
+    local allow_insecure="${12}"
+    shift 12
     local -a trusted_proxies=("$@")
     local -a control_trusted_proxies=()
     parse_cidr_list WAF_CONTROL_TRUSTED_PROXIES "${WAF_CONTROL_TRUSTED_PROXIES:-}"
@@ -453,6 +454,7 @@ render_waf_yaml() {
     # container-specific overrides and environment-driven values are emitted.
     printf 'control:\n'
     printf '  listen: "%s"\n' "$control_listen"
+    printf '  allow_insecure: %s\n' "$allow_insecure"
     printf '  waf_eval: %s\n' "$WAF_EVAL_BIN"
     if [ "${#control_trusted_proxies[@]}" -eq 0 ]; then
         printf '  trusted_proxies: []\n'
@@ -586,6 +588,13 @@ write_config() {
     parse_bool_env WAF_COOKIE_SECURE "${WAF_COOKIE_SECURE:-true}"
     cookie_secure="$REPLY"
 
+    local allow_insecure
+    parse_bool_env WAF_CONTROL_ALLOW_INSECURE "${WAF_CONTROL_ALLOW_INSECURE:-false}"
+    allow_insecure="$REPLY"
+    if [ "$allow_insecure" = "true" ]; then
+        log "WARN: WAF_CONTROL_ALLOW_INSECURE=true; plain HTTP control access is enabled (trusted networks only)"
+    fi
+
     local request_samples
     parse_bool_env WAF_LOG_REQUEST_SAMPLES "${WAF_LOG_REQUEST_SAMPLES:-true}"
     request_samples="$REPLY"
@@ -658,6 +667,7 @@ write_config() {
         "$max_event_rows" \
         "$audit_retention_days" \
         "$audit_max_rows" \
+        "$allow_insecure" \
         "${trusted_proxies[@]}" > "$yaml_tmp"
 
     chown root:waf "$yaml_tmp"

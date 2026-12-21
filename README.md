@@ -2,9 +2,9 @@
 
 0waf 是面向单机部署的应用层 Web 应用防火墙（WAF）设备。它把 NGINX 数据面、检测模块、Go 控制面、React 控制台、事件服务与本地部署器打包为一个 Docker 容器，在保留真实客户端源 IP 的同时提供可观测、可审计、可回滚的站点防护能力。
 
-当前文档对应 **v0.1.2**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.2`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
+当前文档对应 **v0.1.3**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.3`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
 
-`v0.1.2` 基于 `0waf/libwaf v0.1.2`（Vectorscan 5.4.13），包含请求级解码预算与 64 KiB 以上字段扫描修复、XSS/SSTI 边界修复、ban socket master 绑定，以及控制面默认回环监听、Secure Cookie、权限收紧等安全加固；`v0.1.1` 基于 `0waf/libwaf v0.1.1`，`v0.1.0` 镜像不包含后续改动。
+`v0.1.3` 基于 `0waf/libwaf v0.1.2`（Vectorscan 5.4.13），在 v0.1.2 的请求级解码预算、XSS/SSTI 边界修复、ban socket master 绑定与控制面安全加固之上，新增默认关闭的 `WAF_CONTROL_ALLOW_INSECURE` 逃生开关（仅用于受信任网络中的明文 HTTP 控制面访问）；`v0.1.1` 与 `v0.1.0` 镜像不包含后续改动。
 
 ## 许可与公开边界
 
@@ -48,7 +48,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<deployer-provided-rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<deployer-provided-ed25519-public-key>" \
-  0waf/0waf:v0.1.2
+  0waf/0waf:v0.1.3
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -59,7 +59,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.2
+    image: 0waf/0waf:v0.1.3
     environment:
       WAF_RULE_FEED_URL: "${WAF_RULE_FEED_URL:-}"
       WAF_RULE_FEED_TOKEN: "${WAF_RULE_FEED_TOKEN:-}"
@@ -97,6 +97,8 @@ docker compose up -d
 
 控制面默认不对外监听。需要远程访问时，显式设置非回环 `WAF_CONTROL_LISTEN`，同时启用认证、保持 `WAF_COOKIE_SECURE=true`，并通过 `WAF_CONTROL_TRUSTED_PROXIES` 仅信任实际终止 HTTPS 的反向代理 CIDR；远程明文 HTTP 会被拒绝。控制面反向代理应透传 `X-Forwarded-Proto: https`，且 `WAF_CONTROL_TRUSTED_PROXIES` 与 NGINX 业务流量使用的 `WAF_TRUSTED_PROXIES` 是独立配置。
 
+如确需在受信任网络中以明文 HTTP 暴露控制台，可显式设置 `WAF_CONTROL_ALLOW_INSECURE=true`（**默认关闭**）。该开关仅放宽 `cookie_secure` 与 `trusted_proxies` 要求并关闭运行时明文拦截（426），认证仍然必须启用；请勿在不安全网络中开启。
+
 ### 首次登录
 
 默认管理员用户名为 `admin`。首次启动时，如设置了 `WAFD_ADMIN_PASSWORD` 则使用该值，否则生成随机强密码；密码哈希保存在 `/var/lib/waf/admin-password.phc`，初始明文只写入 `/var/lib/waf/initial-admin-password`（`root:root 0600`，仅 root/运维可读），不会打印到容器日志。首次成功登录后控制面会自动删除该一次性明文文件：
@@ -105,7 +107,7 @@ docker compose up -d
 docker compose exec waf cat /var/lib/waf/initial-admin-password
 ```
 
-`WAF_COOKIE_SECURE` 默认 `true`，会话 Cookie 仅通过 HTTPS（或可信 HTTPS 反向代理）发送。仅在本机回环做明文 HTTP 调试时，才显式设置 `WAF_COOKIE_SECURE=false`；非回环监听搭配 `cookie_secure=false` 或关闭认证会被配置校验拒绝。证书主密钥首次启动时自动生成到 `/etc/waf/cert-master.key`（`0400 waf:waf`），请单独、加密备份。
+`WAF_COOKIE_SECURE` 默认 `true`，会话 Cookie 仅通过 HTTPS（或可信 HTTPS 反向代理）发送。仅在本机回环做明文 HTTP 调试时，才显式设置 `WAF_COOKIE_SECURE=false`；非回环监听搭配 `cookie_secure=false` 或关闭认证会被配置校验拒绝，除非显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭）。证书主密钥首次启动时自动生成到 `/etc/waf/cert-master.key`（`0400 waf:waf`），请单独、加密备份。
 
 审计日志默认保留 90 天、最多 200,000 行，后台定期清理并在清理或达到上限时输出告警日志；可通过 `WAF_AUDIT_RETENTION_DAYS` 与 `WAF_AUDIT_MAX_ROWS` 调整。事件库同样默认限制为 256 MiB / 200,000 行，写入前检查磁盘水位与配额，超限事件从事件库丢弃/驱逐并计数，详见 [deploy/README.md](deploy/README.md)。
 

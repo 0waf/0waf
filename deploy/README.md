@@ -4,10 +4,10 @@
 
 ## 1. 支持范围
 
-- 版本：`v0.1.2`；初始仅支持 `linux/amd64`；
+- 版本：`v0.1.3`；初始仅支持 `linux/amd64`；
 - 部署形态：Docker Compose 单容器 appliance，`network_mode: host`，不使用端口映射；
 - 前置条件：Docker Engine 与 Docker Compose v2（`docker compose version` 可用）；
-- 发布镜像：`docker.io/0waf/0waf:v0.1.2`；不使用 Docker Official Images；
+- 发布镜像：`docker.io/0waf/0waf:v0.1.3`；不使用 Docker Official Images；
 - 镜像组成：固定版本 `0waf/libwaf` 基础镜像（NGINX 1.30.9 + 静态链接的 `ngx_http_waf_module.so`，无 `libwaf.so`）+ 从固定版本 `0waf/libwaf-tools` 复制的 `waf-eval` + `wafd` + Web 控制台 + GeoIP 数据；
 - 不提供宿主机直装脚本、systemd unit 或主机预检脚本；不要将 `wafd`、NGINX 或 `/etc/waf` 直接安装到宿主机；
 - 不支持多节点、HA、远程 Agent、enroll、mTLS 或跨节点 CC/封禁同步；
@@ -37,7 +37,7 @@ docker run -d \
   -e WAF_RULE_FEED_URL="${WAF_RULE_FEED_URL:-}" \
   -e WAF_RULE_FEED_TOKEN="${WAF_RULE_FEED_TOKEN:-}" \
   -e WAF_RULE_FEED_PUBLIC_KEY="${WAF_RULE_FEED_PUBLIC_KEY:-}" \
-  0waf/0waf:v0.1.2
+  0waf/0waf:v0.1.3
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -48,7 +48,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.2
+    image: 0waf/0waf:v0.1.3
 ```
 
 ```bash
@@ -99,6 +99,8 @@ curl -fsS http://127.0.0.1:18080/__waf/status
 
 控制面默认仅监听 `127.0.0.1:8443`，`WAF_COOKIE_SECURE` 默认 `true`。需要远程访问时显式设置非回环 `WAF_CONTROL_LISTEN`，同时保持认证启用和 Secure Cookie，并通过 `WAF_CONTROL_TRUSTED_PROXIES` 列出实际终止 HTTPS 的反向代理 CIDR；否则 `wafd validate` 拒绝启动。控制面会拒绝非回环明文请求（HTTP 426），并仅在 HTTPS（直连 TLS 或受信代理 `X-Forwarded-Proto: https`）下发送 HSTS。
 
+若必须在受信任网络中通过明文 HTTP 访问控制台，可显式设置 `WAF_CONTROL_ALLOW_INSECURE=true`（**默认关闭**）并将 `WAF_COOKIE_SECURE` 设为 `false`。该开关仅放宽 `cookie_secure` 与 `trusted_proxies` 校验并关闭运行时 426 拦截；认证仍必须启用。开启后启动日志会打印显著 WARN，请仅限受信任网络使用。
+
 ## 3. 容器拓扑与启动行为
 
 ### 3.1 进程与账户
@@ -138,7 +140,7 @@ wafd logd (waf)
 
 - `compose.yaml` 固定 `network_mode: host`，没有 `ports:` 映射；容器与宿主机共享网络命名空间；
 - 控制面默认监听 `127.0.0.1:8443`（`WAF_CONTROL_LISTEN` 或 `WAF_CONTROL_PORT` 可调整）；
-- 非回环控制面监听要求 `control.auth.enabled=true`、`control.auth.cookie_secure=true` 与 `WAF_CONTROL_TRUSTED_PROXIES`/`control.trusted_proxies` 非空；远程明文 HTTP 会被拒绝。反向代理必须覆盖或追加 `X-Forwarded-For`/`Forwarded` 并设置 `X-Forwarded-Proto: https`；
+- 非回环控制面监听要求 `control.auth.enabled=true`、`control.auth.cookie_secure=true` 与 `WAF_CONTROL_TRUSTED_PROXIES`/`control.trusted_proxies` 非空；远程明文 HTTP 会被拒绝。反向代理必须覆盖或追加 `X-Forwarded-For`/`Forwarded` 并设置 `X-Forwarded-Proto: https`；显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭）时，仅放宽 `cookie_secure`/`trusted_proxies` 与运行时 426 拦截，认证仍不可关闭；
 - 诊断 server 只监听 `127.0.0.1:18080`（`WAF_STATUS_PORT` 可调整），提供 `/__waf/status` 与 `/__waf/metrics`；
 - 在控制台创建 HTTP/HTTPS 监听器后，直接绑定宿主机地址与端口（例如 `80`/`443`），无需重建容器或修改端口映射；
 - host 网络保留真实客户端源 IP，不使用 `remote_ip` 或 Docker 网桥网关变通方案；
@@ -154,6 +156,7 @@ wafd logd (waf)
 | `WAF_CONTROL_PORT` | `8443` | `WAF_CONTROL_LISTEN` 为空时控制面端口 |
 | `WAF_CONTROL_LISTEN` | 空（`127.0.0.1:$WAF_CONTROL_PORT`） | 显式控制面监听 `host:port`；设置后优先于 `WAF_CONTROL_PORT`。非回环地址要求认证、Secure Cookie 与 `WAF_CONTROL_TRUSTED_PROXIES` |
 | `WAF_CONTROL_TRUSTED_PROXIES` | 空 | 逗号分隔的控制面 HTTPS 反向代理 CIDR；仅来自这些对端的转发头用于真实客户端 IP、登录锁定/审计与 TLS 判定 |
+| `WAF_CONTROL_ALLOW_INSECURE` | `false` | 受信任网络中明文 HTTP 暴露控制面的逃生开关；仅放宽 `cookie_secure`/`trusted_proxies` 与 426 拦截，认证仍必须启用。生产环境不应开启 |
 | `WAF_STATUS_PORT` | `18080` | 回环诊断端口 `127.0.0.1:$WAF_STATUS_PORT` |
 | `WAF_COOKIE_SECURE` | `true`（Compose/入口） | 会话 Cookie `Secure` 标志；仅回环明文调试可显式设为 `false` |
 | `WAF_AUDIT_RETENTION_DAYS` | `90` | 审计日志保留天数（1–3650）；后台维护定期清理并告警 |
@@ -598,8 +601,8 @@ docker compose -f compose.yaml -f compose.release.yaml up -d
 
 兼容性说明：
 
-- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.1.2` 前仍应备份；
-- `v0.1.2` 起控制面默认仅监听 `127.0.0.1:8443` 且 `WAF_COOKIE_SECURE=true`；远程访问需显式配置 `WAF_CONTROL_LISTEN`、启用认证、保持 Secure Cookie，并配置 `WAF_CONTROL_TRUSTED_PROXIES`；
+- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.1.3` 前仍应备份；
+- `v0.1.3` 起控制面默认仅监听 `127.0.0.1:8443` 且 `WAF_COOKIE_SECURE=true`；远程访问需显式配置 `WAF_CONTROL_LISTEN`、启用认证、保持 Secure Cookie，并配置 `WAF_CONTROL_TRUSTED_PROXIES`；受信任网络中的明文 HTTP 例外需显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭）；
 - 首次成功登录后会删除 `/var/lib/waf/initial-admin-password`，升级后请先读取该一次性密码；ban socket 改为 `/run/waf-ban/ban.sock` 并由 NGINX master 绑定，升级前应完成卷备份；
 - 旧卷不兼容时，先归档卷数据，再恢复匹配版本的备份或重新创建全新卷；
 - 升级已有 `/etc/waf` 卷时注意镜像内新增文件（特别是 GeoIP）可能被旧卷遮蔽。
@@ -645,7 +648,7 @@ python3 scripts/e2e-geoip.py --require
 | --- | --- |
 | 容器立即退出 | `docker compose logs waf`；检查 `wafd validate`、`nginx -t` 与基础镜像是否完整 |
 | `/healthz` 失败 | 检查 `WAF_CONTROL_LISTEN`/`WAF_CONTROL_PORT`、宿主机端口占用、控制日志与 `/run/waf/control-health-url` |
-| 控制面返回 426/无法远程登录 | 远程监听需认证启用、`WAF_COOKIE_SECURE=true` 和 `WAF_CONTROL_TRUSTED_PROXIES`；确认反代来源在 CIDR 内且发送 `X-Forwarded-Proto: https`；本机可直连回环恢复 |
+| 控制面返回 426/无法远程登录 | 远程监听需认证启用、`WAF_COOKIE_SECURE=true` 和 `WAF_CONTROL_TRUSTED_PROXIES`；确认反代来源在 CIDR 内且发送 `X-Forwarded-Proto: https`；本机可直连回环恢复；如为受信任网络明文调试，可显式开启 `WAF_CONTROL_ALLOW_INSECURE=true` |
 | 监听器保存 409 | 检查监听器地址/端口冲突、通配与具体绑定冲突、与 `WAF_STATUS_PORT` 冲突，或是否仍被站点引用 |
 | 站点保存 409 | 检查同一监听器重复 Host、HTTPS 证书选择、纯 HTTP 站点携带证书、上游/自定义配置校验 |
 | 保存 503 | 检查同一容器内 `wafd deployer` socket、`/run/waf/deployer.sock` 权限与部署器日志 |

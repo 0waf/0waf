@@ -13,6 +13,8 @@ func TestControlDefaultsAndSupplyChainPins(t *testing.T) {
 	for _, want := range []string{
 		`control_listen="127.0.0.1:$REPLY"`,
 		`parse_bool_env WAF_COOKIE_SECURE "${WAF_COOKIE_SECURE:-true}"`,
+		`parse_bool_env WAF_CONTROL_ALLOW_INSECURE "${WAF_CONTROL_ALLOW_INSECURE:-false}"`,
+		"allow_insecure: %s",
 		"WAF_CONTROL_TRUSTED_PROXIES",
 		"control_trusted_proxies",
 		"WAF_LOG_MAX_DB_BYTES",
@@ -27,6 +29,7 @@ func TestControlDefaultsAndSupplyChainPins(t *testing.T) {
 	compose := readRepositoryFile(t, "compose.yaml")
 	for _, want := range []string{
 		`WAF_CONTROL_TRUSTED_PROXIES: "${WAF_CONTROL_TRUSTED_PROXIES:-}"`,
+		`WAF_CONTROL_ALLOW_INSECURE: "${WAF_CONTROL_ALLOW_INSECURE:-false}"`,
 		`WAF_COOKIE_SECURE: "${WAF_COOKIE_SECURE:-true}"`,
 		`WAF_AUDIT_MAX_ROWS: "${WAF_AUDIT_MAX_ROWS:-200000}"`,
 		`WAF_LOG_MAX_EVENT_ROWS: "${WAF_LOG_MAX_EVENT_ROWS:-200000}"`,
@@ -36,6 +39,9 @@ func TestControlDefaultsAndSupplyChainPins(t *testing.T) {
 	}
 	if strings.Contains(compose, "WAF_COOKIE_SECURE:-false") {
 		t.Fatal("compose.yaml still defaults WAF_COOKIE_SECURE to false")
+	}
+	if strings.Contains(compose, "WAF_CONTROL_ALLOW_INSECURE:-true") {
+		t.Fatal("compose.yaml must not default WAF_CONTROL_ALLOW_INSECURE to true")
 	}
 
 	dockerfile := readRepositoryFile(t, "docker/Dockerfile")

@@ -4,7 +4,7 @@
 检测模块、Go 控制面、React 控制台、事件服务与本地部署器，在保留真实客户端源 IP 的同时提供
 可观测、可审计、可回滚的站点防护。
 
-当前发布镜像为 `0waf/0waf:v0.1.2`，初始仅支持 `linux/amd64`。生产部署请固定版本 tag 或
+当前发布镜像为 `0waf/0waf:v0.1.3`，初始仅支持 `linux/amd64`。生产部署请固定版本 tag 或
 digest，不要依赖可变的 `latest`。
 
 ## 快速开始
@@ -22,7 +22,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<ed25519-public-key>" \
-  0waf/0waf:v0.1.2
+  0waf/0waf:v0.1.3
 
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
@@ -39,7 +39,8 @@ curl -fsS http://127.0.0.1:8443/healthz
 
 控制面默认不对外监听。需要远程访问时，请显式设置 `WAF_CONTROL_LISTEN`，启用认证、保持
 `WAF_COOKIE_SECURE=true`，并仅通过 `WAF_CONTROL_TRUSTED_PROXIES` 信任实际终止 HTTPS 的
-反向代理。远程明文 HTTP 会被拒绝。
+反向代理。远程明文 HTTP 会被拒绝。受信任网络中的明文 HTTP 例外需显式开启
+`WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭，仅放宽传输层要求，认证仍必须启用）。
 
 ## 规则源
 
@@ -64,7 +65,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 
 ## 标签与平台
 
-- 发布 tag 与版本一致（如 `v0.1.2`）；初始仅支持 `linux/amd64`。
+- 发布 tag 与版本一致（如 `v0.1.3`）；初始仅支持 `linux/amd64`。
 - 基础镜像 `0waf/libwaf` 与 `0waf/libwaf-tools` 由 `libwaf.lock.json` 固定版本与 digest。
 
 ## 文档与许可

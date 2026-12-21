@@ -63,7 +63,7 @@
 
 ## 部署加固提示
 
-- 控制面默认仅监听 `127.0.0.1:8443`。对外暴露时必须显式设置非回环监听，启用管理员认证与 `Secure` Cookie（默认开启），并通过 `control.trusted_proxies` / `WAF_CONTROL_TRUSTED_PROXIES` 只信任实际终止 HTTPS 的反向代理；不要在未受信网络直接暴露明文 HTTP 控制面。控制面反向代理应设置 `X-Forwarded-Proto: https`，且不要与业务侧 `nginx.trusted_proxies` 混用。
+- 控制面默认仅监听 `127.0.0.1:8443`。对外暴露时必须显式设置非回环监听，启用管理员认证与 `Secure` Cookie（默认开启），并通过 `control.trusted_proxies` / `WAF_CONTROL_TRUSTED_PROXIES` 只信任实际终止 HTTPS 的反向代理；不要在未受信网络直接暴露明文 HTTP 控制面。控制面反向代理应设置 `X-Forwarded-Proto: https`，且不要与业务侧 `nginx.trusted_proxies` 混用。若确需在受信任网络中使用明文 HTTP，可显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（**默认关闭**）；该开关仅放宽传输层要求、不会关闭认证，并会在启动时打印显著 WARN。
 - 登录限流、锁定与审计客户端 IP 仅在来源属于受信代理时解析 `X-Forwarded-For` / `Forwarded`；直连请求的转发头会被忽略。回环直连保留为独立本地恢复路径，锁定会自动过期。
 - 审计日志默认保留 90 天并限制 200,000 行，未认证失败与无会话登出会按类别聚合/限速，避免日志放大；成功管理员操作与成功登录/登出保持完整记录。事件库默认限制 256 MiB / 200,000 行，并在写入前执行磁盘水位与配额检查。
 - 外部证书 API Key 必须为 32–256 个可见 ASCII 字符（至少 8 种不同字符，建议使用控制台生成的 256 位随机值）；连续失败会触发临时锁定和告警，只保存 SHA-256 哈希。

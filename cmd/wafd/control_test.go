@@ -556,6 +556,30 @@ func TestWrapControlHandlerEnforcesSecureExternalExposure(t *testing.T) {
 	}
 }
 
+func TestControlRequiresSecureTransport(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		listen        string
+		allowInsecure bool
+		want          bool
+	}{
+		{name: "loopback default", listen: "127.0.0.1:8443", want: false},
+		{name: "non-loopback default", listen: "0.0.0.0:8443", want: true},
+		{name: "non-loopback allow insecure", listen: "0.0.0.0:8443", allowInsecure: true, want: false},
+		{name: "loopback allow insecure", listen: "127.0.0.1:8443", allowInsecure: true, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.ControlConfig{Listen: tc.listen, AllowInsecure: tc.allowInsecure}
+			if got := cfg.RequiresSecureTransport(); got != tc.want {
+				t.Fatalf("RequiresSecureTransport() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func writeControlTestFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

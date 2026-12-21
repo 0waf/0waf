@@ -145,6 +145,12 @@ func runControl(args []string, stderr io.Writer) error {
 			"listen", cfg.Control.Listen,
 		)
 	}
+	if cfg.Control.AllowInsecure && !config.ControlListenIsLoopback(cfg.Control.Listen) {
+		logger.Warn(
+			"control.allow_insecure is enabled on a non-loopback listener: the control plane is served over plain HTTP; use only on a trusted network",
+			"listen", cfg.Control.Listen,
+		)
+	}
 	authOptions, err := buildAuthOptions(cfg.Control.Auth)
 	if err != nil {
 		return fmt.Errorf("control: %w", err)
@@ -235,7 +241,7 @@ func runControl(args []string, stderr io.Writer) error {
 		Bans:                   banService,
 		RuleFeed:               ruleFeedOptions,
 		TrustedProxies:         cfg.Control.TrustedProxies,
-		RequireSecureTransport: !config.ControlListenIsLoopback(cfg.Control.Listen),
+		RequireSecureTransport: cfg.Control.RequiresSecureTransport(),
 	})
 	if err := apiService.BootstrapRuleFeed(ctx); err != nil {
 		logger.Error(
@@ -247,7 +253,7 @@ func runControl(args []string, stderr io.Writer) error {
 	handler, err = wrapControlHandler(
 		handler,
 		cfg.Control.TrustedProxies,
-		!config.ControlListenIsLoopback(cfg.Control.Listen),
+		cfg.Control.RequiresSecureTransport(),
 	)
 	if err != nil {
 		return fmt.Errorf("control: %w", err)

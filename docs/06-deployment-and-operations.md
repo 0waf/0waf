@@ -5,7 +5,7 @@
 ## 1. 支持范围与约束
 
 - 唯一受支持的部署形态：**Docker Compose 单容器 appliance**；
-- 初始平台：`linux/amd64`；版本 `v0.1.2`；
+- 初始平台：`linux/amd64`；版本 `v0.1.3`；
 - 前置条件：Docker Engine、Docker Compose v2、可用端口（控制面 `8443`、回环诊断 `18080`、业务端口按需）；
 - 容器使用 `network_mode: host`，不配置端口映射；业务监听器由控制台创建并直接绑定宿主机端口；
 - 单容器内由入口脚本监管 `wafd logd`、NGINX、`wafd deployer` 与 `wafd control`；
@@ -16,7 +16,7 @@
 
 ## 2. 镜像与交付布局
 
-发布镜像 `0waf/0waf:v0.1.2` 组合以下产物：
+发布镜像 `0waf/0waf:v0.1.3` 组合以下产物：
 
 - `0waf/libwaf` 基础镜像：固定版本 NGINX 1.30.9 与静态链接的 `ngx_http_waf_module.so`；不含 `libwaf.so`；
 - `0waf/libwaf-tools`：提供 `/usr/local/bin/waf-eval`（运行镜像不包含 `waf-pack-check`）；
@@ -51,7 +51,7 @@ wafd logd (waf)
 ## 4. 网络、端口与防火墙
 
 - `compose.yaml` 使用 host 网络，无端口映射；真实客户端源 IP 由内核保留；
-- 控制面默认仅监听 `127.0.0.1:8443`（`WAF_CONTROL_LISTEN` 或 `WAF_CONTROL_PORT` 可调整）；Web 控制台与 API 共用该端口。非回环监听必须同时启用认证、`WAF_COOKIE_SECURE=true` 并配置 `WAF_CONTROL_TRUSTED_PROXIES`；远程明文请求返回 426，仅在 HTTPS（直连 TLS 或受信代理 `X-Forwarded-Proto: https`）下发送 HSTS；
+- 控制面默认仅监听 `127.0.0.1:8443`（`WAF_CONTROL_LISTEN` 或 `WAF_CONTROL_PORT` 可调整）；Web 控制台与 API 共用该端口。非回环监听必须同时启用认证、`WAF_COOKIE_SECURE=true` 并配置 `WAF_CONTROL_TRUSTED_PROXIES`；远程明文请求返回 426，仅在 HTTPS（直连 TLS 或受信代理 `X-Forwarded-Proto: https`）下发送 HSTS。受信任网络中的明文 HTTP 例外需显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭），该开关仅放宽传输层要求、认证仍不可关闭；
 - 专用回环诊断监听 `127.0.0.1:18080`（`WAF_STATUS_PORT` 可调整），只提供 `/__waf/status` 与 `/__waf/metrics`；
 - 业务监听器由控制台创建，直接绑定宿主机地址/端口（如 `80`/`443`）；
 - 公网只应暴露业务监听器；控制面与诊断端口应通过防火墙/VPN 或前置 HTTPS 反向代理限制。控制面代理 CIDR 使用独立于业务数据面的 `WAF_CONTROL_TRUSTED_PROXIES`；

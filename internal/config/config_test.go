@@ -506,6 +506,35 @@ func TestSecureControlExposureDefaults(t *testing.T) {
 	}
 }
 
+func TestControlAllowInsecureRemote(t *testing.T) {
+	t.Setenv(AdminPasswordEnv, "")
+
+	// The escape hatch is off by default and the secure baseline is unchanged.
+	cfg := Default()
+	if cfg.Control.AllowInsecure {
+		t.Fatal("control.allow_insecure must default to false")
+	}
+	cfg.Control.Listen = "0.0.0.0:8443"
+	cfg.Control.Auth.Enabled = true
+	cfg.Control.Auth.PasswordHash = fastPasswordHash(t, "exposed-admin-password")
+	cfg.Control.Auth.CookieSecure = false
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "cookie_secure") {
+		t.Fatalf("allow_insecure=false must still reject non-loopback plaintext: %v", err)
+	}
+
+	// Opting in waives cookie_secure and trusted_proxies for non-loopback listen.
+	cfg.Control.AllowInsecure = true
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("allow_insecure=true should accept non-loopback plaintext: %v", err)
+	}
+
+	// Authentication is never waived by the transport escape hatch.
+	cfg.Control.Auth.Enabled = false
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "auth.enabled") {
+		t.Fatalf("allow_insecure must not waive authentication: %v", err)
+	}
+}
+
 func TestValidateRejectsInvalidAuditAndLogdQuotas(t *testing.T) {
 	t.Parallel()
 

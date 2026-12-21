@@ -6,9 +6,9 @@
 
 | 项目 | 当前契约 |
 | --- | --- |
-| 版本 | `v0.1.2` |
+| 版本 | `v0.1.3` |
 | 平台 | 初始仅 `linux/amd64` |
-| 发布镜像 | `docker.io/0waf/0waf:v0.1.2`（不使用 Docker Official Images） |
+| 发布镜像 | `docker.io/0waf/0waf:v0.1.3`（不使用 Docker Official Images） |
 | 部署形态 | Docker Compose host 网络单容器；无端口映射；客户端源 IP 原样保留 |
 | 数据面 | 固定版本 `0waf/libwaf` 基础镜像（NGINX 1.30.9 + `ngx_http_waf_module.so`，无 `libwaf.so`） |
 | 工具镜像 | `0waf/libwaf-tools` 提供 `waf-eval` 与 `waf-pack-check`；运行镜像只内嵌 `waf-eval` |
@@ -25,7 +25,7 @@
 
 ## 2. 当前实现状态
 
-本节区分“当前公开仓库快照已可直接验证的能力”与“v0.1.2 发布契约中仍需完成集成/后续交付的项”，避免把规划写成现状。
+本节区分“当前公开仓库快照已可直接验证的能力”与“v0.1.3 发布契约中仍需完成集成/后续交付的项”，避免把规划写成现状。
 
 ### 2.1 当前快照已具备
 
@@ -39,13 +39,13 @@
 - **Web 控制台**：总览、站点、监听器、防护策略、拦截页面、证书、攻击日志、封禁、审计、系统状态、登录页与规则更新页（`/rule-feed`：规则源、token、手动检查、离线导入与确认回滚）；生产构建只连真实 API。
 - **镜像契约与 digest 锁定**：`libwaf.lock.json` 固定 `0waf/libwaf` 与 `0waf/libwaf-tools` 的 `v0.1.2` OCI index digest、`linux/amd64` 平台与 `contract.json` 哈希；`docker/Dockerfile` 默认使用锁定 digest，`scripts/check-libwaf-lock.py` 在 CI 校验；发布构建通过 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY` 注入官方公钥。
 
-### 2.2 v0.1.2 发布契约中仍需完成集成/后续交付
+### 2.2 v0.1.3 发布契约中仍需完成集成/后续交付
 
 - **官方规则服务支付与账号能力**：管理员登录、订阅用户中心与签名规则包下载已实现；订阅者账号密码登录、token 自助管理与真实支付（Stripe/支付宝/微信等）为后续项；v0.1 订阅由服务方管理员手工开通、延期与禁用。
 - **闭源组件许可文本**：镜像随附的专有 EULA、第三方声明与官网许可摘要仍需法务复核定稿。
 - **验收与工具脚本迁移状态**：`scripts/acceptance.py`、`scripts/check-dependencies.sh`、Phase 0 包装与 `scripts/fuzz-smoke.sh` 已按公开仓库当前验证迁移（不再依赖 C 构建、SBOM、性能、语料或规则服务）；`check-dependencies.sh` 默认要求 `govulncheck`，CI/发布安装固定版本 `golang.org/x/vuln/cmd/govulncheck@v1.11.0` 并执行 `--require-govulncheck`；真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.2` 镜像提供，本地缺失显式 `SKIP`，要求真实工具的发布/验收环境缺失失败。
 - **托管 CI**：仓库已附带 `.github/workflows/ci.yml`，运行 Go/Python/边界/依赖扫描/Web 验证；`docker/Dockerfile` 的公开基础镜像固定到核验的 OCI index digest，GitHub Actions 固定到完整 commit SHA；跨仓库 `libwaf` contract 一致性通过 `scripts/check-libwaf-contract.py` 在具备固定镜像时运行；发布镜像构建、digest 锁文件与容器 E2E 仍需发布凭据与环境。
-- **compose 默认镜像**：`compose.yaml` 当前引用本地 `0waf:latest`；使用发布镜像时应通过 Compose 覆盖文件指定 `0waf/0waf:v0.1.2`，本地开发可先构建 `0waf:latest`。
+- **compose 默认镜像**：`compose.yaml` 当前引用本地 `0waf:latest`；使用发布镜像时应通过 Compose 覆盖文件指定 `0waf/0waf:v0.1.3`，本地开发可先构建 `0waf:latest`。
 
 ## 3. 固定运行契约
 
@@ -81,7 +81,7 @@
 
 ### 3.3 网络与端口
 
-- 控制面：容器默认 `127.0.0.1:8443`（`WAF_CONTROL_LISTEN` 或 `WAF_CONTROL_PORT`）；非回环监听必须启用认证、Secure Cookie 与 `control.trusted_proxies`，远程明文请求被拒绝；
+- 控制面：容器默认 `127.0.0.1:8443`（`WAF_CONTROL_LISTEN` 或 `WAF_CONTROL_PORT`）；非回环监听必须启用认证、Secure Cookie 与 `control.trusted_proxies`，远程明文请求被拒绝；受信任网络中的明文 HTTP 例外需显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭，不会关闭认证）；
 - 诊断：仅回环 `127.0.0.1:18080`（`WAF_STATUS_PORT`），提供 `/__waf/status` 与 `/__waf/metrics`；
 - 业务监听器：控制台按需创建并绑定宿主机端口；
 - Prometheus 必须同机抓取或通过受保护的本地代理。
