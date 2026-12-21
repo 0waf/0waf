@@ -4,10 +4,10 @@
 
 ## 1. 支持范围
 
-- 版本：`v0.1.1`；初始仅支持 `linux/amd64`；
+- 版本：`v0.1.2`；初始仅支持 `linux/amd64`；
 - 部署形态：Docker Compose 单容器 appliance，`network_mode: host`，不使用端口映射；
 - 前置条件：Docker Engine 与 Docker Compose v2（`docker compose version` 可用）；
-- 发布镜像：`docker.io/0waf/0waf:v0.1.1`；不使用 Docker Official Images；
+- 发布镜像：`docker.io/0waf/0waf:v0.1.2`；不使用 Docker Official Images；
 - 镜像组成：固定版本 `0waf/libwaf` 基础镜像（NGINX 1.30.9 + 静态链接的 `ngx_http_waf_module.so`，无 `libwaf.so`）+ 从固定版本 `0waf/libwaf-tools` 复制的 `waf-eval` + `wafd` + Web 控制台 + GeoIP 数据；
 - 不提供宿主机直装脚本、systemd unit 或主机预检脚本；不要将 `wafd`、NGINX 或 `/etc/waf` 直接安装到宿主机；
 - 不支持多节点、HA、远程 Agent、enroll、mTLS 或跨节点 CC/封禁同步；
@@ -15,8 +15,8 @@
 
 发布契约通过 `libwaf.lock.json` 固定 `0waf/libwaf` 与 `0waf/libwaf-tools` 的版本、digest 与 `contract.json` 哈希：
 
-- `0waf/libwaf@sha256:a55601c209c56356f1d78a5dd8258ac6d262b88180515556fba7d57e5d78c4be`
-- `0waf/libwaf-tools@sha256:5239a7e1ac1f41d120477cdd73b6d1f2cc44124c072e5a92fa284b1d3ea8fbd9`
+- `0waf/libwaf@sha256:16c55ce1a7e6e810e737b53330d03192905de11d141909e3ac5295c46222a4ee`
+- `0waf/libwaf-tools@sha256:40d340505a81af37ca55e10f6867b940604e000a380656a65de351dde6dbfdb0`
 
 `docker/Dockerfile` 默认使用上述 digest，可在本地通过 `--build-arg` 覆盖；`python3 scripts/check-libwaf-lock.py` 在 CI 中校验锁文件与 Dockerfile 默认值一致。
 
@@ -37,7 +37,7 @@ docker run -d \
   -e WAF_RULE_FEED_URL="${WAF_RULE_FEED_URL:-}" \
   -e WAF_RULE_FEED_TOKEN="${WAF_RULE_FEED_TOKEN:-}" \
   -e WAF_RULE_FEED_PUBLIC_KEY="${WAF_RULE_FEED_PUBLIC_KEY:-}" \
-  0waf/0waf:v0.1.1
+  0waf/0waf:v0.1.2
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -48,7 +48,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.1
+    image: 0waf/0waf:v0.1.2
 ```
 
 ```bash
@@ -598,7 +598,9 @@ docker compose -f compose.yaml -f compose.release.yaml up -d
 
 兼容性说明：
 
-- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.1.1` 前仍应备份；
+- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.1.2` 前仍应备份；
+- `v0.1.2` 起控制面默认仅监听 `127.0.0.1:8443` 且 `WAF_COOKIE_SECURE=true`；远程访问需显式配置 `WAF_CONTROL_LISTEN`、启用认证、保持 Secure Cookie，并配置 `WAF_CONTROL_TRUSTED_PROXIES`；
+- 首次成功登录后会删除 `/var/lib/waf/initial-admin-password`，升级后请先读取该一次性密码；ban socket 改为 `/run/waf-ban/ban.sock` 并由 NGINX master 绑定，升级前应完成卷备份；
 - 旧卷不兼容时，先归档卷数据，再恢复匹配版本的备份或重新创建全新卷；
 - 升级已有 `/etc/waf` 卷时注意镜像内新增文件（特别是 GeoIP）可能被旧卷遮蔽。
 
@@ -631,7 +633,7 @@ python3 scripts/e2e-geoip.py --require
 说明：
 
 - 容器 E2E 需要 Docker/Compose 与固定版本基础镜像；未设置 `WAF_E2E_IMAGE` 时会构建镜像；
-- Phase 0 的真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.1` 镜像提供；本地未配置工具时显式 `SKIP`，要求真实工具的发布/验收环境缺失即失败；公开仓库基础 CI 不依赖该镜像；
+- Phase 0 的真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.2` 镜像提供；本地未配置工具时显式 `SKIP`，要求真实工具的发布/验收环境缺失即失败；公开仓库基础 CI 不依赖该镜像；
 - 缺少条件时脚本输出显式 `SKIP` 并以 0 退出；带 `--require` 时失败；
 - `scripts/check-dependencies.sh` 现在默认要求 `govulncheck` 可执行，缺失即失败并返回非零；CI/发布任务安装固定版本 `golang.org/x/vuln/cmd/govulncheck@v1.11.0` 并执行 `--require-govulncheck`。仅本地无工具时可显式加 `--allow-missing-govulncheck`；
 - `SKIP` 不计为通过；不要将未运行的检查写成已通过；

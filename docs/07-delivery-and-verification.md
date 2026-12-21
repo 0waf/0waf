@@ -49,7 +49,7 @@
 ```bash
 export LIBWAF_TOOLS_DIR="${TMPDIR:-/tmp}/0waf-tools"
 mkdir -p "$LIBWAF_TOOLS_DIR"
-cid="$(docker create 0waf/libwaf-tools:v0.1.1)"
+cid="$(docker create 0waf/libwaf-tools:v0.1.2)"
 docker cp "$cid:/usr/local/bin/waf-eval" "$LIBWAF_TOOLS_DIR/waf-eval"
 docker cp "$cid:/usr/local/bin/waf-pack-check" "$LIBWAF_TOOLS_DIR/waf-pack-check"
 docker rm "$cid"
@@ -61,7 +61,7 @@ chmod 0755 "$LIBWAF_TOOLS_DIR/waf-eval" "$LIBWAF_TOOLS_DIR/waf-pack-check"
 - 正式发布流程必须固定镜像 digest（见 `libwaf.lock.json` 目标机制），真实工具缺失即失败；公开仓库基础 CI 不运行依赖固定镜像的检查；
 - 本地未安装真实工具时，工具相关测试必须明确输出 `SKIP`，不能伪装为通过；
 - 真实 `waf-eval` 测试通过 `LIBWAF_TOOLS_DIR/waf-eval`（或 PATH）查找；显式设置无效的 `LIBWAF_TOOLS_DIR` 直接失败；
-- Phase 0 优先使用 `LIBWAF_TOOLS_DIR`；未设置时若本地存在固定 `0waf/libwaf-tools:v0.1.1` 镜像会自动提取（可用 `LIBWAF_TOOLS_IMAGE` 覆盖），否则本地显式 `SKIP`；要求真实工具的验收/发布环境缺失失败。
+- Phase 0 优先使用 `LIBWAF_TOOLS_DIR`；未设置时若本地存在固定 `0waf/libwaf-tools:v0.1.2` 镜像会自动提取（可用 `LIBWAF_TOOLS_IMAGE` 覆盖），否则本地显式 `SKIP`；要求真实工具的验收/发布环境缺失失败。
 
 ## 4. 验证命令
 
@@ -102,7 +102,7 @@ bash scripts/ops-drill.sh
 
 ### 4.2 容器构建与 E2E
 
-容器构建需要能够访问或加载固定版本 `0waf/libwaf:v0.1.1` 与 `0waf/libwaf-tools:v0.1.1`：
+容器构建需要能够访问或加载固定版本 `0waf/libwaf:v0.1.2` 与 `0waf/libwaf-tools:v0.1.2`：
 
 ```bash
 docker compose config
@@ -171,7 +171,7 @@ bash scripts/check-dependencies.sh
 | 拦截页面 | 默认/封禁/CC 场景、状态码、CSP/安全头、HEAD、observe 与回滚 | `e2e-block-page.py --require` 与 Web 测试通过 |
 | 浏览器 | 登录、站点/策略编辑、拦截页面、历史版本、事件/封禁、系统页 | `e2e-web-ui.py --require` 通过（需 Playwright/Chromium） |
 | 规则更新（后端） | 首次空规则启动、在线签名 feed、token 加密/清除、首次/定时/手动检查、验签/防回滚/失败保留、离线 `rule-catalog` 导入、最近 5 版回滚 | 公开仓库 Go 测试覆盖；E2E 使用自研测试规则包与自定义规则；真实规则服务集成在发布流程验收 |
-| 规则工具（可选） | `waf-eval` / `waf-pack-check` 从固定工具镜像加载 Pack 并评估请求 | 配置 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.1` 镜像时通过；本地缺失显式 `SKIP`，要求真实工具的环境缺失失败（公开仓库基础 CI 不依赖该镜像） |
+| 规则工具（可选） | `waf-eval` / `waf-pack-check` 从固定工具镜像加载 Pack 并评估请求 | 配置 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.2` 镜像时通过；本地缺失显式 `SKIP`，要求真实工具的环境缺失失败（公开仓库基础 CI 不依赖该镜像） |
 
 ## 6. 安全测试矩阵
 
@@ -192,7 +192,7 @@ bash scripts/check-dependencies.sh
 
 ## 7. 发布门禁
 
-发布 `v0.1.1` 前至少满足：
+发布 `v0.1.2` 前至少满足：
 
 1. 公开边界检查通过，且文档中无私有仓库链接、内部地址、旧 GeoIP 路径或限制再分发的旧文案；
 2. Go 测试、`go vet`、静态构建、Web 测试/类型检查/构建全部通过；
@@ -209,7 +209,7 @@ bash scripts/check-dependencies.sh
 当前公开仓库快照中以下项目应明确区分，不应被误当作已通过验证：
 
 - 规则更新已实现（在线签名 feed、定时/手动检查、token 加密、防回滚、最近 5 版回滚、Web 控制台规则更新页，以及 `/api/v1/rule-catalog` 对最小规则包与签名 feed 规则包的离线导入）；`libwaf.lock.json` 固定基础与工具镜像 digest（CI 校验），发布构建通过 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY` 注入官方公钥；公开源码构建未注入时在线与签名离线导入验签 fail-closed，无签名最小规则包离线导入仍可用；
-- 统一验收、依赖检查、Phase 0 与 Go fuzz 脚本已迁移到公开仓库当前验证，不再依赖 C 构建、SBOM、性能、语料或规则服务；真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.1` 提供，发布/真实工具验收流程必须提供，本地缺失显式 `SKIP`；公开仓库基础 CI 只运行无外部工具的门禁；
+- 统一验收、依赖检查、Phase 0 与 Go fuzz 脚本已迁移到公开仓库当前验证，不再依赖 C 构建、SBOM、性能、语料或规则服务；真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.2` 提供，发布/真实工具验收流程必须提供，本地缺失显式 `SKIP`；公开仓库基础 CI 只运行无外部工具的门禁；
 - 当前不要求公开仓库执行闭源检测核心的单元、sanitizer、fuzz 或语料回归；这些由闭源组件发布流程负责，公开仓库只验证固定镜像契约与消费行为；
 - 公开仓库不收集或提交真实规则集、第三方语料、第三方镜像或安装包；
 - 长期生产运行、真实流量容量、在线 SLO 与 HA 不在 v0.1 验证范围内。

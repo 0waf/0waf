@@ -2,9 +2,9 @@
 
 0waf 是面向单机部署的应用层 Web 应用防火墙（WAF）设备。它把 NGINX 数据面、检测模块、Go 控制面、React 控制台、事件服务与本地部署器打包为一个 Docker 容器，在保留真实客户端源 IP 的同时提供可观测、可审计、可回滚的站点防护能力。
 
-当前文档对应 **v0.1.1**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.1`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
+当前文档对应 **v0.1.2**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.2`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
 
-`v0.1.1` 基于 `0waf/libwaf v0.1.1`（Vectorscan 5.4.13），并包含 host 网络与请求体缓冲改进（NGINX wrapper `client_body_buffer_size 1m` 等）；`v0.1.0` 镜像不包含这些后续改动。
+`v0.1.2` 基于 `0waf/libwaf v0.1.2`（Vectorscan 5.4.13），包含请求级解码预算与 64 KiB 以上字段扫描修复、XSS/SSTI 边界修复、ban socket master 绑定，以及控制面默认回环监听、Secure Cookie、权限收紧等安全加固；`v0.1.1` 基于 `0waf/libwaf v0.1.1`，`v0.1.0` 镜像不包含后续改动。
 
 ## 许可与公开边界
 
@@ -48,7 +48,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<deployer-provided-rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<deployer-provided-ed25519-public-key>" \
-  0waf/0waf:v0.1.1
+  0waf/0waf:v0.1.2
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -59,7 +59,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.1
+    image: 0waf/0waf:v0.1.2
     environment:
       WAF_RULE_FEED_URL: "${WAF_RULE_FEED_URL:-}"
       WAF_RULE_FEED_TOKEN: "${WAF_RULE_FEED_TOKEN:-}"

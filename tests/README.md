@@ -66,7 +66,7 @@ pnpm build
 ```bash
 export LIBWAF_TOOLS_DIR="${TMPDIR:-/tmp}/0waf-tools"
 mkdir -p "$LIBWAF_TOOLS_DIR"
-cid="$(docker create 0waf/libwaf-tools:v0.1.1)"
+cid="$(docker create 0waf/libwaf-tools:v0.1.2)"
 docker cp "$cid:/usr/local/bin/waf-eval" "$LIBWAF_TOOLS_DIR/waf-eval"
 docker cp "$cid:/usr/local/bin/waf-pack-check" "$LIBWAF_TOOLS_DIR/waf-pack-check"
 docker rm "$cid"
@@ -78,7 +78,7 @@ chmod 0755 "$LIBWAF_TOOLS_DIR/waf-eval" "$LIBWAF_TOOLS_DIR/waf-pack-check"
 - 正式发布流程必须使用固定镜像 digest（由 `libwaf.lock.json` 锁定），真实工具缺失即失败；公开仓库基础 CI 只运行无外部工具的门禁；
 - 本地未配置工具时，依赖真实工具的测试应显式 `SKIP`，不能伪装为通过；
 - 显式设置但缺少可执行工具的 `LIBWAF_TOOLS_DIR` 直接失败；
-- Phase 0 未设置 `LIBWAF_TOOLS_DIR` 时，若本地存在固定 `0waf/libwaf-tools:v0.1.1` 镜像会自动提取 `waf-eval`/`waf-pack-check`（可用 `LIBWAF_TOOLS_IMAGE` 覆盖）；本地镜像也不存在时显式 `SKIP`，要求真实工具的验收环境失败。
+- Phase 0 未设置 `LIBWAF_TOOLS_DIR` 时，若本地存在固定 `0waf/libwaf-tools:v0.1.2` 镜像会自动提取 `waf-eval`/`waf-pack-check`（可用 `LIBWAF_TOOLS_IMAGE` 覆盖）；本地镜像也不存在时显式 `SKIP`，要求真实工具的验收环境失败。
 
 ## 运维与备份测试
 
