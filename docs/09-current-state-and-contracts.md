@@ -112,7 +112,7 @@
 
 ### 3.6 规则更新与 GeoIP
 
-- 规则源：`WAF_RULE_FEED_URL`（或 `control.rule_feed.url`）提供默认地址，控制面 URL 覆盖优先；不硬编码域名；无配置不自动联网；
+- 规则源：`WAF_RULE_FEED_URL`（或 `control.rule_feed.url`）提供默认地址，二者均未设置时使用内置官方地址 `https://0waf.seclover.com/api/v1/feed/latest`，控制面 URL 覆盖优先；
 - Feed：`GET /api/v1/feed/latest`；无/无效/过期 token 返回免费规则，有效订阅 token 返回全部最新已发布规则；完整快照；
 - 环境变量：`compose.yaml` 默认透传 `WAF_RULE_FEED_URL`、`WAF_RULE_FEED_TOKEN`、`WAF_RULE_FEED_PUBLIC_KEY`、`WAF_RULE_FEED_PUBLIC_KEYS`、`WAF_RULE_FEED_KEY_ID`、`WAF_RULE_FEED_INTERVAL`、`WAF_RULE_FEED_ALLOW_INSECURE`（均默认空值）；`wafd control` 启动时读取，不写入 `waf.yaml`；
 - 公钥与验签：公开构建不内置公钥；需配置 `WAF_RULE_FEED_PUBLIC_KEY`/`WAF_RULE_FEED_PUBLIC_KEYS` 或 `control.rule_feed`，未配置时在线验签 fail-closed；正式发布构建通过 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY`/`WAF_RULE_FEED_DEFAULT_KEY_ID` 构建参数注入默认公钥；

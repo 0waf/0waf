@@ -47,7 +47,8 @@ services:
       WAF_GEOIP_DB: "${WAF_GEOIP_DB:-}"
       WAF_TRUSTED_PROXIES: "${WAF_TRUSTED_PROXIES:-}"
       # Signed rule feed defaults. All values stay empty unless supplied by the
-      # deployer; no URL, token, or public key is hardcoded here. wafd control
+      # deployer; no token or public key is hardcoded here. When WAF_RULE_FEED_URL
+      # is empty, wafd falls back to the built-in public feed endpoint. wafd control
       # reads these variables directly (they are not written into waf.yaml).
       # WAF_RULE_FEED_TOKEN is encrypted into SQLite once when no stored token
       # exists and is never written to disk in plaintext or logged.

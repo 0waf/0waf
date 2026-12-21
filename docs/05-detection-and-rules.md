@@ -152,7 +152,7 @@ Authorization: Bearer <subscription-token>   # 可选
 - 规则包与签名字段不记录订阅凭据；服务端不将 token 写入日志；
 - 规则包内含：`schema_version`、`ruleset_version`、`sequence`、`key_id`、规则元数据与来源，以及 Ed25519 签名；
 - `sequence` 单调递增用于防回滚；`key_id` 用于选择公钥并预留换钥；在线验签公钥由部署者通过 `WAF_RULE_FEED_PUBLIC_KEY`/`WAF_RULE_FEED_PUBLIC_KEYS`/`control.rule_feed` 配置，正式发布构建可注入默认公钥；公开构建无默认公钥，未配置时 fail-closed；
-- 规则服务地址由部署管理员通过 `WAF_RULE_FEED_URL`、`control.rule_feed.url` 或控制面 API 配置，0waf 不硬编码官方域名。
+- 规则服务地址默认使用内置官方地址 `https://0waf.seclover.com/api/v1/feed/latest`，可由部署管理员通过 `WAF_RULE_FEED_URL`、`control.rule_feed.url` 或控制面 API 覆盖。
 
 ### 5.3 0waf 客户端更新契约
 

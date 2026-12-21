@@ -42,6 +42,12 @@ const AdminPasswordEnv = "WAFD_ADMIN_PASSWORD"
 // authentication, only the transport-security requirements.
 const ControlAllowInsecureEnv = "WAF_CONTROL_ALLOW_INSECURE"
 
+// DefaultRuleFeedURL is the built-in feed URL used when neither
+// WAF_RULE_FEED_URL nor control.rule_feed.url supplies one. It is a plain
+// public endpoint that serves free rules without a subscription token;
+// signature verification still fails closed without a configured public key.
+const DefaultRuleFeedURL = "https://0waf.seclover.com/api/v1/feed/latest"
+
 // Rule feed environment variables. Values override the matching
 // control.rule_feed YAML/JSON fields at control startup; WAF_RULE_FEED_TOKEN
 // is encrypted into SQLite once when no stored token exists.

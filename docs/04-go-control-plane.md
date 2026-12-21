@@ -421,7 +421,7 @@ waf {
 
 ### 11.1 规则源、公钥与订阅 token
 
-- 默认规则源通过环境变量 `WAF_RULE_FEED_URL` 或 `control.rule_feed.url` 注入；**不硬编码官方域名**，未配置时不会自动联网；`PUT /api/v1/rule-feed` 可设置/清除控制面 URL 覆盖，覆盖值优先；
+- 默认规则源通过环境变量 `WAF_RULE_FEED_URL` 或 `control.rule_feed.url` 注入，二者均未设置时使用内置官方地址 `https://0waf.seclover.com/api/v1/feed/latest`；`PUT /api/v1/rule-feed` 可设置/清除控制面 URL 覆盖，覆盖值优先；
 - 在线验签公钥通过 `WAF_RULE_FEED_PUBLIC_KEY`（配合 `WAF_RULE_FEED_KEY_ID`）、`WAF_RULE_FEED_PUBLIC_KEYS`（`key_id=public_key` 列表）或 `control.rule_feed` 配置；公开构建无默认公钥，未配置时在线验签 fail-closed；正式发布构建可通过 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY`/`WAF_RULE_FEED_DEFAULT_KEY_ID` Docker 构建参数注入默认公钥（底层固定 ldflags）；
 - 订阅 token 可通过 `PUT /api/v1/rule-feed` 配置/替换/清除，或通过 `WAF_RULE_FEED_TOKEN` 在数据库无 token 时一次性引导；`DELETE /api/v1/rule-feed/token` 清除已存 token（如环境变量仍设置请同步取消，避免重启后重新引导）；
 - token 使用主密钥派生密钥以 AES-256-GCM 加密存入 SQLite，只写不回显（状态仅显示掩码），日志、事件与错误信息脱敏；请求 feed 时通过 `Authorization: Bearer <token>` 传递，不写入规则包、事件或审计详情；

@@ -122,7 +122,7 @@ flowchart TB
 - 规则由官方托管的闭源 `waf-rule-manager` 维护、发布与订阅；不发布自托管镜像或源码；
 - 0waf 只作为客户端：通过 `WAF_RULE_FEED_URL` 配置 feed，使用可选 `Authorization: Bearer` token 拉取完整签名快照，或通过 `/api/v1/rule-catalog` 离线导入最小全量规则包或签名 feed 规则包（签名包需配置公钥并校验签名/`sequence`）；
 - 在线验签公钥通过 `WAF_RULE_FEED_PUBLIC_KEY`/`WAF_RULE_FEED_PUBLIC_KEYS`、`control.rule_feed` 或发布构建注入；公开构建无默认公钥，未配置时 fail-closed；
-- 规则服务地址不硬编码在 0waf 中；未配置时不自动联网；
+- 规则服务地址默认使用内置官方地址 `https://0waf.seclover.com/api/v1/feed/latest`，可由 `WAF_RULE_FEED_URL` 或控制面配置覆盖；
 - 规则校验发生在控制面，不在 NGINX 请求路径；规则更新成功后重组 Pack 并通过同一部署链路生效。
 
 ## 3. 交付物与镜像布局

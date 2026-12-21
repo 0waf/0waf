@@ -42,7 +42,7 @@ docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
 
-仓库的 `compose.yaml` 默认引用本地镜像 `0waf:latest`，并已透传全部规则 feed 环境变量（默认空值，不写死 URL、token 或公钥）。使用已发布镜像时，添加一个 Compose 覆盖文件固定镜像版本：
+仓库的 `compose.yaml` 默认引用本地镜像 `0waf:latest`，并已透传全部规则 feed 环境变量（默认空值，不写死 token 或公钥）；`WAF_RULE_FEED_URL` 未设置时回退到内置默认地址 `https://0waf.seclover.com/api/v1/feed/latest`。使用已发布镜像时，添加一个 Compose 覆盖文件固定镜像版本：
 
 ```yaml
 # compose.release.yaml
@@ -168,7 +168,7 @@ wafd logd (waf)
 | `WAF_NGINX_STATUS_URL` | 派生为 `http://127.0.0.1:${WAF_STATUS_PORT}/__waf/status` | deployer 与漂移检查使用的状态 URL；必须为 `http(s)` |
 | `WAF_GEOIP_DB` | 空 | 空使用内嵌 DB-IP Lite；绝对路径覆盖；`off`/`false`/`disabled`/`none` 关闭 GeoIP |
 | `WAF_TRUSTED_PROXIES` | 空 | 逗号分隔的业务 NGINX 数据面可信代理 CIDR；与控制面 `WAF_CONTROL_TRUSTED_PROXIES` 独立 |
-| `WAF_RULE_FEED_URL` | 空 | 默认规则 feed 地址；不硬编码官方域名，未配置时不自动联网。控制面保存的 URL 覆盖优先于此默认值 |
+| `WAF_RULE_FEED_URL` | 空（内置默认 `https://0waf.seclover.com/api/v1/feed/latest`） | 默认规则 feed 地址；未设置时回退到内置官方地址。控制面保存的 URL 覆盖优先于此默认值 |
 | `WAF_RULE_FEED_TOKEN` | 空 | 一次性 bootstrap 订阅 token：仅在数据库尚无 token 时使用，用主密钥派生密钥加密存入 SQLite；不写入 `waf.yaml`、不记录日志、只写不回显（状态只显示掩码）。清除方式见下方说明 |
 | `WAF_RULE_FEED_PUBLIC_KEY` | 空 | Ed25519 验签公钥（64 位 hex、base64 或 PKIX PEM）。公开构建不内置默认公钥；未配置时在线 feed 验签 fail-closed |
 | `WAF_RULE_FEED_PUBLIC_KEYS` | 空 | 额外可信公钥列表，逗号分隔的 `key_id=public_key`，用于多公钥/换钥 |
@@ -350,7 +350,7 @@ docker compose exec waf wafd validate --config /etc/waf/waf.yaml
 
 ### 9.2 配置规则源、公钥与订阅 token
 
-- 默认 feed 地址通过 `WAF_RULE_FEED_URL` 或 `control.rule_feed.url` 配置（不硬编码官方域名）；`PUT /api/v1/rule-feed` 可配置/清除控制面 URL 覆盖，覆盖值优先于环境变量默认值；未配置 feed 时不会自动联网；
+- 默认 feed 地址通过 `WAF_RULE_FEED_URL` 或 `control.rule_feed.url` 配置，二者均未设置时使用内置官方地址 `https://0waf.seclover.com/api/v1/feed/latest`；`PUT /api/v1/rule-feed` 可配置/清除控制面 URL 覆盖，覆盖值优先于环境变量默认值；
 - 公钥通过 `WAF_RULE_FEED_PUBLIC_KEY`（配合 `WAF_RULE_FEED_KEY_ID`，默认 `v1`）、`WAF_RULE_FEED_PUBLIC_KEYS`（逗号分隔的 `key_id=public_key`）或 `control.rule_feed` 配置，支持 hex/base64/PKIX PEM 的 Ed25519 公钥；公开构建不带默认公钥，未配置时在线验签 fail-closed，正式发布构建可用 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY` 构建参数注入默认公钥；
 - `WAF_RULE_FEED_ALLOW_INSECURE` 默认 `false`，仅允许回环地址（`localhost`/`127.0.0.1`/`::1`）上的明文 HTTP 测试 feed；非回环 HTTP 仍被拒绝，重定向也不会降级到不安全目标；
 - 订阅 token 通过 `PUT /api/v1/rule-feed` 的 `token` 字段配置/替换/清除，或通过 `WAF_RULE_FEED_TOKEN` 在数据库尚无 token 时一次性引导；使用主密钥派生密钥以 AES-256-GCM 加密存入 SQLite；

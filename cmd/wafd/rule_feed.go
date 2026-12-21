@@ -22,7 +22,7 @@ const (
 // buildRuleFeedOptions resolves the online rule feed configuration from the
 // shared config file, environment overrides, and optional build-time defaults:
 //
-//	URL:             control.rule_feed.url     / WAF_RULE_FEED_URL
+//	URL:             control.rule_feed.url / WAF_RULE_FEED_URL / built-in default
 //	public key:      control.rule_feed.public_key / WAF_RULE_FEED_PUBLIC_KEY
 //	additional keys: WAF_RULE_FEED_PUBLIC_KEYS="v1=<key>,v2=<key>"
 //	key id:          control.rule_feed.key_id / WAF_RULE_FEED_KEY_ID
@@ -45,6 +45,9 @@ func buildRuleFeedOptions(cfg config.Config) (api.RuleFeedOptions, error) {
 	}
 
 	defaultURL := strings.TrimSpace(ruleCfg.URL)
+	if defaultURL == "" {
+		defaultURL = config.DefaultRuleFeedURL
+	}
 	if raw, ok := os.LookupEnv(config.RuleFeedURLEnv); ok && strings.TrimSpace(raw) != "" {
 		defaultURL = strings.TrimSpace(raw)
 	}

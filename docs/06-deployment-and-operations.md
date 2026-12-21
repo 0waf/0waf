@@ -103,7 +103,7 @@ wafd logd (waf)
 ### 8.1 规则源
 
 - 0waf 不内置漏洞规则；首次启动规则目录为空并提示；
-- `WAF_RULE_FEED_URL` 或 `control.rule_feed.url` 配置默认 feed，不硬编码官方域名；未配置时不自动联网；控制面 URL 覆盖优先；
+- `WAF_RULE_FEED_URL` 或 `control.rule_feed.url` 配置默认 feed，二者均未设置时使用内置官方地址 `https://0waf.seclover.com/api/v1/feed/latest`；控制面 URL 覆盖优先；
 - `compose.yaml` 默认透传全部 7 个 `WAF_RULE_FEED_*` 变量（默认空值：`URL`、`TOKEN`、`PUBLIC_KEY`、`PUBLIC_KEYS`、`KEY_ID`、`INTERVAL`、`ALLOW_INSECURE`）；`wafd control` 启动时读取，不写入 `waf.yaml`；
 - 配置 feed 且规则为空时，首次启动自动请求一次免费 feed；需要配置或构建注入 Ed25519 公钥，未配置时在线验签 fail-closed，失败/返回空保持空规则；
 - 支持手动检查（`POST /api/v1/rule-feed/check`）与默认 24 小时定时检查（`WAF_RULE_FEED_INTERVAL` 可设 `off` 或 1s–168h；启动时读取，不热更新）；

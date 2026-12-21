@@ -78,7 +78,7 @@ docker compose ps
 curl -fsS http://127.0.0.1:8443/healthz
 ```
 
-仓库的 `compose.yaml` 已默认透传上述 7 个规则 feed 变量（均为空值，不写死 URL、token 或公钥）；`WAF_RULE_FEED_TOKEN` 是敏感值，建议通过临时环境变量或 Compose secret/本地 `.env` 注入，不要提交。`WAF_RULE_FEED_URL` 与公钥在首次空规则启动时决定是否自动拉取，未配置公钥时验签 fail-closed。
+仓库的 `compose.yaml` 已默认透传上述 7 个规则 feed 变量（均为空值，不写死 token 或公钥）；`WAF_RULE_FEED_URL` 未设置时回退到内置默认地址 `https://0waf.seclover.com/api/v1/feed/latest`。`WAF_RULE_FEED_TOKEN` 是敏感值，建议通过临时环境变量或 Compose secret/本地 `.env` 注入，不要提交。未配置公钥时验签 fail-closed。
 
 `compose.yaml` 默认引用本地镜像 `0waf:latest`。从源码构建本地镜像时：
 
@@ -115,11 +115,11 @@ docker compose exec waf cat /var/lib/waf/initial-admin-password
 
 0waf 不内置漏洞规则。首次启动时规则目录为空，实例仍会正常启动并提示“未加载漏洞规则”，通用检测与站点配置仍然可用。
 
-`compose.yaml` 默认透传以下规则 feed 环境变量（默认均为空值，不写死 URL、token 或公钥）；`wafd control` 启动时读取这些变量，不写入 `waf.yaml`：
+`compose.yaml` 默认透传以下规则 feed 环境变量（默认均为空值，不写死 token 或公钥）；`wafd control` 启动时读取这些变量，不写入 `waf.yaml`。`WAF_RULE_FEED_URL` 未设置时使用内置默认地址 `https://0waf.seclover.com/api/v1/feed/latest`：
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `WAF_RULE_FEED_URL` | 空 | 默认 feed 地址，不硬编码域名；未配置时不自动联网。控制面保存的 URL 覆盖优先于此默认值。 |
+| `WAF_RULE_FEED_URL` | 空（内置默认 `https://0waf.seclover.com/api/v1/feed/latest`） | 默认 feed 地址；未设置时回退到内置官方地址。控制面保存的 URL 覆盖优先于此默认值。 |
 | `WAF_RULE_FEED_TOKEN` | 空 | 一次性 bootstrap 订阅 token：仅在数据库尚无 token 时加密落库；不写入 `waf.yaml`、不记录日志、只写不回显（仅显示掩码）。清除方式见下。 |
 | `WAF_RULE_FEED_PUBLIC_KEY` | 空 | Ed25519 验签公钥（64 位 hex、base64 或 PKIX PEM）。公开构建不带默认公钥；未配置时在线验签 fail-closed。 |
 | `WAF_RULE_FEED_PUBLIC_KEYS` | 空 | 额外可信公钥列表，逗号分隔的 `key_id=public_key`，用于换钥/多公钥。 |
