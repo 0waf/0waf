@@ -7,7 +7,8 @@
 ```text
 wafd control           # API、Web 控制台托管、领域服务、编码器、生效协调、规则更新客户端
 wafd deployer          # 本地部署器：nginx -t、原子安装、reload、状态回读
-wafd logd              # 事件接收、校验、脱敏、SQLite 与归档
+wafd logd              # 事件/审计/运维日志汇聚、脱敏、SQLite/归档与 syslog 外发
+wafd log-send          # 内部一次性运维日志投递辅助命令
 wafd validate          # 只读配置预检
 wafd pack              # 确定性 Pack v2 编译 CLI
 wafd rotate-master-key # 离线轮换证书主密钥
@@ -23,9 +24,9 @@ wafd help              # 用法
 
 | 进程 | 运行用户 | 权限边界 |
 | --- | --- | --- |
-| `wafd control` | `waf` | 控制 SQLite、`/var/lib/waf/artifacts`、配置模板、规则更新客户端；不直接 reload NGINX |
+| `wafd control` | `waf` | 控制 SQLite、`/var/lib/waf/artifacts`、配置模板、规则更新客户端、syslog 控制面 API；不直接 reload NGINX |
 | `wafd deployer` | `root`（主组 `waf`） | `/etc/waf`、Pack、`nginx -t`、reload、证书安装 |
-| `wafd logd` | `waf` | 事件 socket、事件 SQLite、日志归档 |
+| `wafd logd` | `waf` | 事件 socket、内部日志 ingress/control socket、事件 SQLite、归档与 syslog 外发 |
 | NGINX master | `root` | 绑定端口、加载证书与模块 |
 | NGINX worker | `www-data`（仅附加组 `waf-events`） | 处理请求、临时代理文件；不属于控制面组 `waf` |
 
@@ -68,6 +69,8 @@ wafd help              # 用法
 | `deployer.auth_secret_file` | 空 | 可选 32 字节共享密钥文件；设置后部署器响应带 HMAC-SHA256 认证，容器入口设为 `/run/waf/deployer.secret` |
 | `deployer.max_request_bytes` | `65536` | 部署器请求上限 |
 | `logd.socket` | `/run/waf-events/events.sock` | 事件 socket |
+| `logd.forward_socket` | 空（容器入口设为 `/run/waf-log/forward.sock`） | 内部审计/运维日志 Unix datagram 入口 |
+| `logd.control_socket` | 空（容器入口设为 `/run/waf-log/control.sock`） | 控制面查询/应用 syslog 配置的本地控制 socket |
 | `logd.event_database` | `/var/lib/waf/events.db` | 事件 SQLite；容器可通过 `WAF_EVENT_DATABASE` 指向独立卷中的路径 |
 | `logd.archive_dir` | `/var/log/waf/events` | JSONL.zstd 归档目录 |
 | `logd.queue_capacity` | `4096` | 有界事件队列（1–65536） |
@@ -78,6 +81,13 @@ wafd help              # 用法
 | `logd.disk_watermark_percent` | `90` | 磁盘水位（1–100） |
 | `logd.max_database_bytes` | `268435456`（256 MiB） | 事件库目标字节上限（主文件 + 有界 WAL）；写入前检查并驱逐/丢弃 |
 | `logd.max_event_rows` | `200000` | 事件库行数上限；写入前超限驱逐最旧行 |
+| `syslog.enabled` | `false` | 远程 syslog 外发总开关；`WAF_SYSLOG_ENABLED` 写入容器配置 |
+| `syslog.transport` / `address` | 空 | `udp`/`tcp`/`tls` 与 `host:port`；启用时必填 |
+| `syslog.facility` | `local0` | RFC 5424 facility 名称 |
+| `syslog.sources.events` / `audit` / `ops.enabled` | `true` / `false` / `false` | 来源独立开关；启用 syslog 后默认只发送 WAF 安全事件 |
+| `syslog.queue_capacity` / `queue_max_bytes` | `2048` / `8388608` | 每个启用来源的队列条数/字节上限 |
+| `syslog.max_message_bytes` / `timeout` | `33792` / `5s` | 单条消息上限（UDP ≤65507）与 dial/TLS/write 超时 |
+| `syslog.tls.*` | 空 / `insecure_skip_verify=false` | 自定义 CA、`server_name`、可选 mTLS 客户端证书/私钥路径；显式 `insecure_skip_verify=true` 才跳过校验并告警 |
 | `nginx.event_socket` | `/run/waf-events/events.sock` | 渲染到 NGINX 的事件 socket |
 | `nginx.geoip_db` | `/etc/waf/geoip/ip-country.mmdb` | 为空表示关闭 GeoIP |
 | `nginx.status_listen` | `127.0.0.1:18080` | 必填 loopback 诊断监听地址 |
@@ -93,6 +103,7 @@ wafd help              # 用法
 ### 2.2 严格路径与校验
 
 - `deployer.socket`、`deployer.artifacts_root`、`deployer.install_root`、`deployer.nginx_temp_root`、`deployer.auth_secret_file`、`control.database`、`control.auth.initial_password_file`、`nginx.ban_master_pid_file` 与非空证书路径必须是绝对、干净、非根路径；
+- `logd.socket`、`logd.forward_socket`、`logd.control_socket` 非空时须为绝对干净路径、不超过 107 字节且只含可见 ASCII；syslog 地址为显式 `host:port`，TLS 文件路径绝对干净；
 - 拒绝包含空白、控制字符、非 ASCII 或配置注入字符的 NGINX 模块/安装路径；
 - `nginx.status_listen` 必须为 loopback 地址，且不得与业务监听器冲突；
 - 可信代理 CIDR 会规范化并排序，规范化后重复项会被拒绝；
@@ -254,6 +265,8 @@ waf {
 | DELETE | `/api/v1/rule-feed/token` | 清除已保存的加密订阅 token |
 | POST | `/api/v1/rule-feed/check` | 手动拉取并校验最新在线 feed |
 | POST | `/api/v1/rule-feed/rollback` | 按 `history_id` 或 `sequence` 手动回滚到保留的历史快照 |
+| GET/PUT/DELETE | `/api/v1/syslog` | 读取有效/基线配置与运行状态、保存完整配置并实时应用到 `logd` 且持久化 UI 覆盖、删除覆盖恢复 `waf.yaml`/环境基线；写操作需认证/CSRF 并写审计 |
+| POST | `/api/v1/syslog/test` | 使用当前已应用配置发送一条 syslog 测试消息（限频，不写事件库） |
 | GET | `/api/v1/rule-policy` | 全局默认防护策略与自定义规则库 |
 | GET/PUT | `/api/v1/rule-policy/default` | 读取/保存全局默认防护策略 |
 | GET/POST | `/api/v1/events` | 全局事件查询 |
@@ -268,7 +281,7 @@ waf {
 | GET/POST | `/api/v1/sites/{site_id}/events` | 站点事件查询 |
 | GET | `/api/v1/sites/{site_id}/events/export`、`/events/stats` | 站点事件导出/统计 |
 | POST | `/api/v1/sites/{site_id}/events/{event_id}/exception` | 从事件添加例外并立即生效 |
-| GET | `/api/v1/system/status` | 系统状态、deployer 可用性与运行同步摘要 |
+| GET | `/api/v1/system/status` | 系统状态、deployer 可用性、运行同步摘要与 `syslog`（`ok|degraded|disabled|unavailable`）摘要 |
 | GET | `/api/v1/system/deployer` | 部署器状态与只读漂移 |
 | GET | `/api/v1/audit-logs`、`/audit-logs/export` | 审计查询/CSV 或 JSONL 导出 |
 
@@ -382,6 +395,16 @@ waf {
 - 存储事件证据遵守 schema v1 边界：安全 Header 白名单、脱敏 Query、可选 `body_excerpt`、命中 `matched_text`；完整 Body、Cookie、Authorization 不落库；
 - 事件数据库不可用或未配置时，查询/导出/统计返回 503，控制面其他功能与数据面不受影响。
 
+### 10.2 日志外发（Syslog）
+
+- **来源与默认值**：`wafd logd` 汇聚 WAF 安全事件、审计日志（`store` 提交并脱敏后回调，覆盖普通 API/规则服务/证书事务路径）与运维日志（`control`/`deployer`/`logd` 的 `slog`、入口脚本 `wafd log-send`、NGINX 错误日志 tailer）。全局 `syslog.enabled` 默认 `false`；启用后 `sources.events=true`、`sources.audit=false`、`sources.ops.enabled=false`，审计与运维需显式开启；NGINX `access_log` 保持关闭；
+- **本地入口与权限**：`/run/waf-log` 为 `waf:waf 0750`；`forward.sock` 为 `waf:waf 0660`，仅 root/`waf` 可写审计与运维日志；`control.sock` 为 `waf:waf 0600`，校验 `SO_PEERCRED` UID（`waf`/root），不接受网络监听；
+- **协议**：RFC 5424 + JSON envelope `{format_version:1,kind,ts,source,data}`；`MSGID` 为 `waf-event`/`audit-event`/`ops-log`/`syslog-test`，facility 默认 `local0`；WAF 事件 `data` 为脱敏 schema v1 事件，审计为提交后脱敏记录，运维为 `{level,pid,msg,fields}`；运维/审计/NGINX 行统一脱敏敏感键、URL 查询串、Bearer/JWT 与 PEM 私钥块；
+- **队列与故障语义**：三类来源各自有界（默认 2048 条/8 MiB），单发送器公平轮询；UDP best-effort，TCP/TLS 断连按 1s→30s 退避重连；满队驱逐该来源最旧并计数，编码超过 `max_message_bytes` 整条丢弃并计数，切换目标丢弃旧队列计入 `config_change_dropped`；故障不影响 WAF 判定、本地事件/审计/归档/查询；首期无持久化 spool/历史回补；
+- **TLS**：默认校验服务端证书和主机名（TLS 1.2+），支持自定义 CA、SNI `server_name` 与可选 mTLS；私钥须为绝对路径的普通非符号链接文件、模式≤`0640` 且 owner 可读，内容不进入日志/API/DB；`tls.insecure_skip_verify` 默认 `false`，仅 `transport=tls` 可设，显式开启时 UI 与启动/应用日志告警；
+- **配置优先级与 UI**：`waf.yaml`/`WAF_SYSLOG_*` 是基线；Web 控制台 `/syslog` 保存的覆盖持久化于 `control.db` 的 `syslog_config` 单例（含 TLS 路径，不含密钥内容）并优先于基线。`logd` 启动时先按基线初始化并只读读取覆盖（损坏/TLS 不可读时外发禁用并显示错误，避免误发到基线），`control` 启动后校准；保存经 `control.sock` 先校验/加载 TLS 再应用到 `logd`，持久化失败回滚运行配置；`DELETE /api/v1/syslog` 恢复基线。配置修改不触发 NGINX reload；
+- **可观测性**：`GET /api/v1/syslog`、`GET /api/v1/system/status` 的 `syslog` 摘要、`/syslog` 页面与 `logd stats` 的 `syslog` 对象展示连接状态、`last_error`、各来源 `sent`/`failed`/`queue_dropped`/`oversized_dropped`/队列深度与 `ingest_rejected`/`config_change_dropped`；敏感内容不进入错误、审计或状态。
+
 ### 10.1 事件 schema v1 字段
 
 事件信封关键字段：
@@ -476,7 +499,8 @@ waf {
 - **攻击日志**：过滤、详情、脱敏请求证据、添加例外与一键封禁；
 - **封禁**：手动规则列表、自动策略、解封；
 - **审计日志**：查询与导出；
-- **系统状态**：控制面、存储、事件、规则、证书、认证、审计与部署器漂移；
+- **日志外发**：`/syslog` 管理 UDP/TCP/TLS 目标、TLS 文件路径与显式跳过校验、三类来源开关、运维级别与高级队列参数；展示连接状态/各来源计数，支持测试发送、保存并实时应用与恢复配置文件默认；
+- **系统状态**：控制面、存储、事件、规则、证书、认证、审计、日志外发与部署器漂移；
 - **登录**：单管理员会话登录与退出；
 - **规则更新**：feed 配置、订阅 token、手动检查、离线导入（最小规则包或签名 feed 规则包）、历史版本与确认回滚；页面路径 `/rule-feed`（见第 11.4 节）。
 
@@ -493,6 +517,7 @@ waf {
 | 规则包校验失败 | 拒绝应用，保留旧规则并审计 | 不受影响 |
 | 规则服务不可达/订阅过期 | 更新失败或提示过期；保留已安装规则 | 继续使用当前规则 |
 | 事件库忙/磁盘满 | 事件查询可能不可用，控制面保持存活 | 丢弃事件并计数，不阻断请求 |
+| Syslog 目标不可达/TLS 失败 | `/syslog` 显示未连接/最后错误与丢弃计数；UI/API 仍可用，不影响本地事件/审计 | 继续按当前策略判定，不阻断请求 |
 | 封禁 socket 不可用 | 封禁写 API 返回 503 且不落库；手动列表读取仍可用 | 继续使用当前共享内存封禁状态 |
 | 封禁共享表满 | 自动封禁写入失败并计数 | fail-open，不阻断当前请求 |
 | 主机重启 | 部署器/NGINX 从持久化配置恢复 | 使用 `/etc/waf` 与 `/var/lib/waf` 恢复 |

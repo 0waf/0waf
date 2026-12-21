@@ -19,6 +19,7 @@ import (
 
 	"github.com/0waf/0waf/internal/buildinfo"
 	"github.com/0waf/0waf/internal/certificate"
+	"github.com/0waf/0waf/internal/config"
 	"github.com/0waf/0waf/internal/deployer"
 	"github.com/0waf/0waf/internal/domain"
 	"github.com/0waf/0waf/internal/logd"
@@ -26,6 +27,7 @@ import (
 	"github.com/0waf/0waf/internal/rulefeed"
 	"github.com/0waf/0waf/internal/securityheaders"
 	"github.com/0waf/0waf/internal/store"
+	"github.com/0waf/0waf/internal/syslogfwd"
 	"github.com/0waf/0waf/internal/trustproxy"
 	"github.com/0waf/0waf/pkg/banadmin"
 	"github.com/0waf/0waf/pkg/pack"
@@ -73,6 +75,20 @@ type auditRuntime struct {
 	lastAlert     time.Time
 }
 
+type syslogRuntime struct {
+	baseline config.SyslogConfig
+	admin    SyslogAdmin
+	testMu   sync.Mutex
+	lastTest time.Time
+}
+
+// SyslogAdmin is the local logd syslog control client used by the API.
+type SyslogAdmin interface {
+	Status(ctx context.Context) (syslogfwd.RuntimeStatus, error)
+	Apply(ctx context.Context, cfg config.SyslogConfig) (syslogfwd.RuntimeStatus, error)
+	Test(ctx context.Context) (time.Time, error)
+}
+
 // API is the control-plane HTTP handler.
 type API struct {
 	store                  *store.Store
@@ -94,6 +110,7 @@ type API struct {
 	lastTransportLog       atomic.Int64
 	bans                   *banadmin.Service
 	ruleFeed               *rulefeed.Service
+	syslog                 syslogRuntime
 	handler                http.Handler
 }
 
@@ -120,6 +137,7 @@ type Options struct {
 	Certificates           CertificateOptions
 	Bans                   *banadmin.Service
 	RuleFeed               RuleFeedOptions
+	Syslog                 SyslogOptions
 	TrustedProxies         []string
 	RequireSecureTransport bool
 }
@@ -146,6 +164,12 @@ type RuleFeedOptions struct {
 	RequestTimeout   time.Duration
 	MaxResponseBytes int64
 	BootstrapToken   string
+}
+
+// SyslogOptions configures UI/API syslog forwarding management.
+type SyslogOptions struct {
+	Baseline config.SyslogConfig
+	Admin    SyslogAdmin
 }
 
 type ApplyOptions struct {
@@ -225,6 +249,14 @@ func NewAPIWithOptions(st *store.Store, logger *slog.Logger, options Options) *A
 		localAddrs:             trustproxy.LocalAddresses(),
 		requireSecureTransport: options.RequireSecureTransport,
 		bans:                   options.Bans,
+	}
+	baseline := options.Syslog.Baseline
+	if baseline == (config.SyslogConfig{}) {
+		baseline = config.DefaultSyslogConfig()
+	}
+	a.syslog = syslogRuntime{
+		baseline: baseline,
+		admin:    options.Syslog.Admin,
 	}
 	auditRetentionDays := options.Audit.RetentionDays
 	if auditRetentionDays <= 0 {
@@ -368,6 +400,10 @@ func (a *API) collectSystemStatus(ctx context.Context) systemStatusResponse {
 		State:  drift.State,
 		Detail: drift.Detail,
 	}
+	syslogStatus := a.syslogStatus(ctx)
+	if syslogStatus.Status == "degraded" || syslogStatus.Status == "unavailable" {
+		overallStatus = "degraded"
+	}
 
 	return systemStatusResponse{
 		Service:       buildinfo.ServiceName,
@@ -391,6 +427,7 @@ func (a *API) collectSystemStatus(ctx context.Context) systemStatusResponse {
 		Auth:         authStatus,
 		Audit:        auditStatus,
 		Certificates: a.certificateStatus(),
+		Syslog:       syslogStatus,
 	}
 }
 
@@ -561,6 +598,7 @@ type systemStatusResponse struct {
 	Auth          authStatusResponse        `json:"auth"`
 	Audit         auditStatusResponse       `json:"audit"`
 	Certificates  certificateStatusResponse `json:"certificates"`
+	Syslog        syslogStatusResponse      `json:"syslog"`
 }
 
 type storageStatusResponse struct {

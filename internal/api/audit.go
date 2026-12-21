@@ -63,6 +63,9 @@ const (
 	auditErrRuleFeedHistoryActive             = "rule_feed_history_active"
 	auditErrRuleFeedHistoryInvalid            = "rule_feed_history_invalid"
 	auditErrRuleFeedApplyFailed               = "rule_feed_apply_failed"
+	auditErrSyslogUnavailable                 = "syslog_unavailable"
+	auditErrSyslogApplyFailed                 = "syslog_apply_failed"
+	auditErrSyslogPersistenceFailed           = "syslog_persistence_failed"
 )
 
 type auditCSVColumn struct {

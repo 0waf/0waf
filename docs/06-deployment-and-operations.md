@@ -42,6 +42,7 @@ wafd logd (waf)
 
 - 每次启动修复持久卷所有权与权限；
 - 根据环境变量与默认值生成 `/etc/waf/waf.yaml`（`root:waf 0440`）并执行 `wafd validate`；手工修改会在重启时被覆盖；
+- 启动 `logd` 并等待事件、内部日志与控制 socket 就绪；`logd` 会加载 syslog 基线并只读查询 `control.db` 中保存的 UI 覆盖（若覆盖损坏或 TLS 文件不可用，则以“外发禁用”启动并保留错误状态，避免误发到基线目标）；
 - 首次启动若不存在管理员哈希，则使用 `WAFD_ADMIN_PASSWORD` 或生成随机密码，写入 `/var/lib/waf/admin-password.phc` 与 `/var/lib/waf/initial-admin-password`（均 `root:root 0600`）；首次成功登录后控制面自动删除一次性明文文件；
 - 首次启动若不存在证书主密钥，则生成 `/etc/waf/cert-master.key`（`0400 waf:waf`）；
 - 若不存在 `active.conf`，创建引导用 Pack v2、包含回环诊断 server 的 `active.conf` 与包装文件 `nginx.conf`，并执行 `nginx -t`；
@@ -73,6 +74,7 @@ wafd logd (waf)
 - `/var/lib/waf`、`/var/log/waf` 为 `waf:waf 0750`；`control.db`、`events.db`（含 WAL/SHM）与 `ban-state.bin` 为 `waf:waf 0600`；`admin-password.phc` 与首次登录前的 `initial-admin-password` 为 `root:root 0600`；
 - `/run/waf` 为 `root:waf 0750`；`deployer.sock` 为 `root:waf 0660`；`deployer.secret` 与 `nginx-master.pid` 为 `root:waf 0640`；
 - `/run/waf-events` 为 `waf:waf-events 2750`，`events.sock` 为 `waf:waf-events 0660`；
+- `/run/waf-log` 为 `waf:waf 0750`，`forward.sock` 为 `waf:waf 0660`（仅 root/`waf` 可写审计与运维日志），`control.sock` 为 `waf:waf 0600`（校验 `SO_PEERCRED`）；
 - `/run/waf-ban` 为 `root:waf 0750`，`ban.sock` 为 `root:waf 0660`（NGINX master 绑定，worker 0 继承 fd）；
 - `/run/waf-nginx` 为 `root:www-data 0710`，其下临时子目录为 `www-data:www-data 0700`；
 - NGINX master 以 root 读取配置、Pack、证书、GeoIP 与拦截页面；worker `www-data` 不属于 `waf` 组，无法读取 `/etc/waf`、`/var/lib/waf`、初始密码或访问 `/run/waf` 下的部署器 socket 与认证密钥；
@@ -132,6 +134,7 @@ wafd logd (waf)
 - 控制面健康检查：`GET /healthz`；系统状态与漂移：`GET /api/v1/system/status`、`/api/v1/system/deployer`；
 - NGINX 诊断：`/__waf/status` 与 `/__waf/metrics`，仅回环；Prometheus 示例见 `deploy/prometheus/`；
 - 事件：`/run/waf-events/events.sock` 非阻塞进入 `logd`，事件库默认保留 30 天、上限 256 MiB / 200,000 行，归档默认 180 天，磁盘水位默认 90%；写入前执行水位与配额检查，超限驱逐/丢弃并计数，事件丢失不改变请求判定；
+- 日志外发：通过 Web 控制台“日志外发”页（`/syslog`）或 `WAF_SYSLOG_*` 启用远程 Syslog；WAF 安全事件默认外发，审计与运维日志默认关闭。协议为 RFC 5424 + JSON，三类来源独立有界队列；TLS 默认校验服务端证书与主机名，支持自定义 CA/mTLS，`tls.insecure_skip_verify` 默认关闭且显式开启时告警。外发失败不影响本地事件/审计与拦截；详见 [deploy/README.md](../deploy/README.md) 第 13.3 节；
 - 审计：默认保留 90 天、最多 200,000 行，后台任务按保留期与行数上限清理并在清理/达上限时告警；未认证失败与无会话登出聚合采样，已认证管理员操作完整记录；
 - 备份：停止容器后用 `docker cp` 复制三个卷，或运行 `scripts/waf-backup.sh`（要求显式指定配置、控制库，以及可选的 events 库、artifacts 与 etc-waf 目录）；备份包含敏感数据，主密钥应单独保存；
 - 恢复：停止服务后使用 `scripts/waf-restore.sh --backup-dir ... --target ...` 恢复到暂存目录或显式允许覆盖；恢复前会校验 manifest、文件哈希与 SQLite 完整性；
@@ -148,6 +151,7 @@ wafd logd (waf)
 - NGINX worker 不以 root 运行；容器不挂载 Docker socket；
 - 不保存完整 Body、Cookie、Authorization 或完整原始 Header 到事件；`body_excerpt` 默认受 `WAF_LOG_REQUEST_SAMPLES` 与体量上限控制；
 - 订阅 token 与证书私钥不进入日志、事件、审计或 API 回显；规则 feed URL 查询串在错误/界面中脱敏；
+- Syslog 外发只使用 `DecodeEvent` 之后已脱敏的事件与提交后脱敏审计记录；运维/入口/NGINX 日志在投递前脱敏敏感键、URL 查询串、Bearer/JWT 与 PEM 私钥块；`/run/waf-log` 仅 `waf`/root 可访问；TLS 私钥内容不进入日志/API/DB，显式跳过 TLS 校验时会在 UI/日志告警；
 - 控制台/API 默认发送 CSP、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`，HTTPS 场景发送 HSTS；基础镜像与 GitHub Actions 在仓库中固定 digest/commit SHA；
 - 规则包必须验签；不要绕过失败保护或手工编辑生效中的 NGINX 配置；
 - 保持基础镜像、NGINX、系统运行库与 Go/前端依赖更新，并在发布前执行 [07-delivery-and-verification.md](07-delivery-and-verification.md) 中的检查。

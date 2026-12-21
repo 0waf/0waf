@@ -23,7 +23,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/0waf/0waf/internal/config"
 	"github.com/0waf/0waf/internal/domain"
+	"github.com/0waf/0waf/internal/syslogfwd"
 	"github.com/0waf/0waf/internal/unixsock"
 )
 
@@ -45,6 +47,12 @@ const (
 // config.
 type Options struct {
 	SocketPath string
+	// ForwardSocket is the internal audit/ops ingestion datagram socket.
+	// Empty disables internal ingest.
+	ForwardSocket string
+	// ControlSocket is the local status/apply control socket. Empty disables
+	// runtime control.
+	ControlSocket string
 
 	// MaxDatagramLen is the maximum accepted event size. Values above
 	// MaxEventBytes or below 1 fall back to MaxEventBytes.
@@ -53,6 +61,16 @@ type Options struct {
 	SocketReadBuffer int
 
 	Logger *slog.Logger
+	// ForwardLogger receives syslog forwarding subsystem errors. It must not
+	// be teed back into syslog forwarding; defaults to Logger when nil.
+	ForwardLogger *slog.Logger
+
+	// Syslog is the effective initial syslog configuration. The zero value
+	// selects the shared disabled default.
+	Syslog config.SyslogConfig
+	// SyslogInitError records a persisted-override load failure; when set,
+	// forwarding starts disabled and exposes the error in status.
+	SyslogInitError string
 
 	EventDBPath   string
 	ArchiveDir    string
@@ -100,6 +118,9 @@ type Stats struct {
 	ArchiveSkippedBackoff   uint64 `json:"archive_skipped_backoff"`
 
 	RetentionDeleted uint64 `json:"retention_deleted"`
+
+	// Syslog reports forwarding runtime status and per-source counters.
+	Syslog *syslogfwd.RuntimeStatus `json:"syslog,omitempty"`
 }
 
 // Server is the local event sink.
@@ -110,6 +131,13 @@ type Server struct {
 	queue   *eventQueue
 	store   *eventStore
 	archive *jsonlArchive
+
+	forwardConn     *net.UnixConn
+	controlListener net.Listener
+	syslogManager   *syslogfwd.Manager
+	nginxTailer     *nginxTailer
+	auxCtx          context.Context
+	auxCancel       context.CancelFunc
 
 	done           chan struct{}
 	shutdownCtx    context.Context
@@ -144,6 +172,8 @@ type Server struct {
 	lastMalformedLog atomic.Int64
 	lastDBLog        atomic.Int64
 	lastArchiveLog   atomic.Int64
+	lastSyslogLog    atomic.Int64
+	lastIngestLog    atomic.Int64
 
 	// The queue worker is the only writer of the disk cache fields.
 	diskCheckedAt      time.Time
@@ -210,17 +240,65 @@ func Listen(opts Options) (*Server, error) {
 		opts.Logger.Warn("set logd socket receive buffer", "error", err)
 	}
 
+	manager, err := syslogfwd.NewManager(
+		opts.ForwardLogger,
+		opts.Syslog,
+		opts.SyslogInitError,
+	)
+	if err != nil {
+		_ = conn.Close()
+		_ = os.Remove(opts.SocketPath)
+		closeSinks()
+		return nil, fmt.Errorf("configure syslog forwarding: %w", err)
+	}
+	forwardConn, err := openForwardIngestSocket(opts.ForwardSocket)
+	if err != nil {
+		manager.Close(0)
+		_ = conn.Close()
+		_ = os.Remove(opts.SocketPath)
+		closeSinks()
+		return nil, err
+	}
+	controlListener, err := openSyslogControlSocket(opts.ControlSocket)
+	if err != nil {
+		if forwardConn != nil {
+			_ = forwardConn.Close()
+			_ = os.Remove(opts.ForwardSocket)
+		}
+		manager.Close(0)
+		_ = conn.Close()
+		_ = os.Remove(opts.SocketPath)
+		closeSinks()
+		return nil, err
+	}
+	var tailer *nginxTailer
+	if opts.ForwardSocket != "" {
+		tailer = newNginxTailer(
+			opts.ForwardLogger,
+			manager,
+			opts.Syslog.Sources.Ops.NginxLogFile,
+			opts.now,
+		)
+	}
+
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+	auxCtx, auxCancel := context.WithCancel(context.Background())
 	server := &Server{
-		opts:           opts,
-		conn:           conn,
-		logger:         opts.Logger,
-		queue:          newEventQueue(opts.QueueCapacity),
-		store:          store,
-		archive:        archive,
-		done:           make(chan struct{}),
-		shutdownCtx:    shutdownCtx,
-		shutdownCancel: shutdownCancel,
+		opts:            opts,
+		conn:            conn,
+		logger:          opts.Logger,
+		queue:           newEventQueue(opts.QueueCapacity),
+		store:           store,
+		archive:         archive,
+		forwardConn:     forwardConn,
+		controlListener: controlListener,
+		syslogManager:   manager,
+		nginxTailer:     tailer,
+		auxCtx:          auxCtx,
+		auxCancel:       auxCancel,
+		done:            make(chan struct{}),
+		shutdownCtx:     shutdownCtx,
+		shutdownCancel:  shutdownCancel,
 	}
 	return server, nil
 }
@@ -298,6 +376,12 @@ func normalizeOptions(opts *Options) error {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	if opts.ForwardLogger == nil {
+		opts.ForwardLogger = opts.Logger
+	}
+	if opts.Syslog == (config.SyslogConfig{}) {
+		opts.Syslog = config.DefaultSyslogConfig()
+	}
 	if opts.now == nil {
 		opts.now = time.Now
 	}
@@ -321,7 +405,7 @@ func (s *Server) Stats() Stats {
 		databaseBytes = s.store.bytes.Load()
 		databaseRows = s.store.rows.Load()
 	}
-	return Stats{
+	stats := Stats{
 		Datagrams:               s.datagrams.Load(),
 		Bytes:                   s.bytesReceived.Load(),
 		Accepted:                s.accepted.Load(),
@@ -345,6 +429,11 @@ func (s *Server) Stats() Stats {
 		ArchiveSkippedBackoff:   s.archiveSkippedBackoff.Load(),
 		RetentionDeleted:        s.retentionDeleted.Load(),
 	}
+	if s.syslogManager != nil {
+		status := s.syslogManager.Status()
+		stats.Syslog = &status
+	}
+	return stats
 }
 
 // Serve reads event datagrams until ctx is canceled or Close is called. It
@@ -366,6 +455,37 @@ func (s *Server) Serve(ctx context.Context) error {
 			defer s.workers.Done()
 			s.maintenanceWorker()
 		}()
+		if s.forwardConn != nil {
+			s.workers.Add(1)
+			go func() {
+				defer s.workers.Done()
+				if err := s.forwardIngressLoop(s.auxCtx); err != nil {
+					s.opts.ForwardLogger.Error(
+						"internal log ingress stopped",
+						"error", syslogfwd.SanitizeText(err.Error(), 256),
+					)
+				}
+			}()
+		}
+		if s.controlListener != nil {
+			s.workers.Add(1)
+			go func() {
+				defer s.workers.Done()
+				if err := s.syslogAdminLoop(s.auxCtx); err != nil {
+					s.opts.ForwardLogger.Error(
+						"syslog control socket stopped",
+						"error", syslogfwd.SanitizeText(err.Error(), 256),
+					)
+				}
+			}()
+		}
+		if s.nginxTailer != nil {
+			s.workers.Add(1)
+			go func() {
+				defer s.workers.Done()
+				s.nginxTailer.run(s.auxCtx)
+			}()
+		}
 	})
 	if !started {
 		return errors.New("logd server is already serving")
@@ -427,6 +547,7 @@ func (s *Server) readLoop(ctx context.Context) error {
 		}
 
 		s.accepted.Add(1)
+		s.forwardWAFEvent(event)
 		if s.queue.push(event) {
 			s.queueFullDropped.Add(1)
 		}
@@ -642,6 +763,9 @@ func (s *Server) Close() error {
 		s.closed.Store(true)
 		var errs []error
 
+		if s.auxCancel != nil {
+			s.auxCancel()
+		}
 		if s.conn != nil {
 			if err := s.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 				errs = append(errs, fmt.Errorf("close logd socket: %w", err))
@@ -649,6 +773,26 @@ func (s *Server) Close() error {
 		}
 		if err := os.Remove(s.opts.SocketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("remove logd socket: %w", err))
+		}
+		if s.forwardConn != nil {
+			if err := s.forwardConn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				errs = append(errs, fmt.Errorf("close log forward socket: %w", err))
+			}
+			if s.opts.ForwardSocket != "" {
+				if err := os.Remove(s.opts.ForwardSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
+					errs = append(errs, fmt.Errorf("remove log forward socket: %w", err))
+				}
+			}
+		}
+		if s.controlListener != nil {
+			if err := s.controlListener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				errs = append(errs, fmt.Errorf("close syslog control listener: %w", err))
+			}
+			if s.opts.ControlSocket != "" {
+				if err := os.Remove(s.opts.ControlSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
+					errs = append(errs, fmt.Errorf("remove syslog control socket: %w", err))
+				}
+			}
 		}
 		if s.queue != nil {
 			s.queue.close()
@@ -662,8 +806,14 @@ func (s *Server) Close() error {
 		}()
 		select {
 		case <-waitDone:
+			if s.syslogManager != nil {
+				s.syslogManager.Close(time.Second)
+			}
 		case <-time.After(shutdownGrace):
 			s.shutdownCancel()
+			if s.syslogManager != nil {
+				s.syslogManager.Close(0)
+			}
 			select {
 			case <-waitDone:
 			case <-time.After(operationTimeout):

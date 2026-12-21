@@ -35,8 +35,9 @@
 - **规则基础**：空规则目录启动（无内置漏洞规则）、`runtime_rule_catalog` 单例、`GET/PUT/POST /api/v1/rule-catalog` 显式导入最小全量规则包或签名 feed 规则包，并触发 Pack 重组与失败回滚。
 - **规则更新**：已实现签名在线 feed 客户端（Ed25519 验签、`key_id`、`sequence` 防回滚、免费/订阅快照合并与离线规则保留）、首次空规则自动检查、默认 24h（可设 `off`）定时检查、手动检查、token 一次性引导与主密钥派生密钥 AES-256-GCM 加密存储、最近 5 版历史与手动回滚 API；离线 `/api/v1/rule-catalog` 导入接受最小全量规则包或签名 feed 规则包（签名包校验 Ed25519、`key_id`、`sequence` 防回滚，并在回滚时重新验签），接入同一校验/生效/审计与历史链路。`compose.yaml` 已透传全部 7 个 `WAF_RULE_FEED_*` 变量（默认空值）。
 - **GeoIP**：镜像构建阶段下载 DB-IP Lite `dbip-country.mmdb`、按固定 SHA-256 校验、安装到默认路径并附带归属声明；`WAF_GEOIP_DB` 支持覆盖路径或 `off`。
-- **观测与运维**：`logd` 事件校验/脱敏/SQLite/JSONL.zstd 归档/保留；`/__waf/status` 与 `/__waf/metrics` 仅回环；备份恢复脚本、运维演练脚本、公开边界检查脚本。
-- **Web 控制台**：总览、站点、监听器、防护策略、拦截页面、证书、攻击日志、封禁、审计、系统状态、登录页与规则更新页（`/rule-feed`：规则源、token、手动检查、离线导入与确认回滚）；生产构建只连真实 API。
+- **日志外发（Syslog）**：`wafd logd` 汇聚 WAF 安全事件、审计日志（提交后回调）与运维日志（`wafd` 进程 `slog`、入口脚本、NGINX 错误日志），经 UDP/TCP/TLS 以 RFC 5424 + JSON envelope 外发；三类来源独立开关（启用后默认仅 WAF 安全事件开启）；TLS 默认校验并支持自定义 CA/mTLS，显式 `insecure_skip_verify` 默认关闭且开启时 UI/日志告警；Web `/syslog` 页面与 `/api/v1/syslog` 提供配置、状态/计数、测试发送、保存实时应用与恢复基线（UI 覆盖持久化于 `control.db`）。
+- **观测与运维**：`logd` 事件校验/脱敏/SQLite/JSONL.zstd 归档/保留与 syslog 汇聚外发；`/__waf/status` 与 `/__waf/metrics` 仅回环；备份恢复脚本、运维演练脚本、公开边界检查脚本。
+- **Web 控制台**：总览、站点、监听器、防护策略、拦截页面、证书、攻击日志、封禁、审计、系统状态、登录页、规则更新页（`/rule-feed`）与日志外发页（`/syslog`：连接/TLS/来源/高级参数、状态与各来源计数、测试发送、保存实时应用与恢复配置文件默认）；生产构建只连真实 API。
 - **镜像契约与 digest 锁定**：`libwaf.lock.json` 固定 `0waf/libwaf` 与 `0waf/libwaf-tools` 的 `v0.1.2` OCI index digest、`linux/amd64` 平台与 `contract.json` 哈希；`docker/Dockerfile` 默认使用锁定 digest，`scripts/check-libwaf-lock.py` 在 CI 校验；发布构建通过 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY` 注入官方公钥。
 
 ### 2.2 v0.1.3 发布契约中仍需完成集成/后续交付
@@ -53,9 +54,9 @@
 
 | 进程 | 用户 | 职责 |
 | --- | --- | --- |
-| `wafd control` | `waf` | API、Web 控制台、规则更新客户端、编译与生效协调、只读事件查询 |
+| `wafd control` | `waf` | API、Web 控制台、规则更新客户端、编译与生效协调、只读事件查询、syslog 配置管理与审计/运维日志投递 |
 | `wafd deployer` | `root`（主组 `waf`） | `nginx -t`、原子安装、reload、状态回读 |
-| `wafd logd` | `waf` | 事件接收、校验、脱敏、SQLite、归档 |
+| `wafd logd` | `waf` | 事件接收、校验、脱敏、SQLite、归档；审计/运维日志汇聚与 syslog 外发 |
 | NGINX master | `root` | 绑定端口、加载证书与模块 |
 | NGINX worker | `www-data`（仅附加组 `waf-events`） | 请求处理与临时代理文件；不属于控制面组 `waf` |
 
@@ -75,6 +76,7 @@
 - `/var/lib/waf`、`/var/log/waf`：`waf:waf 0750`；`control.db`、`events.db`（含 WAL/SHM）与 `ban-state.bin` 为 `0600 waf:waf`；`admin-password.phc` 与首次登录前的 `initial-admin-password` 为 `root:root 0600`；
 - `/run/waf`：`root:waf 0750`；`deployer.sock` `root:waf 0660`；`deployer.secret` 与 `nginx-master.pid` `root:waf 0640`；
 - `/run/waf-events`：`waf:waf-events 2750`；`events.sock` `waf:waf-events 0660`；
+- `/run/waf-log`：`waf:waf 0750`；`forward.sock` `waf:waf 0660`（仅 root/`waf` 可写审计/运维日志），`control.sock` `waf:waf 0600`（校验 `SO_PEERCRED`）；
 - `/run/waf-ban`：`root:waf 0750`；`ban.sock` `root:waf 0660`（NGINX master 绑定，worker 0 继承 fd）；
 - `/run/waf-nginx`：`root:www-data 0710`；临时子目录 `www-data:www-data 0700`；
 - 拦截页面位于 `/var/lib/waf/artifacts/pages/sha256-<hash>.html`，完整备份必须包含 artifacts。
@@ -109,6 +111,7 @@
 - `observe` 在事件中表示为 `action=allow` + `would_block=true`；
 - `/__waf/status` 与 `/__waf/metrics` 仅回环；Prometheus 标签白名单见 [03-nginx-module.md](03-nginx-module.md)，禁止规则 ID、路径、Query、客户端 IP 等高基数标签；
 - 事件/指标失败不改变请求 verdict。
+- Syslog 外发：默认全局关闭；启用后来源默认 `events=true`、`audit=false`、`ops.enabled=false`；三类来源独立有界队列（默认各 2048 条/8 MiB）与公平单发送器；RFC 5424 + JSON envelope（`waf-event`/`audit-event`/`ops-log`/`syslog-test`）；TLS 默认验证证书/主机名，`insecure_skip_verify` 默认 `false` 且开启时告警；故障/队列满/超长只计数与限频告警，不影响本地事件/审计/判定，无持久化 spool/历史回补；UI 覆盖保存于 `control.db` 的 `syslog_config` 并优先于 `waf.yaml`/`WAF_SYSLOG_*` 基线。
 
 ### 3.6 规则更新与 GeoIP
 
@@ -186,6 +189,7 @@
 | R-13 | GeoIP 许可/数据更新不合规 | 再分发风险 | DB-IP Lite CC BY 4.0 + 固定归属；构建阶段 SHA-256 校验；保留 notice |
 | R-14 | 公开仓库误带私有信息或规则 | 公开边界违规 | `scripts/check-public-boundary.sh`；人工评审；仓库不保存规则/.mmdb/密钥/构建产物 |
 | R-15 | 规则服务支付/账号能力或 EULA 未定稿 | 发布合规与体验风险 | 文档明确规划/待定；发布前由法务与产品确认；不虚构功能或条款 |
+| R-16 | Syslog 外发故障、目标错误或 TLS 跳过校验滥用 | 安全日志延迟/丢失或传输被中间人攻击 | 分来源有界队列与丢弃计数；故障不影响本地事件/审计/判定；UI 显式配置与状态；TLS 默认校验且跳过需显式开启并告警；本地 socket 权限隔离 |
 
 ## 7. 发布前核对清单
 
@@ -195,6 +199,7 @@
 - [ ] 备份恢复与运维演练通过，非跳过项均有结果；
 - [ ] 使用固定 digest 基础镜像构建 `0waf/0waf`，并验证镜像内无 `libwaf.so`、无检测核心源码、包含 GeoIP 归属与 `waf-eval`；
 - [ ] 容器 E2E 覆盖启动、登录、站点生效、回滚、事件、GeoIP、封禁、拦截页面；
+- [ ] 容器 E2E 覆盖 syslog TLS 校验/跳过、WAF/审计/运维日志外发、来源默认开关、UI/API 覆盖与恢复、外发故障隔离；
 - [ ] 规则更新链路（feed/离线/验签/防回滚/失败保留/引用冲突/5 版回滚）完成集成验收；
 - [ ] EULA、第三方声明、`TRADEMARK.md` 与规则服务条款完成法务复核；
 - [ ] 发布说明记录运行命令、版本、镜像 tag/digest 与已知限制。

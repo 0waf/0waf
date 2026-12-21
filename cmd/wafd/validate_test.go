@@ -86,7 +86,13 @@ logd:
 		decoded.Logd.Socket != logdSocket ||
 		decoded.Logd.EventDatabase != eventDatabase ||
 		decoded.Logd.ArchiveDir != archiveDir ||
-		decoded.Logd.RetentionDays != 7 {
+		decoded.Logd.RetentionDays != 7 ||
+		decoded.Syslog.Enabled ||
+		!decoded.Syslog.EventsEnabled ||
+		decoded.Syslog.AuditEnabled ||
+		decoded.Syslog.OpsEnabled ||
+		decoded.Syslog.TLSConfigured ||
+		decoded.Syslog.TLSInsecureSkipVerify {
 		t.Fatalf("summary = %+v", decoded)
 	}
 	if strings.Contains(string(raw), masterKeyFile) ||
@@ -106,6 +112,85 @@ logd:
 	} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("wafd validate wrote or touched %s: %v", path, err)
+		}
+	}
+}
+
+func TestValidateCommandSyslogSummaryOmitsTLSMaterial(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := writeValidateConfig(t, `
+control:
+  listen: 127.0.0.1:19443
+  database: "`+filepath.Join(dir, "control.db")+`"
+deployer:
+  socket: "`+filepath.Join(dir, "deployer.sock")+`"
+logd:
+  socket: "`+filepath.Join(dir, "events.sock")+`"
+  forward_socket: "`+filepath.Join(dir, "forward.sock")+`"
+  control_socket: "`+filepath.Join(dir, "control.sock")+`"
+syslog:
+  enabled: true
+  transport: tls
+  address: "[::1]:6514"
+  facility: local1
+  hostname: waf-node
+  queue_capacity: 64
+  queue_max_bytes: 1048576
+  max_message_bytes: 8192
+  timeout: 2s
+  sources:
+    events: false
+    audit: true
+    ops:
+      enabled: true
+      min_level: debug
+      wafd: false
+      nginx: false
+      entrypoint: false
+      nginx_log_file: /etc/waf/nginx/error.log
+  tls:
+    server_name: siem.example
+    ca_file: /run/secrets/syslog-ca.pem
+    client_cert_file: /run/secrets/syslog-client.crt
+    client_key_file: /run/secrets/syslog-client.key
+    insecure_skip_verify: true
+`)
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"validate", "--config", path}, &stdout, &stderr); err != nil {
+		t.Fatalf("run validate: %v", err)
+	}
+	var summary validateSummary
+	if err := json.Unmarshal(stdout.Bytes(), &summary); err != nil {
+		t.Fatalf("decode summary: %v", err)
+	}
+	if !summary.Syslog.Enabled ||
+		summary.Syslog.Transport != "tls" ||
+		summary.Syslog.Address != "[::1]:6514" ||
+		summary.Syslog.Facility != "local1" ||
+		summary.Syslog.Hostname != "waf-node" ||
+		summary.Syslog.EventsEnabled ||
+		!summary.Syslog.AuditEnabled ||
+		!summary.Syslog.OpsEnabled ||
+		summary.Syslog.OpsMinLevel != "debug" ||
+		summary.Syslog.OpsWAFD ||
+		summary.Syslog.OpsNginx ||
+		summary.Syslog.OpsEntrypoint ||
+		!summary.Syslog.TLSConfigured ||
+		!summary.Syslog.TLSInsecureSkipVerify {
+		t.Fatalf("syslog summary = %+v", summary.Syslog)
+	}
+	if summary.Logd.ForwardSocket != filepath.Join(dir, "forward.sock") ||
+		summary.Logd.ControlSocket != filepath.Join(dir, "control.sock") {
+		t.Fatalf("logd socket summary = %+v", summary.Logd)
+	}
+	for _, secret := range []string{
+		"/run/secrets/syslog-ca.pem",
+		"/run/secrets/syslog-client.crt",
+		"/run/secrets/syslog-client.key",
+	} {
+		if strings.Contains(stdout.String(), secret) {
+			t.Fatalf("validate summary leaked TLS path %s: %s", secret, stdout.String())
 		}
 	}
 }

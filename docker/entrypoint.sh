@@ -35,6 +35,9 @@ readonly BOOTSTRAP_PACK="/var/lib/waf/artifacts/packs/bootstrap.pack"
 readonly RUNTIME_DIR="/run/waf"
 readonly EVENTS_DIR="/run/waf-events"
 readonly EVENTS_SOCKET="/run/waf-events/events.sock"
+readonly LOG_FORWARD_DIR="/run/waf-log"
+readonly LOG_FORWARD_SOCKET="/run/waf-log/forward.sock"
+readonly LOG_CONTROL_SOCKET="/run/waf-log/control.sock"
 readonly BAN_DIR="/run/waf-ban"
 readonly BAN_SOCKET="/run/waf-ban/ban.sock"
 readonly DEPLOYER_SOCKET="/run/waf/deployer.sock"
@@ -52,12 +55,32 @@ control_listen=""
 status_port="18080"
 nginx_status_url=""
 shutdown_requested=0
+syslog_forward_ready=0
 tmp_files=()
 parsed_cidrs=()
 
+log_send() {
+    local level="$1"
+    local message="$2"
+    [ "$syslog_forward_ready" -eq 1 ] || return 0
+    [ -x "$WAFD_BIN" ] || return 0
+    printf '%s' "$message" | "$WAFD_BIN" log-send \
+        --socket "$LOG_FORWARD_SOCKET" \
+        --source entrypoint \
+        --level "$level" \
+        --pid "$$" >/dev/null 2>&1 || true
+}
+
 log() {
+    local message="$*"
     printf '[waf-entrypoint] %s %s\n' \
-        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$message" >&2
+    local level="info"
+    case "$message" in
+        ERROR:* | error:*) level="error" ;;
+        WARN:* | warn:*) level="warn" ;;
+    esac
+    log_send "$level" "$message"
 }
 
 die() {
@@ -182,6 +205,7 @@ stop_all_services() {
     nginx_pid=""
     stop_process "logd" "$logd_pid"
     logd_pid=""
+    syslog_forward_ready=0
     if [ -n "$tail_pid" ]; then
         kill -TERM "$tail_pid" 2>/dev/null || true
         wait "$tail_pid" 2>/dev/null || true
@@ -224,8 +248,8 @@ main() {
     ensure_admin_credentials
     ensure_master_key
     write_config
-    bootstrap_nginx
     start_logd
+    bootstrap_nginx
     start_nginx
     start_deployer
     start_control
@@ -276,6 +300,7 @@ prepare_runtime_dirs() {
         "/var/log/waf/events|waf:waf|0750"
         "$RUNTIME_DIR|root:waf|0750"
         "$EVENTS_DIR|waf:waf-events|2750"
+        "$LOG_FORWARD_DIR|waf:waf|0750"
         "$BAN_DIR|root:waf|0750"
         "$NGINX_TEMP_DIR|root:www-data|0710"
         "$NGINX_TEMP_DIR/client_body_temp|www-data:www-data|0700"
@@ -488,6 +513,8 @@ render_waf_yaml() {
     printf '  auth_secret_file: %s\n' "$DEPLOYER_SECRET_FILE"
     printf 'logd:\n'
     printf '  socket: %s\n' "$EVENTS_SOCKET"
+    printf '  forward_socket: %s\n' "$LOG_FORWARD_SOCKET"
+    printf '  control_socket: %s\n' "$LOG_CONTROL_SOCKET"
     printf '  event_database: %s\n' "$event_database"
     printf '  request_samples: %s\n' "$request_samples"
     printf '  max_database_bytes: %s\n' "$max_db_bytes"
@@ -514,6 +541,144 @@ render_waf_yaml() {
             printf '    - "%s"\n' "$proxy"
         done
     fi
+    render_syslog_yaml
+}
+
+validate_syslog_path_env() {
+    local name="$1"
+    local value="$2"
+
+    [ -z "$value" ] && return 0
+    if [[ ! "$value" =~ ^/[A-Za-z0-9._+/-]+$ ]] ||
+        [[ "$value" == *"/../"* ]] ||
+        [[ "$value" == *"/.." ]] ||
+        [[ "$value" == *"//"* ]] ||
+        [[ "$value" == *"/./"* ]] ||
+        [[ "$value" == *"/." ]] ||
+        [[ "$value" == */ ]]; then
+        die "$name must be an absolute clean path without unsupported characters"
+    fi
+}
+
+render_syslog_yaml() {
+    local enabled transport address facility hostname max_message_bytes timeout
+    local queue_capacity queue_max_bytes events audit ops
+    local ops_min_level ops_wafd ops_nginx ops_entrypoint
+    local tls_server_name tls_ca_file tls_client_cert_file tls_client_key_file
+    local tls_insecure_skip_verify
+
+    parse_bool_env WAF_SYSLOG_ENABLED "${WAF_SYSLOG_ENABLED:-false}"
+    enabled="$REPLY"
+
+    transport="${WAF_SYSLOG_TRANSPORT:-}"
+    case "$transport" in
+        "" | udp | tcp | tls) ;;
+        *) die "WAF_SYSLOG_TRANSPORT must be udp, tcp, or tls" ;;
+    esac
+
+    address="${WAF_SYSLOG_ADDRESS:-}"
+    if [ -n "$address" ]; then
+        if [[ ! "$address" =~ ^[][A-Za-z0-9._:-]+$ ]] ||
+            [[ "$address" != *:* ]]; then
+            die "WAF_SYSLOG_ADDRESS must be a host:port address without unsupported characters"
+        fi
+    fi
+
+    facility="${WAF_SYSLOG_FACILITY:-local0}"
+    case "$facility" in
+        kern | user | mail | daemon | auth | syslog | lpr | news | uucp | \
+            cron | authpriv | ftp | local0 | local1 | local2 | local3 | \
+            local4 | local5 | local6 | local7) ;;
+        *) die "WAF_SYSLOG_FACILITY must be a standard RFC 5424 facility name" ;;
+    esac
+
+    hostname="${WAF_SYSLOG_HOSTNAME:-}"
+    if [ -n "$hostname" ]; then
+        if [ "${#hostname}" -gt 255 ]; then
+            die "WAF_SYSLOG_HOSTNAME must not exceed 255 characters"
+        fi
+        if [[ ! "$hostname" =~ ^[!-~]+$ ]]; then
+            die "WAF_SYSLOG_HOSTNAME must contain printable ASCII without whitespace"
+        fi
+    fi
+    local hostname_yaml="${hostname//\\/\\\\}"
+    hostname_yaml="${hostname_yaml//\"/\\\"}"
+
+    parse_uint_env WAF_SYSLOG_MAX_MESSAGE_BYTES \
+        "${WAF_SYSLOG_MAX_MESSAGE_BYTES:-33792}"
+    max_message_bytes="$REPLY"
+    parse_uint_env WAF_SYSLOG_QUEUE_CAPACITY \
+        "${WAF_SYSLOG_QUEUE_CAPACITY:-2048}"
+    queue_capacity="$REPLY"
+    parse_uint_env WAF_SYSLOG_QUEUE_MAX_BYTES \
+        "${WAF_SYSLOG_QUEUE_MAX_BYTES:-8388608}"
+    queue_max_bytes="$REPLY"
+
+    timeout="${WAF_SYSLOG_TIMEOUT:-5s}"
+    if [[ ! "$timeout" =~ ^[0-9]+(\.[0-9]+)?(ms|s)$ ]]; then
+        die "WAF_SYSLOG_TIMEOUT must be a Go duration such as 5s or 500ms"
+    fi
+
+    parse_bool_env WAF_SYSLOG_SOURCE_EVENTS "${WAF_SYSLOG_SOURCE_EVENTS:-true}"
+    events="$REPLY"
+    parse_bool_env WAF_SYSLOG_SOURCE_AUDIT "${WAF_SYSLOG_SOURCE_AUDIT:-false}"
+    audit="$REPLY"
+    parse_bool_env WAF_SYSLOG_SOURCE_OPS "${WAF_SYSLOG_SOURCE_OPS:-false}"
+    ops="$REPLY"
+
+    ops_min_level="${WAF_SYSLOG_OPS_MIN_LEVEL:-info}"
+    case "$ops_min_level" in
+        debug | info | warn | error) ;;
+        *) die "WAF_SYSLOG_OPS_MIN_LEVEL must be debug, info, warn, or error" ;;
+    esac
+    parse_bool_env WAF_SYSLOG_OPS_WAFD "${WAF_SYSLOG_OPS_WAFD:-true}"
+    ops_wafd="$REPLY"
+    parse_bool_env WAF_SYSLOG_OPS_NGINX "${WAF_SYSLOG_OPS_NGINX:-true}"
+    ops_nginx="$REPLY"
+    parse_bool_env WAF_SYSLOG_OPS_ENTRYPOINT "${WAF_SYSLOG_OPS_ENTRYPOINT:-true}"
+    ops_entrypoint="$REPLY"
+
+    tls_server_name="${WAF_SYSLOG_TLS_SERVER_NAME:-}"
+    if [ -n "$tls_server_name" ] &&
+        [[ ! "$tls_server_name" =~ ^[][A-Za-z0-9._:-]+$ ]]; then
+        die "WAF_SYSLOG_TLS_SERVER_NAME contains unsupported characters"
+    fi
+    tls_ca_file="${WAF_SYSLOG_TLS_CA_FILE:-}"
+    validate_syslog_path_env WAF_SYSLOG_TLS_CA_FILE "$tls_ca_file"
+    tls_client_cert_file="${WAF_SYSLOG_TLS_CLIENT_CERT_FILE:-}"
+    validate_syslog_path_env WAF_SYSLOG_TLS_CLIENT_CERT_FILE "$tls_client_cert_file"
+    tls_client_key_file="${WAF_SYSLOG_TLS_CLIENT_KEY_FILE:-}"
+    validate_syslog_path_env WAF_SYSLOG_TLS_CLIENT_KEY_FILE "$tls_client_key_file"
+    parse_bool_env WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY \
+        "${WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY:-false}"
+    tls_insecure_skip_verify="$REPLY"
+
+    printf 'syslog:\n'
+    printf '  enabled: %s\n' "$enabled"
+    printf '  transport: "%s"\n' "$transport"
+    printf '  address: "%s"\n' "$address"
+    printf '  facility: "%s"\n' "$facility"
+    printf '  hostname: "%s"\n' "$hostname_yaml"
+    printf '  max_message_bytes: %s\n' "$max_message_bytes"
+    printf '  timeout: "%s"\n' "$timeout"
+    printf '  queue_capacity: %s\n' "$queue_capacity"
+    printf '  queue_max_bytes: %s\n' "$queue_max_bytes"
+    printf '  sources:\n'
+    printf '    events: %s\n' "$events"
+    printf '    audit: %s\n' "$audit"
+    printf '    ops:\n'
+    printf '      enabled: %s\n' "$ops"
+    printf '      min_level: "%s"\n' "$ops_min_level"
+    printf '      wafd: %s\n' "$ops_wafd"
+    printf '      nginx: %s\n' "$ops_nginx"
+    printf '      entrypoint: %s\n' "$ops_entrypoint"
+    printf '      nginx_log_file: "%s"\n' "$NGINX_ERROR_LOG"
+    printf '  tls:\n'
+    printf '    server_name: "%s"\n' "$tls_server_name"
+    printf '    ca_file: "%s"\n' "$tls_ca_file"
+    printf '    client_cert_file: "%s"\n' "$tls_client_cert_file"
+    printf '    client_key_file: "%s"\n' "$tls_client_key_file"
+    printf '    insecure_skip_verify: %s\n' "$tls_insecure_skip_verify"
 }
 
 write_config() {
@@ -916,6 +1081,9 @@ start_logd() {
         "$WAFD_BIN" logd --config "$CONFIG_FILE" &
     logd_pid=$!
     wait_for_socket "logd" "$EVENTS_SOCKET" "$logd_pid" || exit 1
+    wait_for_socket "logd forward" "$LOG_FORWARD_SOCKET" "$logd_pid" || exit 1
+    wait_for_socket "logd control" "$LOG_CONTROL_SOCKET" "$logd_pid" || exit 1
+    syslog_forward_ready=1
     log "logd ready: $EVENTS_SOCKET"
 }
 

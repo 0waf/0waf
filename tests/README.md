@@ -109,6 +109,7 @@ bash scripts/ops-drill.sh --only deployer-down
 | `scripts/e2e-ban.py` | 默认关闭、手动/自动封禁、热更新无 reload、分档、作用域、白名单优先级、持久化与指标/事件/审计 |
 | `scripts/e2e-block-page.py` | 全局/站点拦截页、场景回退、状态码、安全头/CSP、HEAD、observe 与 custom_config 边界、页面校验失败回滚 |
 | `scripts/e2e-disk-full.py` | 容器内私有 tmpfs 满盘、logd 存活、恢复与事件数据库完整性 |
+| `scripts/e2e-syslog.py` | TLS Syslog 外发：CA 校验与显式跳过校验、默认仅 WAF 事件、UI/API 覆盖与恢复、审计/运维/NGINX 日志与脱敏、故障隔离 |
 | `scripts/e2e-web-ui.py` | 宿主机 Python Playwright 驱动真实浏览器验证控制台（需额外安装 Playwright/Chromium） |
 | `scripts/e2e-render-deploy.py` | 配置渲染与包装器、deployer fake-runner 的成功/失败/回滚路径，以及容器内 NGINX 渲染验证 |
 
@@ -117,6 +118,7 @@ bash scripts/ops-drill.sh --only deployer-down
 ```bash
 python3 scripts/e2e-docker.py --require
 python3 scripts/e2e-geoip.py --require
+python3 scripts/e2e-syslog.py --require
 WAF_E2E_IMAGE=0waf:latest python3 scripts/e2e-real-deploy.py --require
 ```
 
@@ -146,6 +148,7 @@ python3 -m unittest discover -s tests/e2e -p 'test_*.py'
 - 规则相关 E2E 使用 `rules/testdata/rule-package.json` 自研测试规则包与自研自定义规则，不依赖 101 条内置漏洞规则；
 - `scripts/fuzz-smoke.sh` 为纯 Go fuzz smoke（当前目标 `FuzzRenderHTTPBody`），不写仓库产物；
 - 规则 feed 后端、定时检查、回滚 API、Web 控制台规则更新页面（`/rule-feed`）、签名离线规则包导入、`libwaf.lock.json` digest 锁定与发布构建默认公钥注入已实现；测试不把未在本机执行的发布镜像 E2E 计为已通过；
+- 日志外发（`/syslog`）、`WAF_SYSLOG_*` 接线、审计/运维日志汇聚与 `scripts/e2e-syslog.py` 已实现；TLS 默认校验，显式 `insecure_skip_verify` 开启时 UI/日志告警；
 - 当前发布验证以 [CONTRIBUTING.md](../CONTRIBUTING.md) 与 [docs/07-delivery-and-verification.md](../docs/07-delivery-and-verification.md) 为准，`SKIP` 不计为通过。
 
 ## 相关文档

@@ -6,16 +6,11 @@ import (
 
 	"github.com/0waf/0waf/internal/auth"
 	"github.com/0waf/0waf/internal/domain"
-	"github.com/0waf/0waf/internal/logd"
 )
 
 func TestSharedLogdLimits(t *testing.T) {
 	t.Parallel()
 
-	if logd.MaxRequestSampleBytes != domain.MaxLogdRequestSampleBytes {
-		t.Fatalf("logd sample ceiling %d, domain ceiling %d",
-			logd.MaxRequestSampleBytes, domain.MaxLogdRequestSampleBytes)
-	}
 	cfg := Default()
 	cfg.Logd.QueueCapacity = domain.MaxLogdQueueCapacity
 	cfg.Logd.MaxRequestSampleBytes = domain.MaxLogdRequestSampleBytes

@@ -137,7 +137,29 @@ func (s *Store) RecordAudit(
 	ctx context.Context,
 	entry AuditEntry,
 ) (AuditEntry, error) {
-	return recordAuditWith(ctx, s.db, entry)
+	recorded, err := recordAuditWith(ctx, s.db, entry)
+	if err != nil {
+		return AuditEntry{}, err
+	}
+	s.emitAudit(recorded)
+	return recorded, nil
+}
+
+// SetAuditSink registers a non-blocking observer called after each committed
+// audit record. The observer receives the sanitized entry and must not block.
+func (s *Store) SetAuditSink(sink func(AuditEntry)) {
+	s.auditMu.Lock()
+	s.auditSink = sink
+	s.auditMu.Unlock()
+}
+
+func (s *Store) emitAudit(entry AuditEntry) {
+	s.auditMu.RLock()
+	sink := s.auditSink
+	s.auditMu.RUnlock()
+	if sink != nil {
+		sink(entry)
+	}
 }
 
 type auditExecer interface {

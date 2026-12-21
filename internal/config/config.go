@@ -68,6 +68,7 @@ type Config struct {
 	Deployer DeployerConfig `yaml:"deployer" json:"deployer"`
 	Logd     LogdConfig     `yaml:"logd" json:"logd"`
 	Nginx    NginxConfig    `yaml:"nginx" json:"nginx"`
+	Syslog   SyslogConfig   `yaml:"syslog" json:"syslog"`
 }
 
 // ControlConfig configures the HTTP control plane.
@@ -247,6 +248,8 @@ func (n NginxConfig) Validate() error {
 // defaults, so existing configurations that only set socket keep working.
 type LogdConfig struct {
 	Socket                string `yaml:"socket" json:"socket"`
+	ForwardSocket         string `yaml:"forward_socket" json:"forward_socket"`
+	ControlSocket         string `yaml:"control_socket" json:"control_socket"`
 	EventDatabase         string `yaml:"event_database" json:"event_database"`
 	ArchiveDir            string `yaml:"archive_dir" json:"archive_dir"`
 	QueueCapacity         int    `yaml:"queue_capacity" json:"queue_capacity"`
@@ -328,6 +331,7 @@ func Default() Config {
 			GeoIPDB:      defaultGeoIPDB,
 			StatusListen: nginxconf.DefaultStatusListen,
 		},
+		Syslog: DefaultSyslogConfig(),
 	}
 }
 
@@ -391,6 +395,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.Nginx.Validate(); err != nil {
+		return err
+	}
+	if err := c.Syslog.Validate(); err != nil {
 		return err
 	}
 	return c.Logd.validate()
@@ -550,6 +557,19 @@ func (c LogdConfig) validate() error {
 	if c.Socket == "" {
 		return errors.New("logd.socket must not be empty")
 	}
+	if err := validateOptionalUnixSocketPath("logd.socket", c.Socket); err != nil {
+		return err
+	}
+	if c.ForwardSocket != "" {
+		if err := validateOptionalUnixSocketPath("logd.forward_socket", c.ForwardSocket); err != nil {
+			return err
+		}
+	}
+	if c.ControlSocket != "" {
+		if err := validateOptionalUnixSocketPath("logd.control_socket", c.ControlSocket); err != nil {
+			return err
+		}
+	}
 	if c.EventDatabase == "" {
 		return errors.New("logd.event_database must not be empty")
 	}
@@ -601,6 +621,24 @@ func (c LogdConfig) validate() error {
 			domain.MinLogdMaxEventRows,
 			domain.MaxLogdMaxEventRows,
 		)
+	}
+	return nil
+}
+
+func validateOptionalUnixSocketPath(field, value string) error {
+	if err := validateOptionalAbsoluteCleanPath(field, value); err != nil {
+		return err
+	}
+	if len(value) > 107 {
+		return fmt.Errorf("%s must not exceed 107 bytes", field)
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < 0x21 || value[i] > 0x7e {
+			return fmt.Errorf("%s contains whitespace, control, or non-ASCII bytes", field)
+		}
+	}
+	if strings.ContainsAny(value, "\"'\\;{}#$") {
+		return fmt.Errorf("%s contains unsupported characters", field)
 	}
 	return nil
 }

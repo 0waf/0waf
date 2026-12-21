@@ -121,6 +121,7 @@ python3 scripts/e2e-ban.py --require
 python3 scripts/e2e-block-page.py --require
 python3 scripts/e2e-disk-full.py --require
 python3 scripts/e2e-render-deploy.py --require
+python3 scripts/e2e-syslog.py --require
 ```
 
 说明：
@@ -172,6 +173,7 @@ bash scripts/check-dependencies.sh
 | GeoIP | 默认 DB-IP Lite、覆盖/关闭、国家策略、坏/缺失数据库失败 | `e2e-geoip.py --require` 通过（需有效 MMDB；错误路径按失败处理） |
 | 封禁 | 手动/自动策略、热更新无 reload、分档、作用域、白名单优先级、重启持久化 | `e2e-ban.py --require` 通过 |
 | 拦截页面 | 默认/封禁/CC 场景、状态码、CSP/安全头、HEAD、observe 与回滚 | `e2e-block-page.py --require` 与 Web 测试通过 |
+| 日志外发 | Syslog TLS CA 校验与显式跳过校验、默认仅 WAF 事件、UI/API 覆盖与恢复、审计/运维/NGINX 日志脱敏、故障隔离 | `e2e-syslog.py --require` 与 Web 测试通过 |
 | 浏览器 | 登录、站点/策略编辑、拦截页面、历史版本、事件/封禁、系统页 | `e2e-web-ui.py --require` 通过（需 Playwright/Chromium） |
 | 规则更新（后端） | 首次空规则启动、在线签名 feed、token 加密/清除、首次/定时/手动检查、验签/防回滚/失败保留、离线 `rule-catalog` 导入、最近 5 版回滚 | 公开仓库 Go 测试覆盖；E2E 使用自研测试规则包与自定义规则；真实规则服务集成在发布流程验收 |
 | 规则工具（可选） | `waf-eval` / `waf-pack-check` 从固定工具镜像加载 Pack 并评估请求 | 配置 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.2` 镜像时通过；本地缺失显式 `SKIP`，要求真实工具的环境缺失失败（公开仓库基础 CI 不依赖该镜像） |
@@ -191,6 +193,7 @@ bash scripts/check-dependencies.sh
 - 控制面 CSRF、会话固定/过期/撤销、越权访问、路径穿越、SQL 注入、敏感字段脱敏、证书/私钥不泄露；
 - 规则包签名错误、哈希不符、`sequence` 回滚、未知 `key_id`、移除被引用规则 ID、空规则与订阅过期；
 - 事件伪造/超限/截断、磁盘满、事件 socket 不可用、日志脱敏；
+- Syslog 外发脱敏（事件/审计/运维/NGINX 错误行）、TLS 校验证书与显式跳过校验告警、内部 socket 权限隔离、目标不可达不影响本地事件与 WAF 判定；
 - 配置 `nginx -t` 失败、reload 失败回滚、部署器失联、漂移检测、备份恢复。
 
 ## 7. 发布门禁

@@ -23,6 +23,7 @@ const usageText = `Usage:
   wafd hash-password
   wafd prune-sessions --config <path> [--include-revoked] [--dry-run]
   wafd revoke-sessions --config <path> [--dry-run]
+  wafd log-send --socket <path> [--source <source>] [--level <level>] [--pid <pid>]
   wafd pack --policy <json> --out <pack> [--rules <json>]
   wafd help
 
@@ -69,6 +70,9 @@ The config file is YAML or JSON with strict unknown-field rejection.
             session revoked in one transaction, touching only admin_sessions.
             --dry-run reports the affected count without modifying rows.
             Prints one deterministic non-secret JSON summary.
+  log-send  Internal one-shot helper that reads a bounded operational log
+            message from stdin and sends it to the local logd ingest socket.
+            Failures do not affect callers that treat forwarding as best-effort.
   pack      Deterministic Pack v2 rule pack compiler.
 
 Policy simulation is provided by the external waf-eval tool, not a wafd
@@ -112,6 +116,8 @@ func runWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) erro
 		return runPruneSessions(args[1:], stdout, stderr)
 	case "revoke-sessions":
 		return runRevokeSessions(args[1:], stdout, stderr)
+	case "log-send":
+		return runLogSend(args[1:], stdin, stderr)
 	case "pack":
 		return runPack(args[1:], stdout, stderr)
 	case "help", "-h", "--help":

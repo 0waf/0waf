@@ -382,6 +382,7 @@ func (s *Store) RotateMasterKeys(
 	if err != nil {
 		return AuditEntry{}, err
 	}
+	s.emitAudit(recorded)
 	return recorded, nil
 }
 

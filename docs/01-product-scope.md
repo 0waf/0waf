@@ -202,6 +202,7 @@ Body 检测在第 10/11 阶段内执行。Header/Query/Cookie 阶段与 Body 阶
 | 手动/自动封禁 | 支持 | 本地管理 socket 热更新；单节点计数；自动表满 fail-open |
 | 自定义静态拦截页面 | 支持 | `default` / `ban` / `cc`，内容寻址存储，默认严格 CSP |
 | 事件查询、导出与统计 | 支持 | 有界脱敏证据；不保存完整 Body/Cookie/Authorization |
+| 日志外发（Syslog） | 支持 | WAF 安全事件、审计日志与运维日志经 UDP/TCP/TLS 按 RFC 5424 + JSON 外发；默认仅 WAF 安全事件开启；Web `/syslog` 提供配置、状态、测试与恢复默认；故障不影响本地数据与判定 |
 | Prometheus 指标 | 支持 | 仅回环诊断端口；禁止高基数/PII 标签 |
 | 多站点与整站回滚 | 支持 | 保存即生效；不可变版本；失败自动恢复 |
 | GeoIP 数据库 | 内嵌 DB-IP Lite | 可覆盖、挂载或关闭 |

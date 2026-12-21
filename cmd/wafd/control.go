@@ -21,6 +21,7 @@ import (
 	"github.com/0waf/0waf/internal/nginxconf"
 	"github.com/0waf/0waf/internal/securityheaders"
 	"github.com/0waf/0waf/internal/store"
+	"github.com/0waf/0waf/internal/syslogfwd"
 	"github.com/0waf/0waf/internal/trustproxy"
 	"github.com/0waf/0waf/internal/webui"
 	"github.com/0waf/0waf/pkg/banadmin"
@@ -132,7 +133,9 @@ func runControl(args []string, stderr io.Writer) error {
 
 	ctx, stop := commandContext()
 	defer stop()
-	logger := newLogger(stderr)
+	localLogs := syslogfwd.NewLocalClient(cfg.Logd.ForwardSocket)
+	defer localLogs.Close()
+	logger := newDaemonLogger(stderr, syslogfwd.SourceControl, localLogs)
 	if !cfg.Control.Auth.Enabled {
 		logger.Warn(
 			"control authentication is disabled; keep control.listen on loopback only",
@@ -174,6 +177,23 @@ func runControl(args []string, stderr io.Writer) error {
 			logger.Error("close control database", "error", err)
 		}
 	}()
+	st.SetAuditSink(func(entry store.AuditEntry) {
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			return
+		}
+		ts, _ := time.Parse(time.RFC3339Nano, entry.TS)
+		localLogs.SendAudit(raw, ts)
+	})
+	syslogAdmin := syslogfwd.NewAdminClient(cfg.Logd.ControlSocket)
+	reconcileSyslogConfig(
+		ctx,
+		st,
+		cfg.Syslog,
+		cfg.Logd.ControlSocket,
+		syslogAdmin,
+		logger,
+	)
 
 	deployerClientOptions := deployer.ClientOptions{
 		SocketPath:                 cfg.Deployer.Socket,
@@ -237,9 +257,13 @@ func runControl(args []string, stderr io.Writer) error {
 			RetentionDays: cfg.Control.Audit.RetentionDays,
 			MaxRows:       cfg.Control.Audit.MaxRows,
 		},
-		Certificates:           certificateOptions,
-		Bans:                   banService,
-		RuleFeed:               ruleFeedOptions,
+		Certificates: certificateOptions,
+		Bans:         banService,
+		RuleFeed:     ruleFeedOptions,
+		Syslog: api.SyslogOptions{
+			Baseline: cfg.Syslog,
+			Admin:    syslogAdmin,
+		},
 		TrustedProxies:         cfg.Control.TrustedProxies,
 		RequireSecureTransport: cfg.Control.RequiresSecureTransport(),
 	})

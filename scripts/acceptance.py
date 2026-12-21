@@ -25,6 +25,7 @@ E2E_SCRIPTS = [
     "scripts/e2e-web-ui.py",
     "scripts/e2e-docker.py",
     "scripts/e2e-disk-full.py",
+    "scripts/e2e-syslog.py",
 ]
 
 

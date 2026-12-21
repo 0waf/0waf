@@ -46,6 +46,7 @@ func TestDockerAndEntrypointWorkerIsolationContract(t *testing.T) {
 	requireContains(t, dockerfile, "usermod -aG waf-events www-data", "Dockerfile")
 	requireContains(t, dockerfile, "install -d -m 0750 -o root -g waf /run/waf", "Dockerfile")
 	requireContains(t, dockerfile, "install -d -m 2750 -o waf -g waf-events /run/waf-events", "Dockerfile")
+	requireContains(t, dockerfile, "install -d -m 0750 -o waf -g waf /run/waf-log", "Dockerfile")
 	requireContains(t, dockerfile, "install -d -m 0750 -o root -g waf /run/waf-ban", "Dockerfile")
 	requireContains(t, dockerfile, "install -d -m 0710 -o root -g www-data /run/waf-nginx", "Dockerfile")
 	for _, dir := range []string{"client_body_temp", "proxy_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"} {
@@ -57,6 +58,9 @@ func TestDockerAndEntrypointWorkerIsolationContract(t *testing.T) {
 	requireContains(t, entrypoint, "www-data remains in group waf; refusing to start", "entrypoint")
 	requireContains(t, entrypoint, `readonly RUNTIME_DIR="/run/waf"`, "entrypoint")
 	requireContains(t, entrypoint, `readonly EVENTS_DIR="/run/waf-events"`, "entrypoint")
+	requireContains(t, entrypoint, `readonly LOG_FORWARD_DIR="/run/waf-log"`, "entrypoint")
+	requireContains(t, entrypoint, `readonly LOG_FORWARD_SOCKET="/run/waf-log/forward.sock"`, "entrypoint")
+	requireContains(t, entrypoint, `readonly LOG_CONTROL_SOCKET="/run/waf-log/control.sock"`, "entrypoint")
 	requireContains(t, entrypoint, `readonly BAN_DIR="/run/waf-ban"`, "entrypoint")
 	requireContains(t, entrypoint, `readonly NGINX_TEMP_DIR="/run/waf-nginx"`, "entrypoint")
 	requireContains(t, entrypoint, `readonly EVENTS_SOCKET="/run/waf-events/events.sock"`, "entrypoint")
@@ -64,6 +68,7 @@ func TestDockerAndEntrypointWorkerIsolationContract(t *testing.T) {
 	requireContains(t, entrypoint, `readonly BAN_STATE_FILE="/var/lib/waf/ban-state.bin"`, "entrypoint")
 	requireContains(t, entrypoint, `"$RUNTIME_DIR|root:waf|0750"`, "entrypoint")
 	requireContains(t, entrypoint, `"$EVENTS_DIR|waf:waf-events|2750"`, "entrypoint")
+	requireContains(t, entrypoint, `"$LOG_FORWARD_DIR|waf:waf|0750"`, "entrypoint")
 	requireContains(t, entrypoint, `"$BAN_DIR|root:waf|0750"`, "entrypoint")
 	requireContains(t, entrypoint, `"$NGINX_TEMP_DIR|root:www-data|0710"`, "entrypoint")
 	for _, dir := range []string{"client_body_temp", "proxy_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"} {
@@ -101,6 +106,11 @@ func TestDockerAndEntrypointWorkerIsolationContract(t *testing.T) {
 	requireContains(t, entrypoint, `waf_event_socket /run/waf/events\.sock;`, "entrypoint")
 
 	requireContains(t, example, "logd:\n  socket: /run/waf-events/events.sock", "config example")
+	requireContains(t, example, "forward_socket: /run/waf-log/forward.sock", "config example")
+	requireContains(t, example, "control_socket: /run/waf-log/control.sock", "config example")
+	requireContains(t, example, "\nsyslog:\n  enabled: false", "config example")
+	requireContains(t, example, "sources:\n    events: true\n    audit: false", "config example")
+	requireContains(t, example, "insecure_skip_verify: false", "config example")
 	requireContains(t, example, "event_socket: /run/waf-events/events.sock", "config example")
 	requireContains(t, example, "ban_socket: /run/waf-ban/ban.sock", "config example")
 	requireContains(t, example, "ban_state: /var/lib/waf/ban-state.bin", "config example")
@@ -165,6 +175,9 @@ func TestWorkerPermissionBoundaryMatrix(t *testing.T) {
 	runtimeDir := fileModeContract{owner: "root", group: "waf", perm: 0o750}
 	runEvents := fileModeContract{owner: "waf", group: "waf-events", perm: 0o750}
 	eventsSock := fileModeContract{owner: "waf", group: "waf-events", perm: 0o660}
+	runLog := fileModeContract{owner: "waf", group: "waf", perm: 0o750}
+	forwardSock := fileModeContract{owner: "waf", group: "waf", perm: 0o660}
+	controlSock := fileModeContract{owner: "waf", group: "waf", perm: 0o600}
 	runBan := fileModeContract{owner: "root", group: "waf", perm: 0o750}
 	banSock := fileModeContract{owner: "root", group: "waf", perm: 0o660}
 	nginxTemp := fileModeContract{owner: "root", group: "www-data", perm: 0o710}
@@ -211,6 +224,25 @@ func TestWorkerPermissionBoundaryMatrix(t *testing.T) {
 		t.Fatal("logd cannot manage /run/waf-events")
 	}
 
+	// Internal audit/ops ingress and control sockets use a separate waf-only
+	// directory and are unreachable from NGINX workers.
+	if canUse(runLog, userWorker, workerGroups, x) {
+		t.Fatal("worker can traverse /run/waf-log")
+	}
+	if canUse(forwardSock, userWorker, workerGroups, r) ||
+		canUse(forwardSock, userWorker, workerGroups, w) {
+		t.Fatal("worker has access to internal log forwarding ingress")
+	}
+	if canUse(controlSock, userWorker, workerGroups, r) ||
+		canUse(controlSock, userWorker, workerGroups, w) {
+		t.Fatal("worker has access to syslog control socket")
+	}
+	if !canUse(forwardSock, userWaf, wafGroups, w) {
+		t.Fatal("waf cannot access internal log forwarding ingress")
+	}
+	if !canUse(controlSock, userWaf, wafGroups, w) {
+		t.Fatal("waf cannot access syslog control socket")
+	}
 	// NGINX worker temp storage is reachable only through a traversal-only
 	// parent. The NGINX master binds ban.sock; worker 0 inherits the fd, so
 	// www-data needs no filesystem access to /run/waf-ban.

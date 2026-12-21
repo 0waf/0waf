@@ -22,7 +22,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "Launch the containerized appliance console and drive it with "
             "Python Playwright on the host: login, SPA routes, site creation, "
             "global and site block pages, ban list/config and event-detail "
-            "bans, events, audit, and system pages."
+            "bans, events, audit, syslog forwarding, and system pages."
         ),
         epilog=(
             "SKIP semantics: missing Docker or Playwright browser prerequisites "

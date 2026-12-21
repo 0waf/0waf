@@ -374,6 +374,17 @@ var migrations = []migration{
 				END`,
 		},
 	},
+	{
+		version: 4,
+		statements: []string{
+			`CREATE TABLE syslog_config (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				config_json TEXT NOT NULL CHECK (config_json <> ''),
+				sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+				updated_at TEXT NOT NULL
+			)`,
+		},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

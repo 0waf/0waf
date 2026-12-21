@@ -339,6 +339,7 @@ class _WebUIFlow:
         self._verify_ban_page()
         self._verify_events_page()
         self._verify_audit_page()
+        self._verify_syslog_page()
         self._verify_request_invariants()
 
     def _verify_login(self) -> None:
@@ -446,6 +447,7 @@ class _WebUIFlow:
                 "证书服务",
                 "认证保护",
                 "审计服务",
+                "日志外发",
             ],
             "direct deep-link /system",
         )
@@ -471,6 +473,7 @@ class _WebUIFlow:
                 "证书服务",
                 "认证保护",
                 "审计服务",
+                "日志外发",
             ],
             "reload of /system",
         )
@@ -1442,6 +1445,53 @@ class _WebUIFlow:
             and audit_state.get("hasBlockPage") is True,
             "Audit page renders login, site creation, ban creation, ban policy, and block page entries",
             json.dumps(audit_state, ensure_ascii=False),
+        )
+
+    def _verify_syslog_page(self) -> None:
+        self._click('nav[aria-label="主导航"] a[href="/syslog"]')
+        self._wait_for_heading_and_text(
+            "日志外发",
+            ["运行状态", "连接与 TLS", "启用日志外发", "保存并应用"],
+            "syslog forwarding configuration page",
+        )
+        syslog_state = self._evaluate(
+            """() => {
+                const nav = document.querySelector(
+                    'nav[aria-label="主导航"] a[href="/syslog"]'
+                );
+                const switchState = (label) => {
+                    const input = document.querySelector(
+                        `input[role="switch"][aria-label="${label}"]`
+                    );
+                    return input ? input.checked : null;
+                };
+                return {
+                    path: location.pathname,
+                    navActive: !!nav && nav.getAttribute('aria-current') === 'page',
+                    errors: document.querySelectorAll('.error-state').length,
+                    enabled: switchState('启用日志外发'),
+                    events: switchState('WAF 安全事件'),
+                    audit: switchState('审计日志'),
+                    ops: switchState('收集运维日志'),
+                };
+            }"""
+        )
+        self._check_request_ok(
+            "GET",
+            "/api/v1/syslog",
+            200,
+            "Syslog page loaded GET /api/v1/syslog with 200",
+        )
+        self._check(
+            syslog_state.get("path") == "/syslog"
+            and syslog_state.get("navActive") is True
+            and syslog_state.get("errors") == 0
+            and syslog_state.get("enabled") is False
+            and syslog_state.get("events") is True
+            and syslog_state.get("audit") is False
+            and syslog_state.get("ops") is False,
+            "Syslog page defaults to disabled global forwarding with events-only source switch",
+            json.dumps(syslog_state, ensure_ascii=False),
         )
 
     def _verify_request_invariants(self) -> None:

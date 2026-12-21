@@ -31,6 +31,8 @@ flowchart TB
         MOD -. 非阻塞 Unix datagram .-> LOGD
         LOGD --> EDB
         LOGD --> ARC
+        LOGD -->|RFC 5424 / JSON: UDP、TCP、TLS| SIEM[远程 Syslog / SIEM]
+        CTRLLOG[wafd control / deployer / 入口 / NGINX 错误日志] -. 审计与运维日志 .-> LOGD
     end
 
     subgraph Control[wafd control 进程]
@@ -51,6 +53,8 @@ flowchart TB
     APPLY -->|Unix socket apply| DEP
     EDB -->|只读查询| API
     API -. 只读回读 .-> NG
+    API -->|本地 control.sock 状态/应用/测试| LOGD
+    UI -->|/syslog 配置与状态| API
     RULE[官方托管规则服务] -. 签名 feed / 离线规则包 .-> API
     CLIENT[客户端] -->|HTTP/HTTPS| NG
     NG -->|受保护请求| ORIGIN[源站]
@@ -87,9 +91,9 @@ flowchart TB
 
 | 子命令 | 职责 |
 | --- | --- |
-| `wafd control` | HTTP API、Web 控制台托管、领域服务、编译与生效协调、规则更新客户端、审计与事件查询 |
+| `wafd control` | HTTP API、Web 控制台托管（含 `/syslog`）、领域服务、编译与生效协调、规则更新客户端、审计与事件查询；经本地 `control.sock` 管理 syslog 外发并向 `forward.sock` 投递审计/运维日志 |
 | `wafd deployer` | 本地特权部署器：制品校验、`nginx -t`、原子安装、reload 与 `/__waf/status` 回读 |
-| `wafd logd` | 事件接收、校验、脱敏、事件 SQLite、JSONL.zstd 归档、保留与磁盘水位 |
+| `wafd logd` | 事件接收、校验、脱敏、事件 SQLite、JSONL.zstd 归档、保留与磁盘水位；同时作为日志汇聚节点，接收审计/运维日志并异步外发 syslog |
 | `wafd validate` | 只读配置预检并输出安全 JSON 摘要 |
 | `wafd pack` | 确定性 Pack v2 编译 CLI |
 | `wafd hash-password` / `rotate-master-key` / `prune-sessions` / `revoke-sessions` | 离线运维命令 |
@@ -115,7 +119,10 @@ flowchart TB
 - 严格校验 schema v1 字段与体量边界，执行敏感信息脱敏；
 - 按 `request_samples` 与 `max_request_sample_bytes` 控制可选 `body_excerpt`；
 - 异步写入有界队列、事件 SQLite 与按站点/UTC 日期划分的 JSONL.zstd 归档；
-- 执行事件保留、归档保留与磁盘水位保护；事件丢失不改变请求判定。
+- 执行事件保留、归档保留与磁盘水位保护；事件丢失不改变请求判定；
+- 可选 syslog 外发：经 `/run/waf-log/forward.sock` 接收审计（审计事务提交后）与运维日志，并 tail `/etc/waf/nginx/error.log`；按 `events`/`audit`/`ops` 分来源有界队列，经单个公平发送器以 RFC 5424 + JSON 发往远程 Syslog（UDP/TCP/TLS）。三类来源独立开关：全局默认关闭，启用后默认仅 WAF 安全事件开启，审计与运维默认关闭；
+- `/run/waf-log/control.sock`（`waf:waf 0600`）供控制面查询状态、实时应用 UI 配置和发送测试日志；审计/运维入口 `forward.sock` 不授予 NGINX worker；
+- 外发故障、队列满、超长消息或 TLS 失败只计数/限频告警，不影响事件入库、归档、审计写入或请求判定；首期不做持久化 spool 或历史回补。TLS 默认校验服务端证书与主机名，支持可选自定义 CA/mTLS；`insecure_skip_verify` 默认关闭，显式开启时在 UI 与日志告警。
 
 ### 2.6 规则服务边界
 
@@ -172,6 +179,7 @@ Linux 主机（单容器，network_mode: host）
 ├── /var/log/waf/       事件归档
 ├── /run/waf/           控制面 Unix socket、部署器认证密钥与 master PID
 ├── /run/waf-events/    隔离的 logd 事件 socket 目录
+├── /run/waf-log/       logd 内部审计/运维入口 forward.sock 与控制 socket（waf 专属）
 ├── /run/waf-ban/       NGINX master 绑定、worker 0 继承接收的封禁管理 socket 目录
 └── /run/waf-nginx/     NGINX worker 可写的临时目录
 ```

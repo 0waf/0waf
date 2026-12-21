@@ -15,6 +15,13 @@ import (
 )
 
 func TestNormalizeOptionsUsesSharedLimits(t *testing.T) {
+	if MaxRequestSampleBytes != domain.MaxLogdRequestSampleBytes {
+		t.Fatalf(
+			"logd sample ceiling %d, domain ceiling %d",
+			MaxRequestSampleBytes,
+			domain.MaxLogdRequestSampleBytes,
+		)
+	}
 	opts := Options{
 		SocketPath:            "/tmp/waf-logd-shared.sock",
 		QueueCapacity:         domain.MaxLogdQueueCapacity,

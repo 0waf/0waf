@@ -22,6 +22,17 @@ func TestControlDefaultsAndSupplyChainPins(t *testing.T) {
 		"WAF_EVENT_DATABASE",
 		"WAF_AUDIT_RETENTION_DAYS",
 		"WAF_AUDIT_MAX_ROWS",
+		"WAF_SYSLOG_ENABLED",
+		"WAF_SYSLOG_TRANSPORT",
+		"WAF_SYSLOG_ADDRESS",
+		"WAF_SYSLOG_SOURCE_EVENTS",
+		"WAF_SYSLOG_SOURCE_AUDIT",
+		"WAF_SYSLOG_SOURCE_OPS",
+		"WAF_SYSLOG_OPS_MIN_LEVEL",
+		"WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY",
+		"render_syslog_yaml",
+		"syslog_forward_ready",
+		`readonly LOG_FORWARD_DIR="/run/waf-log"`,
 	} {
 		requireContains(t, entrypoint, want, "entrypoint")
 	}
@@ -34,6 +45,13 @@ func TestControlDefaultsAndSupplyChainPins(t *testing.T) {
 		`WAF_AUDIT_MAX_ROWS: "${WAF_AUDIT_MAX_ROWS:-200000}"`,
 		`WAF_LOG_MAX_EVENT_ROWS: "${WAF_LOG_MAX_EVENT_ROWS:-200000}"`,
 		`WAF_EVENT_DATABASE: "${WAF_EVENT_DATABASE:-}"`,
+		`WAF_SYSLOG_ENABLED: "${WAF_SYSLOG_ENABLED:-false}"`,
+		`WAF_SYSLOG_TRANSPORT: "${WAF_SYSLOG_TRANSPORT:-}"`,
+		`WAF_SYSLOG_ADDRESS: "${WAF_SYSLOG_ADDRESS:-}"`,
+		`WAF_SYSLOG_SOURCE_EVENTS: "${WAF_SYSLOG_SOURCE_EVENTS:-true}"`,
+		`WAF_SYSLOG_SOURCE_AUDIT: "${WAF_SYSLOG_SOURCE_AUDIT:-false}"`,
+		`WAF_SYSLOG_SOURCE_OPS: "${WAF_SYSLOG_SOURCE_OPS:-false}"`,
+		`WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY: "${WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY:-false}"`,
 	} {
 		requireContains(t, compose, want, "compose.yaml")
 	}

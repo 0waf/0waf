@@ -37,6 +37,8 @@ const AUDIT_ACTION_DEFINITIONS = [
   ['certificate.delete', '删除证书'],
   ['event.export', '导出攻击事件'],
   ['audit.export', '导出审计日志'],
+  ['syslog.configure', '配置日志外发'],
+  ['syslog.reset', '恢复日志外发默认配置'],
 ] as const;
 
 const AUDIT_ACTION_LABELS: Record<string, string> = Object.fromEntries(
@@ -60,6 +62,7 @@ const AUDIT_ACTION_RESOURCES: Record<string, string> = {
   auth: '管理员',
   event: '攻击事件',
   audit: '审计日志',
+  syslog: '日志外发',
   system: '系统',
   api: '管理操作',
 };
@@ -108,6 +111,7 @@ const AUDIT_RESOURCE_DEFINITIONS = [
   ['session', '会话'],
   ['event', '攻击事件'],
   ['audit', '审计日志'],
+  ['syslog', '日志外发'],
   ['system', '系统'],
   ['api', '管理操作'],
 ] as const;
@@ -176,6 +180,13 @@ const AUDIT_DETAIL_LABELS: Record<string, string> = {
   window_seconds: '统计窗口（秒）',
   tiers_seconds: '分档时长',
   event_id: '事件 ID',
+  transport: '传输方式',
+  sources_events: 'WAF 安全事件来源',
+  sources_audit: '审计日志来源',
+  sources_ops: '运维日志来源',
+  ops_min_level: '运维日志最小级别',
+  tls_configured: '已配置 TLS',
+  tls_insecure_skip_verify: '跳过 TLS 校验',
 };
 
 const AUDIT_DETAIL_TECHNICAL_KEYS = new Set([

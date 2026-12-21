@@ -23,6 +23,7 @@
 - **规则更新**：空规则目录可正常启动；通过 `WAF_RULE_FEED_URL`、公钥与可选 token 配置签名在线 feed，支持首次/定时/手动检查、Ed25519 验签、`sequence` 防回滚、失败保留旧规则、最近 5 个已应用版本的手动回滚，以及通过 `/api/v1/rule-catalog` 离线导入最小全量规则包或签名 feed 规则包；Web 控制台提供“规则更新”页面（`/rule-feed`）。
 - **订阅与许可**：基准 101 条规则及其更新永久免费；新规则按规则版本默认 30 天（可配置）订阅窗口到期后转免费；订阅失效不会删除已安装规则。所有规则采用 Apache-2.0，订阅只控制窗口期下载权限。
 - **可观测性**：本地事件库、按站点/日期归档、查询与导出、只读系统状态与漂移检查，以及回环诊断端口上的 `/__waf/status` 与 `/__waf/metrics`（Prometheus 文本）。
+- **日志外发**：WAF 安全事件、审计日志与运维日志（`wafd` 进程、入口脚本、NGINX 错误日志）可经 UDP/TCP/TLS 按 RFC 5424 + JSON 外发到远程 Syslog；三类来源独立开关，默认仅 WAF 安全事件开启；Web 控制台“日志外发”页（`/syslog`）支持配置、状态/队列统计、测试发送、保存并实时生效与恢复配置文件默认。
 - **单机运维**：Docker Compose host 网络单容器部署、持久化卷、SQLite、证书加密与主密钥管理、备份/恢复脚本。
 
 ## 快速开始
@@ -110,6 +111,14 @@ docker compose exec waf cat /var/lib/waf/initial-admin-password
 `WAF_COOKIE_SECURE` 默认 `true`，会话 Cookie 仅通过 HTTPS（或可信 HTTPS 反向代理）发送。仅在本机回环做明文 HTTP 调试时，才显式设置 `WAF_COOKIE_SECURE=false`；非回环监听搭配 `cookie_secure=false` 或关闭认证会被配置校验拒绝，除非显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭）。证书主密钥首次启动时自动生成到 `/etc/waf/cert-master.key`（`0400 waf:waf`），请单独、加密备份。
 
 审计日志默认保留 90 天、最多 200,000 行，后台定期清理并在清理或达到上限时输出告警日志；可通过 `WAF_AUDIT_RETENTION_DAYS` 与 `WAF_AUDIT_MAX_ROWS` 调整。事件库同样默认限制为 256 MiB / 200,000 行，写入前检查磁盘水位与配额，超限事件从事件库丢弃/驱逐并计数，详见 [deploy/README.md](deploy/README.md)。
+
+### 日志外发（Syslog）
+
+- 默认关闭（`WAF_SYSLOG_ENABLED=false`）；配置目标与协议后启用。**启用后默认只发送 WAF 安全事件**，审计日志与运维日志默认关闭，可分别开启。
+- 支持 `udp`、`tcp`、`tls`（TLS 1.2+）；TLS 默认校验服务端证书与主机名，支持自定义 CA 与可选 mTLS。`WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY=true`（默认 `false`）可显式跳过校验，仅允许 `transport=tls`，启用时界面与启动/应用日志明确告警。
+- 外发格式为 RFC 5424 syslog，`MSG` 为统一 JSON envelope（`waf_event` / `audit_event` / `ops_log`）；事件/审计/运维分来源有界队列，队列满或目标故障只计数与限频告警，不影响 WAF 判定、本地事件/审计入库或查询。
+- Web 控制台系统区“日志外发”页面（`/syslog`）提供连接/TLS/来源/高级设置、运行状态与各来源统计、测试发送、保存并应用与“恢复配置文件默认”。UI 覆盖保存于 `control.db`，在容器重启时优先于 `WAF_SYSLOG_*`/`waf.yaml` 基线；`DELETE /api/v1/syslog` 恢复基线。
+- API：`GET/PUT/DELETE /api/v1/syslog`、`POST /api/v1/syslog/test`；系统状态接口新增 `syslog` 摘要。完整环境变量、Compose 示例、TLS 文件挂载与排障见 [deploy/README.md](deploy/README.md)。
 
 ### 规则源与离线导入
 

@@ -100,6 +100,7 @@ func TestUsageTextReflectsCurrentSubcommands(t *testing.T) {
 		"wafd control --config <path> [--ui-dir <path>]",
 		"wafd deployer",
 		"wafd logd",
+		"wafd log-send",
 		"wafd validate",
 		"wafd pack --policy <json> --out <pack> [--rules <json>]",
 		"waf-eval",

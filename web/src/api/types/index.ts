@@ -8,3 +8,4 @@ export * from './events';
 export * from './bans';
 export * from './blockPage';
 export * from './ruleFeed';
+export * from './syslog';
