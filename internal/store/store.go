@@ -80,6 +80,22 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := migrate(ctx, db); err != nil {
 		return closeOnError(fmt.Errorf("migrate control database: %w", err))
 	}
+	if !isMemoryPath(path) {
+		// A previous process crash may have left in-flight login attempt
+		// reservations behind. The control database has a single writer, so
+		// clearing them at startup is safe and prevents permanent lockout.
+		if _, err := db.ExecContext(ctx,
+			"UPDATE login_rate_limits SET pending_attempts = 0 WHERE pending_attempts <> 0",
+		); err != nil {
+			return closeOnError(fmt.Errorf("reset pending login attempts: %w", err))
+		}
+		// Control database files contain session hashes, encrypted secrets,
+		// audit history, and runtime state. Tighten the main file mode on
+		// startup for existing volumes as well as fresh databases.
+		if err := os.Chmod(path, 0o600); err != nil {
+			return closeOnError(fmt.Errorf("tighten control database permissions: %w", err))
+		}
+	}
 
 	return &Store{db: db}, nil
 }

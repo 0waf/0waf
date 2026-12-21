@@ -107,26 +107,26 @@ curl -fsS http://127.0.0.1:18080/__waf/status
 
 ```text
 wafd logd (waf)
-  -> nginx (master root，workers www-data，www-data 属于 waf 组)
+  -> nginx (master root，workers www-data，仅附加组 waf-events)
   -> wafd deployer (root，主组 waf)
   -> wafd control (waf)
 ```
 
 本地 socket：
 
-- `/run/waf/events.sock`：`waf:waf 0660`；
-- `/run/waf/deployer.sock`：`root:waf 0660`；
-- `/run/waf/ban.sock`：`0660`，封禁管理热更新使用。
+- `/run/waf-events/events.sock`：`waf:waf-events 0660`，父目录 `waf:waf-events 2750`，NGINX worker 可写事件但不可替换 socket；
+- `/run/waf/deployer.sock`：`root:waf 0660`，父目录 `/run/waf` 为 `root:waf 0750`，仅 root 与 `waf` 可访问；
+- `/run/waf-ban/ban.sock`：`www-data:waf 0660`，父目录 `www-data:waf 2750`，封禁管理热更新使用。
 
-固定账户为 `waf`（999:999）与 `www-data`（33:33）。NGINX worker 不以 root 运行。任一子进程异常退出会使入口以非零状态结束容器，由 `restart: unless-stopped` 重启；`SIGTERM`/`SIGINT` 优雅停止子进程。
+固定账户为 `waf`（999:999）与 `www-data`（33:33），另有专用组 `waf-events`。`www-data` 不属于控制面组 `waf`，仅加入 `waf-events` 以写入事件 socket。NGINX worker 不以 root 运行。任一子进程异常退出会使入口以非零状态结束容器，由 `restart: unless-stopped` 重启；`SIGTERM`/`SIGINT` 优雅停止子进程。
 
 ### 3.2 每次启动的行为
 
 1. 修复持久卷目录所有权与权限；
-2. 根据环境变量与默认值生成 `/etc/waf/waf.yaml`（`root:waf 0640`），并执行 `wafd validate`；手工修改会在重启时被覆盖；
-3. 若 `/var/lib/waf/admin-password.phc` 不存在，则使用 `WAFD_ADMIN_PASSWORD` 或生成 32 字节随机密码，写入哈希文件与一次性明文文件 `/var/lib/waf/initial-admin-password`（均 `0600 waf:waf`）；
+2. 根据环境变量与默认值生成 `/etc/waf/waf.yaml`（`root:waf 0440`），并执行 `wafd validate`；手工修改会在重启时被覆盖；
+3. 若 `/var/lib/waf/admin-password.phc` 不存在，则使用 `WAFD_ADMIN_PASSWORD` 或生成 32 字节随机密码，写入哈希文件与一次性明文文件 `/var/lib/waf/initial-admin-password`（均 `root:root 0600`）；首次成功登录后由控制面自动删除明文文件；
 4. 若 `/etc/waf/cert-master.key` 不存在，则生成 32 字节主密钥（`waf:waf 0400`）；
-5. 若 `/etc/waf/nginx/active.conf` 不存在，生成引导 Pack v2、包含回环诊断 server 的 `active.conf` 与 `nginx.conf`，并执行 `nginx -t`；
+5. 若 `/etc/waf/nginx/active.conf` 不存在，生成引导 Pack v2、包含回环诊断 server 的 `active.conf`，重新生成 `nginx.conf`（临时目录位于 `/run/waf-nginx`），并执行 `nginx -t`；持久卷中的旧版 `active.conf` 会迁移已知的旧 socket 路径；
 6. 启动 `logd`、NGINX、`deployer`、`control` 并等待就绪；
 7. 规则目录为空时正常启动并提示“未加载漏洞规则”；已配置 `WAF_RULE_FEED_URL` 且提供了可用公钥时，`wafd control` 自动尝试一次在线 feed（失败或未配置公钥时保持空规则并记录状态，不会跳过验签）。
 
@@ -206,9 +206,15 @@ services:
 
 权限基线：
 
-- `/etc/waf`：`root:waf 0750`；配置与 Pack `0640`；证书私钥 `0600`；
-- `/var/lib/waf`、`/var/log/waf`：`waf:waf 0750`；`/run/waf`：`waf:waf 0770`；
-- NGINX master 以 root 读取 artifacts 中的拦截页面；worker 以 `www-data`（附加组 `waf`）只读配置/Pack/证书/GeoIP；
+- `/etc/waf`：`root:waf 0750`；`waf.yaml` `root:waf 0440`；其余配置与 Pack `0640`；证书私钥 `0600`；
+- `/var/lib/waf`、`/var/log/waf`：`waf:waf 0750`；`control.db`、`events.db`（含 WAL/SHM）与 `ban-state.bin` 为 `0600 waf:waf`；`admin-password.phc` 与尚未删除的 `initial-admin-password` 为 `root:root 0600`；
+- `/run/waf`：`root:waf 0750`；`deployer.sock` `root:waf 0660`；`deployer.secret` 与 `nginx-master.pid` 为 `root:waf 0640`；`control-health-url` 为 `root:waf 0440`；
+- `/run/waf-events`：`waf:waf-events 2750`；`events.sock` `waf:waf-events 0660`；
+- `/run/waf-ban`：`www-data:waf 2750`；`ban.sock` `www-data:waf 0660`；
+- `/run/waf-nginx`：`root:www-data 0710`；其下 `client_body_temp`、`proxy_temp`、`fastcgi_temp`、`uwsgi_temp`、`scgi_temp` 为 `www-data:www-data 0700`；
+- NGINX master 以 root 读取配置、Pack、证书、GeoIP、拦截页面与 ban 状态快照；worker `www-data` 不具有 `waf` 组权限，无法读取 `/etc/waf`、`/var/lib/waf`、初始密码或访问 `/run/waf` 下的部署器 socket 与认证密钥，只能访问事件 socket 和自身临时目录；
+- 部署器服务端通过 `SO_PEERCRED` 按 `allowed_uids`/`allowed_gids` 限制调用方，控制面客户端校验服务端 UID 与响应的 HMAC-SHA256 认证（`deployer.auth_secret_file`，容器入口每次启动生成 `/run/waf/deployer.secret`）；
+- 封禁管理客户端校验 `SO_PEERCRED` UID 与 socket 属主，并验证 ban 服务端进程是 `nginx.ban_master_pid_file`（容器为 `/run/waf/nginx-master.pid`）所记录 NGINX master 的直接子进程；
 - `/etc/waf/cert-master.key` 为 `waf:waf 0400`，必须与普通备份分开保存；
 - 入口脚本每次启动修正卷权限；
 - 不要手工编辑正在使用的 `/etc/waf/nginx/active.conf` 或 `/etc/waf/waf.yaml`；所有站点变更都通过控制台/API 完成。
@@ -225,8 +231,8 @@ docker compose exec waf cat /var/lib/waf/initial-admin-password
 
 - 若设置了 `WAFD_ADMIN_PASSWORD`，初始密码为该值；
 - 未设置时生成随机密码；
-- 初始明文仅写入 `/var/lib/waf/initial-admin-password`（`0600 waf:waf`），不打印到日志；
-- 修改密码后，建议删除或保护该一次性文件，并确认哈希文件权限为 `0600 waf:waf`。
+- 初始明文仅写入 `/var/lib/waf/initial-admin-password`（`root:root 0600`），不打印到日志；只有 root/运维可读，NGINX worker 与控制面进程均不可读；
+- 首次成功登录后控制面自动删除该一次性明文文件，重启不会重新生成；如密码丢失，可在停止服务后删除 `/var/lib/waf/admin-password.phc` 并设置 `WAFD_ADMIN_PASSWORD` 重新初始化。
 
 ### 7.2 添加监听器与站点
 
@@ -459,8 +465,8 @@ wafd rotate-master-key --config /etc/waf/waf.yaml --new-master-key-file /path/to
 - 按 `Asia/Shanghai` 自然日计算当日第 N 次触发，取 `tiers_seconds` 对应档位，超过最高档保持最高档，次日重置；
 - `ban_scope=site`（默认）只封触发站点；`global` 封全部站点；
 - 白名单 `bypass_ban` 按站点跳过自动封禁判定/计数，不豁免手动封禁；手动封禁优先于白名单；
-- 封禁配置与手动规则通过 `/run/waf/ban.sock` 热更新共享内存，不触发 NGINX reload；
-- 自动运行态约每 1 秒持久化到 `control.db` 与 `/run/waf/ban-state.bin`；保存站点/reload 前与正常关闭时主动刷盘；非正常崩溃最多可能丢失最近约 1 秒自动触发；
+- 封禁配置与手动规则通过 `/run/waf-ban/ban.sock` 热更新共享内存，不触发 NGINX reload；
+- 自动运行态约每 1 秒持久化到 `control.db` 与 `/var/lib/waf/ban-state.bin`；保存站点/reload 前与正常关闭时主动刷盘；非正常崩溃最多可能丢失最近约 1 秒自动触发；
 - 自动封禁表满时 fail-open（递增 `waf_ban_zone_full_total`），不会按站点 `fail_mode=closed` 阻断整站；可增大 `ban_zone_size`；
 - 相关接口：`GET/POST /api/v1/bans`、`GET/PATCH/DELETE /api/v1/bans/{id}`、`GET /api/v1/bans/active`、`POST /api/v1/bans/active/unban`、`GET/PUT /api/v1/ban-policy`。
 
@@ -468,7 +474,7 @@ wafd rotate-master-key --config /etc/waf/waf.yaml --new-master-key-file /path/to
 
 ### 13.1 事件
 
-- NGINX worker 向 `/run/waf/events.sock` 发送非阻塞、有界 schema v1 JSON 事件；
+- NGINX worker 向 `/run/waf-events/events.sock` 发送非阻塞、有界 schema v1 JSON 事件；
 - `wafd logd` 校验、脱敏并写入 `/var/lib/waf/events.db`（WAL）与 `/var/log/waf/events` 下按站点/UTC 日期划分的 `JSONL.zstd` 归档；
 - 默认：事件库保留 30 天、归档保留 180 天、磁盘水位 90%；达到水位后跳过新归档并计数；
 - 事件失败不改变请求判定；
@@ -507,7 +513,7 @@ docker cp "$cid:/var/log/waf" ./waf-log-backup
 docker compose start
 ```
 
-备份包含数据库、证书、`cert-master.key`、管理员密码哈希与初始密码文件，必须按敏感数据保护，并将主密钥单独加密保存。
+备份包含数据库、证书、`cert-master.key`、管理员密码哈希与（首次登录前仍存在的）初始密码文件，必须按敏感数据保护，并将主密钥单独加密保存。
 
 使用仓库脚本可以生成带清单与完整性校验的分阶段备份：
 
@@ -620,8 +626,8 @@ python3 scripts/e2e-geoip.py --require
 | 所有站点请求 403 | 检查站点模式、`block_level`、白名单/例外、Host/监听器绑定、规则与手动封禁 |
 | 规则为空或未自动更新 | 查看 `GET /api/v1/rule-feed` 的 `configured`/`public_key_configured`/`interval`/`last_error`；确认 `WAF_RULE_FEED_URL` 与公钥已配置、周期未设为 `off`，并检查网络/TLS/签名/`sequence` 校验日志；必要时运行手动检查或导入 `/api/v1/rule-catalog` 规则包 |
 | 订阅过期/更新失败 | 已安装规则应继续生效；检查 `GET /api/v1/rule-feed` 的 `has_token`/`token_available`/`token_error`/`subscription_hint`、token 是否有效及主密钥是否匹配；确认未删除已安装规则 |
-| 事件缺失 | 检查 `/run/waf/events.sock` 权限、`logd` 日志、磁盘空间与 `logd.disk_watermark_percent`；事件丢失不改变判定 |
-| 封禁不生效 | 确认 `waf_ban_zone` 已配置、`/run/waf/ban.sock` 权限 `0660`、控制面 sync 无错误；自动封禁需启用且站点为 `enforce`，触发请求来自 common/vuln 实际阻断（CC 不计入） |
+| 事件缺失 | 检查 `/run/waf-events/events.sock` 权限（`waf:waf-events 0660`）、`www-data` 是否在 `waf-events` 组、`logd` 日志、磁盘空间与 `logd.disk_watermark_percent`；事件丢失不改变判定 |
+| 封禁不生效 | 确认 `waf_ban_zone` 已配置、`/run/waf-ban/ban.sock` 权限 `0660`、`nginx.ban_master_pid_file` 与控制面 sync 无错误；自动封禁需启用且站点为 `enforce`，触发请求来自 common/vuln 实际阻断（CC 不计入） |
 | 封禁表满/状态短暂丢失 | 查看 `ban_zone_full_total` 与 `waf_ban_zone_full_total`，适当增大 `ban_zone_size`；非常规崩溃可能丢失最近约 1 秒自动触发 |
 | GeoIP 全部 `unknown` 或禁用 | 确认 `WAF_GEOIP_DB` 未设为 `off`；覆盖时检查绝对路径、只读挂载与 `/__waf/status` 的 `geoip_loaded` |
 | 数据库/备份恢复失败 | 确认目标为空或显式 `--allow-overwrite`、服务已停止、manifest 与文件哈希匹配、artifacts 已包含在备份中 |

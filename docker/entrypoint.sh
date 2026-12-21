@@ -6,7 +6,7 @@
 # restart policy can restart it; SIGTERM/SIGINT stops children gracefully.
 
 set -euo pipefail
-umask 027
+umask 077
 
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH
@@ -18,6 +18,8 @@ readonly NGINX_CONF="/etc/waf/nginx/nginx.conf"
 readonly ACTIVE_CONF="/etc/waf/nginx/active.conf"
 readonly NGINX_ERROR_LOG="/etc/waf/nginx/error.log"
 readonly NGINX_PID_FILE="/etc/waf/nginx/nginx.pid"
+readonly NGINX_TEMP_DIR="/run/waf-nginx"
+readonly NGINX_MASTER_PID_FILE="/run/waf/nginx-master.pid"
 readonly NGINX_BIN="/usr/local/sbin/nginx"
 readonly NGINX_MODULE="/usr/local/nginx/modules/ngx_http_waf_module.so"
 readonly WAFD_BIN="/usr/local/bin/wafd"
@@ -25,10 +27,18 @@ readonly WAF_EVAL_BIN="/usr/local/bin/waf-eval"
 readonly WEB_DIR="/usr/share/waf/web"
 readonly ADMIN_HASH_FILE="/var/lib/waf/admin-password.phc"
 readonly INITIAL_PASSWORD_FILE="/var/lib/waf/initial-admin-password"
+readonly CONTROL_DB_FILE="/var/lib/waf/control.db"
+readonly EVENTS_DB_FILE="/var/lib/waf/events.db"
+readonly BAN_STATE_FILE="/var/lib/waf/ban-state.bin"
 readonly MASTER_KEY_FILE="/etc/waf/cert-master.key"
 readonly BOOTSTRAP_PACK="/var/lib/waf/artifacts/packs/bootstrap.pack"
-readonly EVENTS_SOCKET="/run/waf/events.sock"
+readonly RUNTIME_DIR="/run/waf"
+readonly EVENTS_DIR="/run/waf-events"
+readonly EVENTS_SOCKET="/run/waf-events/events.sock"
+readonly BAN_DIR="/run/waf-ban"
+readonly BAN_SOCKET="/run/waf-ban/ban.sock"
 readonly DEPLOYER_SOCKET="/run/waf/deployer.sock"
+readonly DEPLOYER_SECRET_FILE="/run/waf/deployer.secret"
 readonly CONTROL_HEALTH_FILE="/run/waf/control-health-url"
 readonly DEFAULT_GEOIP_DB="/etc/waf/geoip/ip-country.mmdb"
 
@@ -38,6 +48,7 @@ deployer_pid=""
 control_pid=""
 tail_pid=""
 waf_uid=""
+www_data_uid=""
 control_listen=""
 status_port="18080"
 nginx_status_url=""
@@ -74,6 +85,9 @@ ensure_dir() {
     local path="$1"
     local owner="$2"
     local mode="$3"
+    if [ -L "$path" ]; then
+        die "runtime directory must not be a symbolic link: $path"
+    fi
     mkdir -p -- "$path"
     chown -- "$owner" "$path"
     chmod -- "$mode" "$path"
@@ -168,15 +182,15 @@ main() {
     if ! id www-data >/dev/null 2>&1; then
         die "www-data user is missing from the image"
     fi
-    if ! id -nG www-data | tr ' ' '\n' | grep -qx 'waf'; then
-        log "adding www-data to group waf"
-        usermod -aG waf www-data
-    fi
+    www_data_uid="$(id -u www-data)"
+    ensure_worker_group_isolation
     if [ ! -x "$WAF_EVAL_BIN" ] || ! "$WAF_EVAL_BIN" --help >/dev/null 2>&1; then
         die "waf-eval is missing, not executable, or cannot start: $WAF_EVAL_BIN"
     fi
 
     prepare_runtime_dirs
+    tighten_sensitive_files
+    ensure_deployer_secret
     ensure_admin_credentials
     ensure_master_key
     write_config
@@ -188,6 +202,28 @@ main() {
 
     log "all services ready (logd -> nginx -> deployer -> control)"
     supervise
+}
+
+ensure_worker_group_isolation() {
+    if ! getent group waf-events >/dev/null 2>&1; then
+        die "waf-events group is missing from the image"
+    fi
+    if id -nG www-data | tr ' ' '\n' | grep -qx 'waf'; then
+        log "removing legacy www-data membership in control-plane group waf"
+        gpasswd -d www-data waf >/dev/null 2>&1 ||
+            die "failed to remove www-data from group waf"
+    fi
+    if id -nG www-data | tr ' ' '\n' | grep -qx 'waf'; then
+        die "www-data remains in group waf; refusing to start with control-plane access"
+    fi
+    if ! id -nG www-data | tr ' ' '\n' | grep -qx 'waf-events'; then
+        log "adding www-data to group waf-events"
+        usermod -aG waf-events www-data ||
+            die "failed to add www-data to group waf-events"
+    fi
+    if ! id -nG www-data | tr ' ' '\n' | grep -qx 'waf-events'; then
+        die "www-data is missing from group waf-events; event socket would be unreachable"
+    fi
 }
 
 prepare_runtime_dirs() {
@@ -208,12 +244,15 @@ prepare_runtime_dirs() {
         "/var/lib/waf/backups|waf:waf|0750"
         "/var/log/waf|waf:waf|0750"
         "/var/log/waf/events|waf:waf|0750"
-        "/run/waf|waf:waf|0770"
-        "$NGINX_DIR/client_body_temp|root:www-data|0770"
-        "$NGINX_DIR/proxy_temp|root:www-data|0770"
-        "$NGINX_DIR/fastcgi_temp|root:www-data|0770"
-        "$NGINX_DIR/uwsgi_temp|root:www-data|0770"
-        "$NGINX_DIR/scgi_temp|root:www-data|0770"
+        "$RUNTIME_DIR|root:waf|0750"
+        "$EVENTS_DIR|waf:waf-events|2750"
+        "$BAN_DIR|www-data:waf|2750"
+        "$NGINX_TEMP_DIR|root:www-data|0710"
+        "$NGINX_TEMP_DIR/client_body_temp|www-data:www-data|0700"
+        "$NGINX_TEMP_DIR/proxy_temp|www-data:www-data|0700"
+        "$NGINX_TEMP_DIR/fastcgi_temp|www-data:www-data|0700"
+        "$NGINX_TEMP_DIR/uwsgi_temp|www-data:www-data|0700"
+        "$NGINX_TEMP_DIR/scgi_temp|www-data:www-data|0700"
     )
     local spec path owner mode
 
@@ -231,9 +270,60 @@ prepare_runtime_dirs() {
     rm -f -- "$NGINX_PID_FILE"
 }
 
+tighten_sensitive_files() {
+    local -a file_specs=(
+        "$ADMIN_HASH_FILE|root:root|0600"
+        "$INITIAL_PASSWORD_FILE|root:root|0600"
+        "$CONTROL_DB_FILE|waf:waf|0600"
+        "${CONTROL_DB_FILE}-wal|waf:waf|0600"
+        "${CONTROL_DB_FILE}-shm|waf:waf|0600"
+        "${CONTROL_DB_FILE}-journal|waf:waf|0600"
+        "$EVENTS_DB_FILE|waf:waf|0600"
+        "${EVENTS_DB_FILE}-wal|waf:waf|0600"
+        "${EVENTS_DB_FILE}-shm|waf:waf|0600"
+        "${EVENTS_DB_FILE}-journal|waf:waf|0600"
+        "$BAN_STATE_FILE|waf:waf|0600"
+    )
+    local spec path owner mode
+
+    for spec in "${file_specs[@]}"; do
+        IFS="|" read -r path owner mode <<< "$spec"
+        [ -e "$path" ] || [ -L "$path" ] || continue
+        if [ -L "$path" ]; then
+            die "sensitive path must not be a symbolic link: $path"
+        fi
+        if [ ! -f "$path" ]; then
+            die "sensitive path must be a regular file: $path"
+        fi
+        chown -- "$owner" "$path" ||
+            die "failed to set owner on sensitive file: $path"
+        chmod -- "$mode" "$path" ||
+            die "failed to set mode on sensitive file: $path"
+    done
+}
+
+ensure_deployer_secret() {
+    local secret
+    secret="$(generate_random_hex 32)"
+    if [ "${#secret}" -ne 64 ]; then
+        die "failed to generate a 32-byte deployer authentication secret"
+    fi
+
+    local secret_tmp
+    secret_tmp="$(mktemp "$RUNTIME_DIR/.deployer-secret.XXXXXX")"
+    tmp_files+=("$secret_tmp")
+    printf '%s\n' "$secret" > "$secret_tmp"
+    unset secret
+    chown root:waf "$secret_tmp"
+    chmod 0640 "$secret_tmp"
+    mv -f -- "$secret_tmp" "$DEPLOYER_SECRET_FILE"
+    chown root:waf "$DEPLOYER_SECRET_FILE"
+    chmod 0640 "$DEPLOYER_SECRET_FILE"
+}
+
 ensure_admin_credentials() {
     if [ -s "$ADMIN_HASH_FILE" ]; then
-        chown waf:waf "$ADMIN_HASH_FILE"
+        chown root:root "$ADMIN_HASH_FILE"
         chmod 0600 "$ADMIN_HASH_FILE"
         log "admin credentials: reusing persisted password hash"
         return 0
@@ -257,20 +347,20 @@ ensure_admin_credentials() {
         "\$argon2id\$"*) ;;
         *) die "wafd hash-password returned an invalid Argon2id PHC string" ;;
     esac
-    chown waf:waf "$hash_tmp"
+    chown root:root "$hash_tmp"
     chmod 0600 "$hash_tmp"
 
     local password_tmp
     password_tmp="$(mktemp /var/lib/waf/.initial-admin-password.XXXXXX)"
     tmp_files+=("$password_tmp")
     printf '%s\n' "$password" > "$password_tmp"
-    chown waf:waf "$password_tmp"
+    chown root:root "$password_tmp"
     chmod 0600 "$password_tmp"
     unset password
 
     mv -f -- "$hash_tmp" "$ADMIN_HASH_FILE"
     mv -f -- "$password_tmp" "$INITIAL_PASSWORD_FILE"
-    chown waf:waf "$ADMIN_HASH_FILE" "$INITIAL_PASSWORD_FILE"
+    chown root:root "$ADMIN_HASH_FILE" "$INITIAL_PASSWORD_FILE"
     chmod 0600 "$ADMIN_HASH_FILE" "$INITIAL_PASSWORD_FILE"
 
     log "first-run: created admin user 'admin' (password hash persisted at $ADMIN_HASH_FILE)"
@@ -279,7 +369,7 @@ ensure_admin_credentials() {
     else
         log "first-run: initial password was taken from WAFD_ADMIN_PASSWORD"
     fi
-    log "first-run: read the initial password inside the container with: docker compose exec waf cat $INITIAL_PASSWORD_FILE"
+    log "first-run: read the initial password inside the container with: docker compose exec waf cat $INITIAL_PASSWORD_FILE (removed after the first successful login)"
 }
 
 ensure_master_key() {
@@ -328,6 +418,7 @@ render_waf_yaml() {
     printf '    enabled: true\n'
     printf "    password_hash: '%s'\n" "$password_hash"
     printf '    cookie_secure: %s\n' "$cookie_secure"
+    printf '    initial_password_file: %s\n' "$INITIAL_PASSWORD_FILE"
     printf '  certificates:\n'
     printf '    master_key_file: %s\n' "$MASTER_KEY_FILE"
     printf '    materialize_dir: /var/lib/waf/artifacts/certs\n'
@@ -335,9 +426,14 @@ render_waf_yaml() {
     printf '  status_url: "%s"\n' "$nginx_status_url"
     printf '  nginx_module: %s\n' "$NGINX_MODULE"
     printf '  nginx_status_url: "%s"\n' "$nginx_status_url"
+    printf '  nginx_temp_root: %s\n' "$NGINX_TEMP_DIR"
     printf '  allowed_uids:\n'
     printf '    - %s\n' "$waf_uid"
+    printf '  allowed_server_uids:\n'
+    printf '    - 0\n'
+    printf '  auth_secret_file: %s\n' "$DEPLOYER_SECRET_FILE"
     printf 'logd:\n'
+    printf '  socket: %s\n' "$EVENTS_SOCKET"
     printf '  request_samples: %s\n' "$request_samples"
     printf 'nginx:\n'
     printf '  event_socket: %s\n' "$EVENTS_SOCKET"
@@ -345,8 +441,10 @@ render_waf_yaml() {
     printf '  cc_zone_size: 16m\n'
     printf '  ban_zone_name: waf_ban\n'
     printf '  ban_zone_size: 16m\n'
-    printf '  ban_socket: /run/waf/ban.sock\n'
-    printf '  ban_state: /run/waf/ban-state.bin\n'
+    printf '  ban_socket: %s\n' "$BAN_SOCKET"
+    printf '  ban_state: %s\n' "$BAN_STATE_FILE"
+    printf '  ban_server_uid: %s\n' "$www_data_uid"
+    printf '  ban_master_pid_file: %s\n' "$NGINX_MASTER_PID_FILE"
     printf '  ban_event_interval_seconds: 60\n'
     printf '  geoip_db: "%s"\n' "$geoip_db"
     printf '  status_listen: "127.0.0.1:%s"\n' "$status_port"
@@ -454,15 +552,15 @@ write_config() {
         "${trusted_proxies[@]}" > "$yaml_tmp"
 
     chown root:waf "$yaml_tmp"
-    chmod 0640 "$yaml_tmp"
+    chmod 0440 "$yaml_tmp"
     mv -f -- "$yaml_tmp" "$CONFIG_FILE"
     chown root:waf "$CONFIG_FILE"
-    chmod 0640 "$CONFIG_FILE"
+    chmod 0440 "$CONFIG_FILE"
 
     printf '%s\n' "$(control_health_url "$control_listen")" \
         > "$CONTROL_HEALTH_FILE"
     chown root:waf "$CONTROL_HEALTH_FILE"
-    chmod 0640 "$CONTROL_HEALTH_FILE"
+    chmod 0440 "$CONTROL_HEALTH_FILE"
 
     local validate_output
     if ! validate_output="$("$WAFD_BIN" validate --config "$CONFIG_FILE" 2>&1)"; then
@@ -513,6 +611,26 @@ JSON
     log "bootstrap: generated Pack v2 at $BOOTSTRAP_PACK"
 }
 
+migrate_legacy_active_conf() {
+    [ -f "$ACTIVE_CONF" ] || return 0
+    local active_tmp
+    active_tmp="$(mktemp "$NGINX_DIR/.active.conf.migrate.XXXXXX")"
+    tmp_files+=("$active_tmp")
+    sed \
+        -e 's#waf_event_socket /run/waf/events\.sock;#waf_event_socket /run/waf-events/events.sock;#' \
+        -e 's#waf_ban_sock /run/waf/ban\.sock;#waf_ban_sock /run/waf-ban/ban.sock;#' \
+        -e 's#waf_ban_state /run/waf/ban-state\.bin;#waf_ban_state /var/lib/waf/ban-state.bin;#' \
+        "$ACTIVE_CONF" > "$active_tmp"
+    if ! cmp -s "$ACTIVE_CONF" "$active_tmp"; then
+        chown root:waf "$active_tmp"
+        chmod 0640 "$active_tmp"
+        mv -f -- "$active_tmp" "$ACTIVE_CONF"
+        log "migrated legacy socket paths in $ACTIVE_CONF"
+    else
+        rm -f -- "$active_tmp"
+    fi
+}
+
 bootstrap_nginx() {
     if [ ! -f "$ACTIVE_CONF" ]; then
         write_bootstrap_pack
@@ -523,8 +641,8 @@ bootstrap_nginx() {
     waf_pack $BOOTSTRAP_PACK;
     waf_metrics_zone waf_metrics 1m;
     waf_ban_zone waf_ban 16m;
-    waf_ban_sock /run/waf/ban.sock;
-    waf_ban_state /run/waf/ban-state.bin;
+    waf_ban_sock $BAN_SOCKET;
+    waf_ban_state $BAN_STATE_FILE;
     waf_ban_event_interval 60;
     server {
         listen 127.0.0.1:${status_port};
@@ -550,14 +668,14 @@ EOF
         mv -f -- "$active_tmp" "$ACTIVE_CONF"
         log "bootstrap: created $ACTIVE_CONF with loopback diagnostics on 127.0.0.1:${status_port}"
     else
+        migrate_legacy_active_conf
         log "nginx: reusing persisted $ACTIVE_CONF"
     fi
 
-    if [ ! -f "$NGINX_CONF" ]; then
-        local wrapper_tmp
-        wrapper_tmp="$(mktemp "$NGINX_DIR/.nginx.conf.XXXXXX")"
-        tmp_files+=("$wrapper_tmp")
-        cat > "$wrapper_tmp" <<EOF
+    local wrapper_tmp
+    wrapper_tmp="$(mktemp "$NGINX_DIR/.nginx.conf.XXXXXX")"
+    tmp_files+=("$wrapper_tmp")
+    cat > "$wrapper_tmp" <<EOF
 load_module "$NGINX_MODULE";
 worker_processes 1;
 pid "$NGINX_PID_FILE";
@@ -567,11 +685,11 @@ events {
 }
 
 http {
-    client_body_temp_path "$NGINX_DIR/client_body_temp";
-    proxy_temp_path "$NGINX_DIR/proxy_temp";
-    fastcgi_temp_path "$NGINX_DIR/fastcgi_temp";
-    uwsgi_temp_path "$NGINX_DIR/uwsgi_temp";
-    scgi_temp_path "$NGINX_DIR/scgi_temp";
+    client_body_temp_path "$NGINX_TEMP_DIR/client_body_temp";
+    proxy_temp_path "$NGINX_TEMP_DIR/proxy_temp";
+    fastcgi_temp_path "$NGINX_TEMP_DIR/fastcgi_temp";
+    uwsgi_temp_path "$NGINX_TEMP_DIR/uwsgi_temp";
+    scgi_temp_path "$NGINX_TEMP_DIR/scgi_temp";
     client_body_buffer_size 1m;
     access_log off;
     waf_config_file "$ACTIVE_CONF";
@@ -580,13 +698,10 @@ http {
     include "$NGINX_DIR/sites/*.conf";
 }
 EOF
-        chown root:waf "$wrapper_tmp"
-        chmod 0640 "$wrapper_tmp"
-        mv -f -- "$wrapper_tmp" "$NGINX_CONF"
-        log "bootstrap: created $NGINX_CONF"
-    else
-        log "nginx: reusing persisted $NGINX_CONF"
-    fi
+    chown root:waf "$wrapper_tmp"
+    chmod 0640 "$wrapper_tmp"
+    mv -f -- "$wrapper_tmp" "$NGINX_CONF"
+    log "nginx: wrote generated $NGINX_CONF"
 
     chown root:waf "$ACTIVE_CONF" "$NGINX_CONF"
     chmod 0640 "$ACTIVE_CONF" "$NGINX_CONF"
@@ -690,9 +805,18 @@ start_nginx() {
     tail -n +1 -F -- "$NGINX_ERROR_LOG" >&2 &
     tail_pid=$!
 
-    log "starting nginx as root (workers run as www-data in group waf)"
+    log "starting nginx as root (workers run as www-data with only waf-events group access)"
     "$NGINX_BIN" -c "$NGINX_CONF" -p "$NGINX_DIR" -g 'daemon off;' &
     nginx_pid=$!
+    local pid_tmp
+    pid_tmp="$(mktemp "$RUNTIME_DIR/.nginx-master.pid.XXXXXX")"
+    tmp_files+=("$pid_tmp")
+    printf '%s\n' "$nginx_pid" > "$pid_tmp"
+    chown root:waf "$pid_tmp"
+    chmod 0640 "$pid_tmp"
+    mv -f -- "$pid_tmp" "$NGINX_MASTER_PID_FILE"
+    chown root:waf "$NGINX_MASTER_PID_FILE"
+    chmod 0640 "$NGINX_MASTER_PID_FILE"
     if ! wait_for_nginx "$nginx_status_url" "$nginx_pid"; then
         tail -n 50 "$NGINX_ERROR_LOG" >&2 2>/dev/null || true
         exit 1
@@ -701,7 +825,7 @@ start_nginx() {
 }
 
 start_deployer() {
-    log "starting wafd deployer as root (primary group waf)"
+    log "starting wafd deployer as root (primary group waf; response authentication enabled)"
     setpriv --reuid=0 --regid=waf --clear-groups \
         "$WAFD_BIN" deployer --config "$CONFIG_FILE" \
         --nginx-binary "$NGINX_BIN" &

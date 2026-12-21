@@ -85,6 +85,11 @@ type Response struct {
 	ObservedConfigSHA256 string `json:"observed_config_sha256,omitempty"`
 	ObservedPackID       string `json:"observed_pack_id,omitempty"`
 	RolledBack           bool   `json:"rolled_back,omitempty"`
+	// ServerAuth is an HMAC-SHA256 over the response fields using the
+	// per-boot deployer secret. It is required when the control plane has an
+	// auth secret configured and prevents a forged local socket from
+	// fabricating an active apply result.
+	ServerAuth string `json:"server_auth,omitempty"`
 }
 
 func (r Request) validate(roots RequestRoots) error {

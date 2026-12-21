@@ -122,19 +122,25 @@ type AuthConfig struct {
 	CookieSecure      bool   `yaml:"cookie_secure" json:"cookie_secure"`
 	MaxFailedAttempts int    `yaml:"max_failed_attempts" json:"max_failed_attempts"`
 	LockoutSeconds    int    `yaml:"lockout_seconds" json:"lockout_seconds"`
+	// InitialPasswordFile optionally names the one-time plaintext bootstrap
+	// password file removed after the first successful login (container mode).
+	InitialPasswordFile string `yaml:"initial_password_file" json:"initial_password_file"`
 }
 
 // DeployerConfig configures the local Unix-socket deployer skeleton.
 type DeployerConfig struct {
-	Socket          string   `yaml:"socket" json:"socket"`
-	ArtifactsRoot   string   `yaml:"artifacts_root" json:"artifacts_root"`
-	InstallRoot     string   `yaml:"install_root" json:"install_root"`
-	StatusURL       string   `yaml:"status_url" json:"status_url"`
-	NginxModule     string   `yaml:"nginx_module" json:"nginx_module"`
-	NginxStatusURL  string   `yaml:"nginx_status_url" json:"nginx_status_url"`
-	AllowedUIDs     []uint32 `yaml:"allowed_uids" json:"allowed_uids"`
-	AllowedGIDs     []uint32 `yaml:"allowed_gids" json:"allowed_gids"`
-	MaxRequestBytes int      `yaml:"max_request_bytes" json:"max_request_bytes"`
+	Socket            string   `yaml:"socket" json:"socket"`
+	ArtifactsRoot     string   `yaml:"artifacts_root" json:"artifacts_root"`
+	InstallRoot       string   `yaml:"install_root" json:"install_root"`
+	StatusURL         string   `yaml:"status_url" json:"status_url"`
+	NginxModule       string   `yaml:"nginx_module" json:"nginx_module"`
+	NginxStatusURL    string   `yaml:"nginx_status_url" json:"nginx_status_url"`
+	NginxTempRoot     string   `yaml:"nginx_temp_root" json:"nginx_temp_root"`
+	AllowedUIDs       []uint32 `yaml:"allowed_uids" json:"allowed_uids"`
+	AllowedGIDs       []uint32 `yaml:"allowed_gids" json:"allowed_gids"`
+	AllowedServerUIDs []uint32 `yaml:"allowed_server_uids" json:"allowed_server_uids"`
+	AuthSecretFile    string   `yaml:"auth_secret_file" json:"auth_secret_file"`
+	MaxRequestBytes   int      `yaml:"max_request_bytes" json:"max_request_bytes"`
 }
 
 // ResolveInstallRoot returns the configured deployer install root, or the
@@ -162,6 +168,8 @@ type NginxConfig struct {
 	GeoIPDB                 string   `yaml:"geoip_db" json:"geoip_db"`
 	TrustedProxies          []string `yaml:"trusted_proxies" json:"trusted_proxies"`
 	StatusListen            string   `yaml:"status_listen" json:"status_listen"`
+	BanServerUID            *uint32  `yaml:"ban_server_uid" json:"ban_server_uid"`
+	BanMasterPIDFile        string   `yaml:"ban_master_pid_file" json:"ban_master_pid_file"`
 }
 
 // Runtime converts the nginx section into renderer runtime settings.
@@ -190,6 +198,12 @@ func (n NginxConfig) Validate() error {
 	}
 	if err := nginxconf.ValidateDiagnosticsListen(n.StatusListen); err != nil {
 		return fmt.Errorf("nginx.%w", err)
+	}
+	if err := validateOptionalAbsoluteCleanPath(
+		"nginx.ban_master_pid_file",
+		n.BanMasterPIDFile,
+	); err != nil {
+		return err
 	}
 	return nil
 }
@@ -257,7 +271,7 @@ func Default() Config {
 			MaxRequestBytes: 64 << 10,
 		},
 		Logd: LogdConfig{
-			Socket:                "/run/waf/events.sock",
+			Socket:                "/run/waf-events/events.sock",
 			EventDatabase:         "/var/lib/waf/events.db",
 			ArchiveDir:            "/var/log/waf/events",
 			QueueCapacity:         defaultLogdQueueCapacity,
@@ -377,6 +391,18 @@ func (c DeployerConfig) validate() error {
 		}
 	}
 	if err := validateOptionalNginxModulePath(c.NginxModule); err != nil {
+		return err
+	}
+	if err := validateOptionalAbsoluteCleanPath(
+		"deployer.nginx_temp_root",
+		c.NginxTempRoot,
+	); err != nil {
+		return err
+	}
+	if err := validateOptionalAbsoluteCleanPath(
+		"deployer.auth_secret_file",
+		c.AuthSecretFile,
+	); err != nil {
 		return err
 	}
 	if c.NginxStatusURL != "" {
@@ -555,6 +581,12 @@ func validateOptionalRootPath(field, value string, maxBytes int) error {
 // WAFD_ADMIN_PASSWORD bootstrap value.
 func (a AuthConfig) Validate() error {
 	if err := validateAdminUsername(a.AdminUsername); err != nil {
+		return err
+	}
+	if err := validateOptionalAbsoluteCleanPath(
+		"control.auth.initial_password_file",
+		a.InitialPasswordFile,
+	); err != nil {
 		return err
 	}
 	if a.SessionTTLSeconds < minSessionTTLSeconds || a.SessionTTLSeconds > maxSessionTTLSeconds {

@@ -347,6 +347,14 @@ var migrations = []migration{
 				END`,
 		}, applyRecordsCreateStatements()...),
 	},
+	{
+		version: 2,
+		statements: []string{
+			`ALTER TABLE login_rate_limits
+				ADD COLUMN pending_attempts INTEGER NOT NULL DEFAULT 0
+				CHECK (pending_attempts >= 0)`,
+		},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

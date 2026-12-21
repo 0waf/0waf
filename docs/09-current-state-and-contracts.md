@@ -30,7 +30,7 @@
 ### 2.1 当前快照已具备
 
 - **控制面**：监听器、完整站点配置、不可变版本/整站回滚、上游池、HTTP/HTTPS 回源、PEM 证书导入/加密存储/轮换/重新物化、全局默认策略、全局自定义规则与 `waf-eval` 校验、全局/站点拦截页面、手动/自动封禁、审计日志、事件查询/导出/统计、系统状态与漂移检查。
-- **认证**：单管理员 Argon2id、服务端会话、Cookie、CSRF、登录限速/锁定、离线会话维护命令；容器入口启用认证并生成初始密码文件。
+- **认证**：单管理员 Argon2id、服务端会话、Cookie、CSRF、登录限速/锁定、有界 KDF 并发与原子失败预算预占、离线会话维护命令；容器入口启用认证并生成 root-only 初始密码文件（首次登录后删除）。
 - **数据面**：固定版本 NGINX + 检测模块、Pack v2 编译与加载、通用检测、漏洞规则（外部导入）、自定义规则、白名单、例外、GeoIP、HTTP 限制、CC、封禁、拦截页面、Body `header_only`/`stream`/`buffer`、事件与 Prometheus 指标。
 - **规则基础**：空规则目录启动（无内置漏洞规则）、`runtime_rule_catalog` 单例、`GET/PUT/POST /api/v1/rule-catalog` 显式导入最小全量规则包或签名 feed 规则包，并触发 Pack 重组与失败回滚。
 - **规则更新**：已实现签名在线 feed 客户端（Ed25519 验签、`key_id`、`sequence` 防回滚、免费/订阅快照合并与离线规则保留）、首次空规则自动检查、默认 24h（可设 `off`）定时检查、手动检查、token 一次性引导与主密钥派生密钥 AES-256-GCM 加密存储、最近 5 版历史与手动回滚 API；离线 `/api/v1/rule-catalog` 导入接受最小全量规则包或签名 feed 规则包（签名包校验 Ed25519、`key_id`、`sequence` 防回滚，并在回滚时重新验签），接入同一校验/生效/审计与历史链路。`compose.yaml` 已透传全部 7 个 `WAF_RULE_FEED_*` 变量（默认空值）。
@@ -57,7 +57,7 @@
 | `wafd deployer` | `root`（主组 `waf`） | `nginx -t`、原子安装、reload、状态回读 |
 | `wafd logd` | `waf` | 事件接收、校验、脱敏、SQLite、归档 |
 | NGINX master | `root` | 绑定端口、加载证书与模块 |
-| NGINX worker | `www-data`（附加组 `waf`） | 请求处理与临时代理文件 |
+| NGINX worker | `www-data`（仅附加组 `waf-events`） | 请求处理与临时代理文件；不属于控制面组 `waf` |
 
 容器入口启动顺序：`logd -> nginx -> deployer -> control`。任一子进程异常退出会使容器非零退出；`SIGTERM` 触发优雅关闭。
 
@@ -71,9 +71,12 @@
 
 权限基线：
 
-- `/etc/waf`：`root:waf 0750`；配置/Pack `0640`；证书私钥 `0600`；
-- `/var/lib/waf`、`/var/log/waf`：`waf:waf 0750`；
-- `/run/waf`：`waf:waf 0770`；`events.sock` `0660`；`deployer.sock` `root:waf 0660`；
+- `/etc/waf`：`root:waf 0750`；`waf.yaml` `root:waf 0440`；配置/Pack `0640`；证书私钥 `0600`；
+- `/var/lib/waf`、`/var/log/waf`：`waf:waf 0750`；`control.db`、`events.db`（含 WAL/SHM）与 `ban-state.bin` 为 `0600 waf:waf`；`admin-password.phc` 与首次登录前的 `initial-admin-password` 为 `root:root 0600`；
+- `/run/waf`：`root:waf 0750`；`deployer.sock` `root:waf 0660`；`deployer.secret` 与 `nginx-master.pid` `root:waf 0640`；
+- `/run/waf-events`：`waf:waf-events 2750`；`events.sock` `waf:waf-events 0660`；
+- `/run/waf-ban`：`www-data:waf 2750`；`ban.sock` `www-data:waf 0660`；
+- `/run/waf-nginx`：`root:www-data 0710`；临时子目录 `www-data:www-data 0700`；
 - 拦截页面位于 `/var/lib/waf/artifacts/pages/sha256-<hash>.html`，完整备份必须包含 artifacts。
 
 ### 3.3 网络与端口

@@ -11,6 +11,7 @@ except FileNotFoundError:
     pass
 server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 server.bind(path)
+os.chmod(path, 0o660)
 server.listen(16)
 running = True
 

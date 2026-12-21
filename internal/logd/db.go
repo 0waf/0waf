@@ -52,6 +52,11 @@ func openEventStore(path string) (*eventStore, error) {
 	if err := ensureEventSchema(db); err != nil {
 		return fail(err)
 	}
+	if !isMemoryDatabasePath(path) {
+		if err := os.Chmod(path, 0o600); err != nil {
+			return fail(fmt.Errorf("tighten event database permissions: %w", err))
+		}
+	}
 	return &eventStore{db: db}, nil
 }
 

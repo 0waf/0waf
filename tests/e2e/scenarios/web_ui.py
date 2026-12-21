@@ -169,7 +169,7 @@ def _run(
                 image=image.image,
                 control_port=control_port,
                 status_port=status_port,
-                extra_volumes=[f"{state_dir}:/run/waf"],
+                extra_volumes=[f"{state_dir}:/run/waf-events"],
                 tmp_prefix="waf-web-ui-work",
             ) as appliance:
                 password = appliance.read_initial_password()
@@ -314,7 +314,7 @@ def _seed_event(
             lambda: appliance.exec(
                 "test",
                 "-S",
-                "/run/waf/events.sock",
+                "/run/waf-events/events.sock",
                 check=False,
             ).returncode
             == 0,
@@ -323,8 +323,8 @@ def _seed_event(
         )
     except TimeoutError:
         reporter.fail("container logd event socket was not created")
-    appliance.exec("chmod", "0777", "/run/waf")
-    appliance.exec("chmod", "0666", "/run/waf/events.sock")
+    appliance.exec("chmod", "0777", "/run/waf-events")
+    appliance.exec("chmod", "0666", "/run/waf-events/events.sock")
     socket_path = state_dir / "events.sock"
     reporter.require(socket_path.exists(), "host cannot see container event socket")
     payload = fixtures.seed_event_payload(

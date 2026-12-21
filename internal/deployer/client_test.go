@@ -44,6 +44,10 @@ func startFakeClientDeployer(
 	if err != nil {
 		t.Fatalf("listen unix: %v", err)
 	}
+	if err := os.Chmod(socket, 0o660); err != nil {
+		_ = listener.Close()
+		t.Fatalf("chmod unix socket: %v", err)
+	}
 
 	fake := &fakeClientDeployer{
 		socketPath: socket,

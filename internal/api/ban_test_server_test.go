@@ -52,6 +52,11 @@ func startAPIFakeBanModule(t *testing.T) *apiFakeBanModule {
 		_ = os.RemoveAll(dir)
 		t.Fatalf("listen unix: %v", err)
 	}
+	if err := os.Chmod(path, 0o660); err != nil {
+		_ = ln.Close()
+		_ = os.RemoveAll(dir)
+		t.Fatalf("chmod unix socket: %v", err)
+	}
 	m := &apiFakeBanModule{
 		path:       path,
 		ln:         ln,

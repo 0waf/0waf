@@ -117,12 +117,21 @@ func runControl(args []string, stderr io.Writer) error {
 		}
 	}()
 
-	deployerClient, err := deployer.NewClient(deployer.ClientOptions{
+	deployerClientOptions := deployer.ClientOptions{
 		SocketPath:                 cfg.Deployer.Socket,
 		ArtifactsRoot:              cfg.Deployer.ArtifactsRoot,
 		InstallRoot:                installRoot,
 		CertificateMaterializeRoot: certificateOptions.MaterializeDir,
-	})
+		AllowedServerUIDs:          cfg.Deployer.AllowedServerUIDs,
+	}
+	if cfg.Deployer.AuthSecretFile != "" {
+		secret, err := deployer.LoadAuthSecretFile(cfg.Deployer.AuthSecretFile)
+		if err != nil {
+			return fmt.Errorf("control: load deployer auth secret: %w", err)
+		}
+		deployerClientOptions.AuthSecret = secret
+	}
+	deployerClient, err := deployer.NewClient(deployerClientOptions)
 	if err != nil {
 		return fmt.Errorf("control: configure local deployer client: %w", err)
 	}
@@ -132,11 +141,17 @@ func runControl(args []string, stderr io.Writer) error {
 		deployerStatusHTTPClient = deployer.NewStatusHTTPClient()
 	}
 
+	var banServerUIDs []uint32
+	if cfg.Nginx.BanServerUID != nil {
+		banServerUIDs = []uint32{*cfg.Nginx.BanServerUID}
+	}
 	banService, err := banadmin.New(banadmin.Options{
-		Store:      st,
-		SocketPath: cfg.Nginx.BanSocket,
-		StatePath:  cfg.Nginx.BanState,
-		Logger:     logger,
+		Store:             st,
+		SocketPath:        cfg.Nginx.BanSocket,
+		StatePath:         cfg.Nginx.BanState,
+		Logger:            logger,
+		AllowedServerUIDs: banServerUIDs,
+		MasterPIDFile:     cfg.Nginx.BanMasterPIDFile,
 	})
 	if err != nil {
 		return fmt.Errorf("control: configure ban sync: %w", err)
@@ -311,12 +326,13 @@ func buildAuthOptions(cfg config.AuthConfig) (api.AuthOptions, error) {
 	}
 
 	return api.AuthOptions{
-		Enabled:           true,
-		AdminUsername:     cfg.AdminUsername,
-		PasswordHash:      passwordHash,
-		SessionTTL:        time.Duration(cfg.SessionTTLSeconds) * time.Second,
-		CookieSecure:      cfg.CookieSecure,
-		MaxFailedAttempts: cfg.MaxFailedAttempts,
-		LockoutDuration:   time.Duration(cfg.LockoutSeconds) * time.Second,
+		Enabled:             true,
+		AdminUsername:       cfg.AdminUsername,
+		PasswordHash:        passwordHash,
+		SessionTTL:          time.Duration(cfg.SessionTTLSeconds) * time.Second,
+		CookieSecure:        cfg.CookieSecure,
+		MaxFailedAttempts:   cfg.MaxFailedAttempts,
+		LockoutDuration:     time.Duration(cfg.LockoutSeconds) * time.Second,
+		InitialPasswordFile: cfg.InitialPasswordFile,
 	}, nil
 }

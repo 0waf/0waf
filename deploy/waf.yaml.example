@@ -27,6 +27,10 @@ control:
     cookie_secure: true
     max_failed_attempts: 5
     lockout_seconds: 300
+    # Optional one-time plaintext bootstrap password file removed by the
+    # control process after the first successful login. The container
+    # entrypoint sets this to /var/lib/waf/initial-admin-password.
+    initial_password_file: /var/lib/waf/initial-admin-password
   # Optional encrypted certificate import and materialization.
   # Leave master_key_file empty to disable certificate import: POST
   # /api/v1/certificates then fails closed with HTTP 503 while the rest of the
@@ -85,6 +89,11 @@ deployer:
   # status_url; the --nginx-status-url CLI flag overrides this value when
   # provided.
   nginx_status_url: http://127.0.0.1:18080/__waf/status
+  # Optional absolute clean directory for worker-writable NGINX temp paths
+  # (client body, proxy, fastcgi, uwsgi, scgi). Empty defaults to <nginx-root>.
+  # The container entrypoint sets /run/waf-nginx and the --nginx-temp-root CLI
+  # flag overrides this value when provided.
+  nginx_temp_root: /run/waf-nginx
   # When empty, the deployer allows only its own euid. The service runs as
   # root, so production must list the numeric UID of the waf user here
   # (`id -u waf`), for example [993]. Otherwise wafd control (user waf) is
@@ -92,10 +101,20 @@ deployer:
   allowed_uids: []
   # Optional primary-GID allowlist applied in addition to allowed_uids.
   allowed_gids: []
+  # Optional server UID allowlist verified by the control-plane client from
+  # SO_PEERCRED in addition to the HMAC response authentication. The container
+  # deployer runs as root, so the entrypoint sets [0].
+  allowed_server_uids: [0]
+  # Optional shared secret file for HMAC-SHA256 deployer response
+  # authentication. The file must be a regular non-symlink file containing a
+  # 32-byte key (64 hex characters or standard base64) and must not be
+  # group-writable/executable or accessible to others. The container
+  # entrypoint generates /run/waf/deployer.secret (root:waf 0640).
+  auth_secret_file: /run/waf/deployer.secret
   max_request_bytes: 65536
 
 logd:
-  socket: /run/waf/events.sock
+  socket: /run/waf-events/events.sock
   event_database: /var/lib/waf/events.db
   archive_dir: /var/log/waf/events
   queue_capacity: 4096
@@ -111,7 +130,7 @@ nginx:
   # configure them here instead of editing nginx.conf manually.
   # Optional Unix datagram socket for logd event ingestion. Must be an
   # absolute clean path of at most 107 bytes; empty disables event emission.
-  event_socket: /run/waf/events.sock
+  event_socket: /run/waf-events/events.sock
   # Optional CC shared-memory zone. Name and size must either both be set or
   # both be empty. Name allows [A-Za-z0-9_.-] (1-255 bytes); size is a
   # canonical NGINX size between 64k and 64m (lowercase k/m or bytes) and must
@@ -124,8 +143,15 @@ nginx:
   # The socket path must be an absolute clean path of at most 107 bytes.
   ban_zone_name: waf_ban
   ban_zone_size: 16m
-  ban_socket: /run/waf/ban.sock
-  ban_state: /run/waf/ban-state.bin
+  ban_socket: /run/waf-ban/ban.sock
+  ban_state: /var/lib/waf/ban-state.bin
+  # Optional ban admin server identity checks. The socket is bound by NGINX
+  # worker 0; the client verifies the peer UID and that the peer process is a
+  # direct child of the trusted NGINX master PID recorded in this root-owned
+  # file. The container entrypoint sets ban_server_uid to the www-data UID and
+  # ban_master_pid_file to /run/waf/nginx-master.pid.
+  ban_server_uid: 33
+  ban_master_pid_file: /run/waf/nginx-master.pid
   # Per-IP ban-hit event throttle in seconds (0 disables throttling).
   ban_event_interval_seconds: 60
   # Optional DB-IP Lite Country database path (ip-location-db). Defaults to

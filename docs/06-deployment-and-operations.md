@@ -33,7 +33,7 @@
 
 ```text
 wafd logd (waf)
-  -> nginx (master root, workers www-data + waf 组)
+  -> nginx (master root, workers www-data，仅附加组 waf-events)
   -> wafd deployer (root，主组 waf)
   -> wafd control (waf)
 ```
@@ -41,8 +41,8 @@ wafd logd (waf)
 启动行为：
 
 - 每次启动修复持久卷所有权与权限；
-- 根据环境变量与默认值生成 `/etc/waf/waf.yaml`（`root:waf 0640`）并执行 `wafd validate`；手工修改会在重启时被覆盖；
-- 首次启动若不存在管理员哈希，则使用 `WAFD_ADMIN_PASSWORD` 或生成随机密码，写入 `/var/lib/waf/admin-password.phc` 与 `/var/lib/waf/initial-admin-password`（均 `0600 waf:waf`）；
+- 根据环境变量与默认值生成 `/etc/waf/waf.yaml`（`root:waf 0440`）并执行 `wafd validate`；手工修改会在重启时被覆盖；
+- 首次启动若不存在管理员哈希，则使用 `WAFD_ADMIN_PASSWORD` 或生成随机密码，写入 `/var/lib/waf/admin-password.phc` 与 `/var/lib/waf/initial-admin-password`（均 `root:root 0600`）；首次成功登录后控制面自动删除一次性明文文件；
 - 首次启动若不存在证书主密钥，则生成 `/etc/waf/cert-master.key`（`0400 waf:waf`）；
 - 若不存在 `active.conf`，创建引导用 Pack v2、包含回环诊断 server 的 `active.conf` 与包装文件 `nginx.conf`，并执行 `nginx -t`；
 - 规则目录为空时仍正常启动并提示“未加载漏洞规则”；已配置 `WAF_RULE_FEED_URL` 且提供可用验签公钥时，`wafd control` 自动尝试一次在线 feed；未配置公钥或拉取失败时保持空规则并记录状态；
@@ -67,9 +67,13 @@ wafd logd (waf)
 
 权限基线：
 
-- `/etc/waf` 为 `root:waf 0750`；配置与 Pack `0640`；证书私钥 `0600`；
-- `/var/lib/waf`、`/var/log/waf` 为 `waf:waf 0750`；`/run/waf` 为 `waf:waf 0770`；
-- `/run/waf/events.sock` 为 `waf:waf 0660`；`/run/waf/deployer.sock` 为 `root:waf 0660`；
+- `/etc/waf` 为 `root:waf 0750`；`waf.yaml` 为 `root:waf 0440`；其余配置与 Pack `0640`；证书私钥 `0600`；
+- `/var/lib/waf`、`/var/log/waf` 为 `waf:waf 0750`；`control.db`、`events.db`（含 WAL/SHM）与 `ban-state.bin` 为 `waf:waf 0600`；`admin-password.phc` 与首次登录前的 `initial-admin-password` 为 `root:root 0600`；
+- `/run/waf` 为 `root:waf 0750`；`deployer.sock` 为 `root:waf 0660`；`deployer.secret` 与 `nginx-master.pid` 为 `root:waf 0640`；
+- `/run/waf-events` 为 `waf:waf-events 2750`，`events.sock` 为 `waf:waf-events 0660`；
+- `/run/waf-ban` 为 `www-data:waf 2750`，`ban.sock` 为 `www-data:waf 0660`；
+- `/run/waf-nginx` 为 `root:www-data 0710`，其下临时子目录为 `www-data:www-data 0700`；
+- NGINX master 以 root 读取配置、Pack、证书、GeoIP 与拦截页面；worker `www-data` 不属于 `waf` 组，无法读取 `/etc/waf`、`/var/lib/waf`、初始密码或访问 `/run/waf` 下的部署器 socket 与认证密钥；
 - 自定义拦截页面写入 `/var/lib/waf/artifacts/pages/sha256-<hash>.html`，完整备份必须包含 artifacts 目录；
 - 入口脚本每次启动修复卷权限；新镜像升级已有 `/etc/waf` 卷时，旧卷可能遮蔽镜像内新增文件（见 GeoIP 说明）。
 
@@ -78,7 +82,7 @@ wafd logd (waf)
 - 监听器、站点配置、证书轮换、全局拦截页面与事件例外均通过统一生效管线：校验 → 编译 Pack v2 与 NGINX 配置 → 部署器暂存 → `nginx -t` → 原子安装 → reload → 回读 `/__waf/status` → 提交数据库与审计；
 - 站点配置使用不可变版本，`active_revision` 指向当前生效版本；历史版本可整体回滚为新版本；
 - 失败时部署器恢复上一 `active.conf`、站点文件与证书，控制面不提交新版本；前端保留输入；
-- 封禁规则与自动策略通过 `/run/waf/ban.sock` 热更新共享内存，不触发 reload、不生成站点版本；
+- 封禁规则与自动策略通过 `/run/waf-ban/ban.sock` 热更新共享内存，不触发 reload、不生成站点版本；
 - 在线规则更新与离线 `/api/v1/rule-catalog` 导入通过同一 Pack/部署链路应用，失败保留旧规则；控制 SQLite 保留最近 5 个已应用版本供手动回滚；
 - 运行态漂移通过 `/api/v1/system/deployer` 只读展示：`in_sync`/`propagating`/`drifted`/`unknown`；控制面不会自动覆盖漂移配置。
 
@@ -124,7 +128,7 @@ wafd logd (waf)
 
 - 控制面健康检查：`GET /healthz`；系统状态与漂移：`GET /api/v1/system/status`、`/api/v1/system/deployer`；
 - NGINX 诊断：`/__waf/status` 与 `/__waf/metrics`，仅回环；Prometheus 示例见 `deploy/prometheus/`；
-- 事件：`/run/waf/events.sock` 非阻塞进入 `logd`，事件库默认保留 30 天，归档默认 180 天，磁盘水位默认 90%；事件丢失不改变请求判定；
+- 事件：`/run/waf-events/events.sock` 非阻塞进入 `logd`，事件库默认保留 30 天，归档默认 180 天，磁盘水位默认 90%；事件丢失不改变请求判定；
 - 备份：停止容器后用 `docker cp` 复制三个卷，或运行 `scripts/waf-backup.sh`（要求显式指定配置、控制库，以及可选的 events 库、artifacts 与 etc-waf 目录）；备份包含敏感数据，主密钥应单独保存；
 - 恢复：停止服务后使用 `scripts/waf-restore.sh --backup-dir ... --target ...` 恢复到暂存目录或显式允许覆盖；恢复前会校验 manifest、文件哈希与 SQLite 完整性；
 - 升级：备份 → 拉取/构建固定版本镜像 → 保留命名卷重建容器 → 验证 `/healthz`、站点生效与漂移；不兼容 schema 的旧卷应归档后重建或恢复匹配备份；
@@ -136,7 +140,7 @@ wafd logd (waf)
 
 - 无 HA、多节点、远程 Agent、跨节点 CC 或封禁同步；
 - 单管理员，无 RBAC/多租户；管理面必须置于可信网络，并在公网访问时通过 HTTPS 反向代理 + `WAF_COOKIE_SECURE=true`；
-- 控制面与部署器/封禁通道只使用本地 Unix socket；部署器和封禁管理 socket 使用权限与 peer credentials 校验；
+- 控制面与部署器/封禁通道只使用本地 Unix socket；部署器校验客户端 peer credentials 并由控制面校验服务端 UID 与响应 HMAC，封禁通道由控制面校验服务端 peer UID 与受信 NGINX master PID 的父子关系；
 - NGINX worker 不以 root 运行；容器不挂载 Docker socket；
 - 不保存完整 Body、Cookie、Authorization 或完整原始 Header 到事件；`body_excerpt` 默认受 `WAF_LOG_REQUEST_SAMPLES` 与体量上限控制；
 - 订阅 token 与证书私钥不进入日志、事件、审计或 API 回显；

@@ -241,6 +241,11 @@ func startRawResponseServer(
 	if err != nil {
 		t.Fatalf("listen unix: %v", err)
 	}
+	if err := os.Chmod(path, 0o660); err != nil {
+		_ = ln.Close()
+		_ = os.RemoveAll(dir)
+		t.Fatalf("chmod unix socket: %v", err)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

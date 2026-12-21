@@ -97,7 +97,7 @@ docker compose up -d
 
 ### 首次登录
 
-默认管理员用户名为 `admin`。首次启动时，如设置了 `WAFD_ADMIN_PASSWORD` 则使用该值，否则生成随机强密码；密码哈希保存在 `/var/lib/waf/admin-password.phc`，初始明文只写入 `/var/lib/waf/initial-admin-password`（`0600 waf:waf`），不会打印到容器日志：
+默认管理员用户名为 `admin`。首次启动时，如设置了 `WAFD_ADMIN_PASSWORD` 则使用该值，否则生成随机强密码；密码哈希保存在 `/var/lib/waf/admin-password.phc`，初始明文只写入 `/var/lib/waf/initial-admin-password`（`root:root 0600`，仅 root/运维可读），不会打印到容器日志。首次成功登录后控制面会自动删除该一次性明文文件：
 
 ```bash
 docker compose exec waf cat /var/lib/waf/initial-admin-password

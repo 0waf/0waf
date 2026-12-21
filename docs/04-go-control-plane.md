@@ -27,7 +27,7 @@ wafd help              # 用法
 | `wafd deployer` | `root`（主组 `waf`） | `/etc/waf`、Pack、`nginx -t`、reload、证书安装 |
 | `wafd logd` | `waf` | 事件 socket、事件 SQLite、日志归档 |
 | NGINX master | `root` | 绑定端口、加载证书与模块 |
-| NGINX worker | `www-data`（附加组 `waf`） | 处理请求、临时代理文件 |
+| NGINX worker | `www-data`（仅附加组 `waf-events`） | 处理请求、临时代理文件；不属于控制面组 `waf` |
 
 控制面只以固定参数调用配置的 `waf-eval` 路径，不经过 shell。部署器只执行固定路径的 `nginx`、`nginx -t`/`-s reload` 与状态读取。
 
@@ -49,6 +49,7 @@ wafd help              # 用法
 | `control.auth.cookie_secure` | `true` | 独立配置默认 true；容器本地 HTTP 默认 false |
 | `control.auth.max_failed_attempts` | `5` | 登录失败阈值（1–100） |
 | `control.auth.lockout_seconds` | `300` | 锁定时长（1–86400 秒） |
+| `control.auth.initial_password_file` | 空 | 可选一次性初始明文密码文件；容器入口设为 `/var/lib/waf/initial-admin-password`，首次成功登录后自动删除 |
 | `control.certificates.master_key_file` | 空 | 为空时证书导入 fail-closed 返回 503 |
 | `control.certificates.materialize_dir` | `<artifacts_root>/certs` | 证书物化目录 |
 | `control.rule_feed.url` | 空 | 默认规则 feed URL；`WAF_RULE_FEED_URL` 覆盖，控制面 URL override 优先 |
@@ -59,8 +60,11 @@ wafd help              # 用法
 | `deployer.socket` | `/run/waf/deployer.sock` | 本地部署器 Unix socket |
 | `deployer.artifacts_root` | `/var/lib/waf/artifacts` | 控制面制品根目录 |
 | `deployer.install_root` | `/etc/waf` | NGINX 安装根目录 |
+| `deployer.nginx_temp_root` | 空（默认 `<nginx_root>`） | worker 可写 NGINX 临时目录根；容器入口设为 `/run/waf-nginx` |
+| `deployer.allowed_server_uids` | `[]` | 可选服务端 UID 白名单；控制面客户端据此校验部署器 `SO_PEERCRED` |
+| `deployer.auth_secret_file` | 空 | 可选 32 字节共享密钥文件；设置后部署器响应带 HMAC-SHA256 认证，容器入口设为 `/run/waf/deployer.secret` |
 | `deployer.max_request_bytes` | `65536` | 部署器请求上限 |
-| `logd.socket` | `/run/waf/events.sock` | 事件 socket |
+| `logd.socket` | `/run/waf-events/events.sock` | 事件 socket |
 | `logd.event_database` | `/var/lib/waf/events.db` | 事件 SQLite |
 | `logd.archive_dir` | `/var/log/waf/events` | JSONL.zstd 归档目录 |
 | `logd.queue_capacity` | `4096` | 有界事件队列（1–65536） |
@@ -69,19 +73,21 @@ wafd help              # 用法
 | `logd.retention_days` | `30` | 事件库保留天数（可为 0） |
 | `logd.archive_retention_days` | `180` | 归档保留天数（可为 0） |
 | `logd.disk_watermark_percent` | `90` | 磁盘水位（1–100） |
-| `nginx.event_socket` | `/run/waf/events.sock` | 渲染到 NGINX 的事件 socket |
+| `nginx.event_socket` | `/run/waf-events/events.sock` | 渲染到 NGINX 的事件 socket |
 | `nginx.geoip_db` | `/etc/waf/geoip/ip-country.mmdb` | 为空表示关闭 GeoIP |
 | `nginx.status_listen` | `127.0.0.1:18080` | 必填 loopback 诊断监听地址 |
 | `nginx.trusted_proxies` | `[]` | 可信代理 CIDR 列表 |
 | `nginx.cc_zone_name` / `cc_zone_size` | 容器入口 `waf_cc` / `16m` | 必须同时设置或同时为空；名称不得与封禁/metrics zone 冲突 |
 | `nginx.ban_zone_name` / `ban_zone_size` | 容器入口 `waf_ban` / `16m` | 同上 |
-| `nginx.ban_socket` | 容器入口 `/run/waf/ban.sock` | 封禁管理 socket |
-| `nginx.ban_state` | 容器入口 `/run/waf/ban-state.bin` | 封禁运行态快照 |
+| `nginx.ban_socket` | 容器入口 `/run/waf-ban/ban.sock` | 封禁管理 socket（由 NGINX worker 0 绑定） |
+| `nginx.ban_state` | 容器入口 `/var/lib/waf/ban-state.bin` | 封禁运行态快照 |
+| `nginx.ban_server_uid` | 空 | 可选封禁服务端 UID 白名单；容器入口设为 www-data UID |
+| `nginx.ban_master_pid_file` | 空 | 可选受信 NGINX master PID 文件；客户端要求封禁服务端进程是该 master 的直接子进程 |
 | `nginx.ban_event_interval_seconds` | 容器入口 `60` | 同一封禁周期内事件限频；0 为不限频 |
 
 ### 2.2 严格路径与校验
 
-- `deployer.socket`、`deployer.artifacts_root`、`deployer.install_root`、`control.database` 与非空证书路径必须是绝对、干净、非根路径；
+- `deployer.socket`、`deployer.artifacts_root`、`deployer.install_root`、`deployer.nginx_temp_root`、`deployer.auth_secret_file`、`control.database`、`control.auth.initial_password_file`、`nginx.ban_master_pid_file` 与非空证书路径必须是绝对、干净、非根路径；
 - 拒绝包含空白、控制字符、非 ASCII 或配置注入字符的 NGINX 模块/安装路径；
 - `nginx.status_listen` 必须为 loopback 地址，且不得与业务监听器冲突；
 - 可信代理 CIDR 会规范化并排序，规范化后重复项会被拒绝；
@@ -162,7 +168,7 @@ waf {
 - **手动规则**：`id`（`ban_` 前缀）、`scope=global|site`、`site_id`（site 必填、global 为空）、规范化 CIDR/单 IP、`note`（≤256 字节）、`enabled`、可选 `expires_at`；global CIDR 唯一，site `(site_id, cidr)` 唯一；最多 4096 条；
 - **全局自动策略**（单例）：`enabled`（默认 false）、`threshold`（1–100000，默认 10）、`window_seconds`（1–86400，默认 120）、`tiers_seconds`（1–8 项，默认 `[300, 3600, 14400]`）、`ban_scope`（`site`/`global`，默认 `site`）；
 - **自动运行态**：按 `(scope, site_id, ip, family)` 保存当日 `day_key`、次数、档位、窗口计数、封禁到期等；由控制面从数据面周期拉取持久化；
-- **热更新**：控制面通过 `/run/waf/ban.sock` 推送手动规则快照与策略，不经过 deployer、不触发 reload；写 API 串行于应用互斥锁，数据面推送失败返回 503 且不落库；关闭自动策略时清空自动运行态，但保留手动规则；
+- **热更新**：控制面通过 `/run/waf-ban/ban.sock` 推送手动规则快照与策略，不经过 deployer、不触发 reload；客户端校验服务端 peer UID 与受信 NGINX master PID 的父子关系；写 API 串行于应用互斥锁，数据面推送失败返回 503 且不落库；关闭自动策略时清空自动运行态，但保留手动规则；
 - **边界**：自动策略仅统计 `enforce` 站点中 `waf_common`/`waf_vuln` 的实际阻断，不含 CC/observe/内部错误；自动运行态通常每约 1 秒同步一次，非正常崩溃可能丢失最近约 1 秒自动触发；自动表满 fail-open。
 
 ### 3.6 全局拦截页面
@@ -266,9 +272,10 @@ waf {
 ## 6. 认证、授权与审计
 
 - 单管理员：Argon2id 密码哈希、登录失败限速/锁定、会话过期与撤销；
+- 登录并发保护：`/api/v1/auth/login` 在 KDF 前执行非阻塞的有界并发名额控制（默认全局 2、按客户端 1、按账号 1），并在 SQLite 事务中原子预占失败预算与检查锁定；超限快速返回 503/429，不在内存中排队等待；未知用户名仍执行 dummy Argon2id 以保持抗枚举语义；
 - 会话 Cookie：`HttpOnly`、`SameSite=Lax`，`Secure` 可配置（生产 HTTPS 环境必须启用）；
 - CSRF token 由会话派生，写请求需要携带 `X-CSRF-Token`；
-- 初始密码可通过 `WAFD_ADMIN_PASSWORD` 一次性注入，永不写入日志或镜像；容器首次启动生成密码哈希与一次性明文文件；
+- 初始密码可通过 `WAFD_ADMIN_PASSWORD` 一次性注入，永不写入日志或镜像；容器首次启动生成密码哈希与一次性明文文件（`root:root 0600`），首次成功登录后自动删除该明文文件；
 - 外部证书接口支持 `X-API-Key`：Key 仅保存 SHA-256 哈希；`POST /api/v1/certificates` 接受会话或 `X-API-Key`（使用 `cert`/`privkey` 字段时要求 API Key），`PATCH /api/v1/certificates/{id}` 仅接受 `X-API-Key`；外部调用无需会话 Cookie/CSRF；轮换与删除仍需管理员会话；
 - 审计记录：actor、action、resource type/id、before/after hash、request ID、客户端 IP、User-Agent、结果、错误码与时间；
 - 审计不记录密码、私钥、完整 PEM、请求体、Cookie、Authorization、X-API-Key；敏感字段统一脱敏。
@@ -313,9 +320,9 @@ waf {
 
 ### 9.1 协议与安全
 
-- 控制面把候选制品写入 `deployer.artifacts_root`，通过 `/run/waf/deployer.sock` 发送 apply 请求；
+- 控制面把候选制品写入 `deployer.artifacts_root`，通过 `/run/waf/deployer.sock`（目录 `/run/waf` 为 `root:waf 0750`）发送 apply 请求；
 - 请求包含 `apply_id`（`apply_` 前缀）、generation、config/config_files、pack 路径与哈希、证书安装信息；
-- socket 权限 `0660`；部署器通过 `SO_PEERCRED` 按 `allowed_uids`/`allowed_gids` 限制调用方；
+- socket 权限 `0660`；部署器通过 `SO_PEERCRED` 按 `allowed_uids`/`allowed_gids` 限制调用方；控制面客户端校验服务端 UID（`allowed_server_uids`）并验证响应 HMAC-SHA256（`auth_secret_file`），确认请求 `apply_id`/generation、期望配置与 Pack、观测配置与 Pack 后才接受 active 结果；
 - 只接受 artifacts/materialize/install 根目录下的干净路径，拒绝 symlink 与 `..` 逃逸；
 - 部署器不开放 TCP，不实现远程 Agent、enroll 或 mTLS。
 

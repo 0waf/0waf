@@ -114,18 +114,21 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update \
        libvectorscan5 util-linux zlib1g \
     && rm -rf /var/lib/apt/lists/*
 
-# Fixed appliance account (waf uid/gid 999). Debian's www-data (33:33) is added
-# to group waf so NGINX workers can write /run/waf/events.sock; NGINX workers
-# never run as root.
+# Fixed appliance accounts: waf (999:999) owns server-side state and www-data
+# (33:33) runs NGINX workers. Workers are never members of the control-plane
+# group waf; they join only the dedicated waf-events group so they can write to
+# the event socket while remaining unable to read /etc/waf, /var/lib/waf, or
+# control-plane sockets.
 RUN groupadd --system --gid 999 waf \
     && useradd --system --uid 999 --gid waf --home-dir /var/lib/waf \
        --no-create-home --shell /usr/sbin/nologin waf \
+    && { getent group waf-events >/dev/null || groupadd --system waf-events; } \
     && if ! getent passwd www-data >/dev/null; then \
          groupadd --system --gid 33 www-data \
          && useradd --system --uid 33 --gid www-data --home-dir /var/www \
             --no-create-home --shell /usr/sbin/nologin www-data; \
        fi \
-    && usermod -aG waf www-data \
+    && usermod -aG waf-events www-data \
     && install -d -m 0755 /usr/local/nginx/modules /usr/share/doc/0waf \
     && install -d -m 0750 -o root -g waf \
        /etc/waf /etc/waf/nginx /etc/waf/nginx/sites \
@@ -135,11 +138,14 @@ RUN groupadd --system --gid 999 waf \
     && install -d -m 0750 -o waf -g waf \
        /var/lib/waf /var/lib/waf/artifacts /var/lib/waf/backups \
        /var/log/waf /var/log/waf/events \
-    && install -d -m 0770 -o waf -g waf /run/waf \
-    && install -d -m 0770 -o root -g www-data \
-       /etc/waf/nginx/client_body_temp /etc/waf/nginx/proxy_temp \
-       /etc/waf/nginx/fastcgi_temp /etc/waf/nginx/uwsgi_temp \
-       /etc/waf/nginx/scgi_temp \
+    && install -d -m 0750 -o root -g waf /run/waf \
+    && install -d -m 2750 -o waf -g waf-events /run/waf-events \
+    && install -d -m 2750 -o www-data -g waf /run/waf-ban \
+    && install -d -m 0710 -o root -g www-data /run/waf-nginx \
+    && install -d -m 0700 -o www-data -g www-data \
+       /run/waf-nginx/client_body_temp /run/waf-nginx/proxy_temp \
+       /run/waf-nginx/fastcgi_temp /run/waf-nginx/uwsgi_temp \
+       /run/waf-nginx/scgi_temp \
     && install -d -m 0755 /usr/share/waf/web
 
 COPY --from=go-builder /out/wafd /usr/local/bin/wafd

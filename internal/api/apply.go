@@ -591,7 +591,7 @@ func (a *API) deployPrepared(
 			err,
 		)
 	}
-	if !deployerResponseConfirms(plan, written, resp) {
+	if !deployerResponseConfirms(req, plan, written, resp) {
 		return deployResult{}, deployerOutcomeError(plan, written, resp)
 	}
 	return deployResult{generation: generation, applyID: applyID, response: resp}, nil
@@ -669,6 +669,7 @@ func (a *API) deployerRequestRoots() deployer.RequestRoots {
 }
 
 func deployerResponseConfirms(
+	req deployer.Request,
 	plan publish.Plan,
 	written publish.Written,
 	resp deployer.Response,
@@ -676,7 +677,13 @@ func deployerResponseConfirms(
 	if resp.Status != string(deployer.StateActive) {
 		return false
 	}
-	if resp.DesiredConfigSHA256 != "" && resp.DesiredConfigSHA256 != plan.ConfigSHA256 {
+	if resp.ApplyID != req.ApplyID || resp.Generation != req.Generation {
+		return false
+	}
+	if resp.DesiredConfigSHA256 != plan.ConfigSHA256 {
+		return false
+	}
+	if resp.DesiredPackID != plan.PackSHA256 {
 		return false
 	}
 	if resp.ObservedConfigSHA256 != plan.ConfigSHA256 {

@@ -7,6 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -18,14 +22,41 @@ const (
 	defaultIOTimeout   = 5 * time.Second
 )
 
+var (
+	// ErrServerIdentity reports that the ban admin server peer could not be
+	// verified as the expected NGINX worker.
+	ErrServerIdentity = errors.New("ban admin server identity rejected")
+)
+
+// ClientOptions configures optional server identity verification for the ban
+// admin Unix socket client.
+type ClientOptions struct {
+	// AllowedServerUIDs restricts the peer UID returned by SO_PEERCRED.
+	AllowedServerUIDs []uint32
+	// MasterPIDFile points to a root-owned file containing the trusted NGINX
+	// master PID. When set, the server peer process must be a direct child of
+	// that master (the ban admin socket is bound by NGINX worker 0).
+	MasterPIDFile string
+}
+
 // Client speaks the versioned binary protocol over the module's Unix socket.
 type Client struct {
-	socketPath string
-	nextID     atomic.Uint32
+	socketPath        string
+	allowedServerUIDs []uint32
+	masterPIDFile     string
+	nextID            atomic.Uint32
 }
 
 func NewClient(socketPath string) *Client {
-	return &Client{socketPath: socketPath}
+	return NewClientWithOptions(socketPath, ClientOptions{})
+}
+
+func NewClientWithOptions(socketPath string, opts ClientOptions) *Client {
+	return &Client{
+		socketPath:        socketPath,
+		allowedServerUIDs: append([]uint32(nil), opts.AllowedServerUIDs...),
+		masterPIDFile:     opts.MasterPIDFile,
+	}
 }
 
 // Stats is the decoded HELLO response.
@@ -56,12 +87,25 @@ func (c *Client) Call(ctx context.Context, opcode byte, body []byte) (uint64, []
 	if len(body)+HeaderBytes > MaxFrameBytes {
 		return 0, nil, errors.New("ban admin request exceeds maximum frame size")
 	}
+	before, err := inspectBanSocketPath(c.socketPath)
+	if err != nil {
+		return 0, nil, err
+	}
 	dialer := net.Dialer{Timeout: defaultDialTimeout}
 	conn, err := dialer.DialContext(ctx, "unix", c.socketPath)
 	if err != nil {
 		return 0, nil, fmt.Errorf("dial ban admin socket: %w", err)
 	}
 	defer conn.Close()
+	if err := verifyBanServerConn(
+		conn,
+		c.socketPath,
+		before,
+		c.allowedServerUIDs,
+		c.masterPIDFile,
+	); err != nil {
+		return 0, nil, err
+	}
 	deadline := time.Now().Add(defaultIOTimeout)
 	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
 		deadline = ctxDeadline
@@ -116,6 +160,204 @@ func (c *Client) Call(ctx context.Context, opcode byte, body []byte) (uint64, []
 		return revision, nil, &StatusError{Status: status, Op: opcode}
 	}
 	return revision, response[HeaderBytes:], nil
+}
+
+func inspectBanSocketPath(socket string) (os.FileInfo, error) {
+	info, err := os.Lstat(socket)
+	if err != nil {
+		return nil, fmt.Errorf("inspect ban admin socket %s: %w", socket, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf(
+			"%w: ban admin socket %s must not be a symbolic link",
+			ErrServerIdentity,
+			socket,
+		)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return nil, fmt.Errorf(
+			"%w: %s is not a unix socket",
+			ErrServerIdentity,
+			socket,
+		)
+	}
+	if perm := info.Mode().Perm(); perm&0o007 != 0 {
+		return nil, fmt.Errorf(
+			"%w: ban admin socket %s has unsafe permissions %04o",
+			ErrServerIdentity,
+			socket,
+			perm,
+		)
+	}
+	parent := filepath.Dir(socket)
+	parentInfo, err := os.Lstat(parent)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"%w: inspect ban admin socket directory %s: %v",
+			ErrServerIdentity,
+			parent,
+			err,
+		)
+	}
+	if parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() {
+		return nil, fmt.Errorf(
+			"%w: ban admin socket directory %s must be a real directory",
+			ErrServerIdentity,
+			parent,
+		)
+	}
+	if parentInfo.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf(
+			"%w: ban admin socket directory %s must not be group/world writable",
+			ErrServerIdentity,
+			parent,
+		)
+	}
+	return info, nil
+}
+
+func verifyBanServerConn(
+	conn net.Conn,
+	socket string,
+	before os.FileInfo,
+	allowedUIDs []uint32,
+	masterPIDFile string,
+) error {
+	after, err := os.Lstat(socket)
+	if err != nil {
+		return fmt.Errorf(
+			"%w: re-inspect ban admin socket %s: %v",
+			ErrServerIdentity,
+			socket,
+			err,
+		)
+	}
+	if !os.SameFile(before, after) {
+		return fmt.Errorf(
+			"%w: ban admin socket %s changed during connect",
+			ErrServerIdentity,
+			socket,
+		)
+	}
+	if after.Mode()&os.ModeSymlink != 0 || after.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf(
+			"%w: ban admin socket %s is not a unix socket",
+			ErrServerIdentity,
+			socket,
+		)
+	}
+
+	if !peerIdentitySupported() {
+		if len(allowedUIDs) > 0 || masterPIDFile != "" {
+			return fmt.Errorf(
+				"%w: SO_PEERCRED server verification is unavailable on this platform",
+				ErrServerIdentity,
+			)
+		}
+		return nil
+	}
+	credential, err := getServerPeerCredential(conn)
+	if err != nil {
+		return fmt.Errorf(
+			"%w: read ban admin server credentials: %v",
+			ErrServerIdentity,
+			err,
+		)
+	}
+	if credential.PID <= 0 {
+		return fmt.Errorf(
+			"%w: ban admin server pid %d is invalid",
+			ErrServerIdentity,
+			credential.PID,
+		)
+	}
+	if ownerUID, ok := socketFileOwnerUID(after); ok && credential.UID != ownerUID {
+		return fmt.Errorf(
+			"%w: ban admin server uid %d does not match socket owner uid %d",
+			ErrServerIdentity,
+			credential.UID,
+			ownerUID,
+		)
+	}
+	if len(allowedUIDs) > 0 && !containsUID(allowedUIDs, credential.UID) {
+		return fmt.Errorf(
+			"%w: ban admin server uid %d is not allowed",
+			ErrServerIdentity,
+			credential.UID,
+		)
+	}
+	if masterPIDFile != "" {
+		masterPID, err := readTrustedMasterPID(masterPIDFile)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrServerIdentity, err)
+		}
+		if credential.PID == masterPID {
+			return fmt.Errorf(
+				"%w: ban admin server pid %d is the master process, not a worker",
+				ErrServerIdentity,
+				credential.PID,
+			)
+		}
+		parentPID, err := processParentPID(credential.PID)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrServerIdentity, err)
+		}
+		if parentPID != masterPID {
+			return fmt.Errorf(
+				"%w: ban admin server pid %d parent %d is not trusted master %d",
+				ErrServerIdentity,
+				credential.PID,
+				parentPID,
+				masterPID,
+			)
+		}
+	}
+	return nil
+}
+
+func readTrustedMasterPID(path string) (int32, error) {
+	if path == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path ||
+		path == string(filepath.Separator) {
+		return 0, errors.New("ban trusted master pid file path must be absolute, clean, and non-root")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, fmt.Errorf("inspect trusted master pid file: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return 0, errors.New("trusted master pid file must not be a symbolic link")
+	}
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("trusted master pid file must be a regular file")
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return 0, fmt.Errorf(
+			"trusted master pid file must not be group/world writable (got %04o)",
+			info.Mode().Perm(),
+		)
+	}
+	if info.Size() <= 0 || info.Size() > 64 {
+		return 0, fmt.Errorf("trusted master pid file size %d is invalid", info.Size())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, fmt.Errorf("read trusted master pid file: %w", err)
+	}
+	value := strings.TrimSpace(string(data))
+	parsed, err := strconv.ParseInt(value, 10, 32)
+	if err != nil || parsed <= 0 {
+		return 0, errors.New("trusted master pid file does not contain a valid PID")
+	}
+	return int32(parsed), nil
+}
+
+func containsUID(values []uint32, want uint32) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) Hello(ctx context.Context) (Stats, error) {

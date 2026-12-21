@@ -657,3 +657,60 @@ func TestValidateRejectsInvalidAuthSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestSecurityPathFieldsRequireAbsoluteCleanPaths(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		mutate func(*Config)
+	}{
+		{
+			name: "initial password file relative",
+			mutate: func(cfg *Config) {
+				cfg.Control.Auth.InitialPasswordFile = "initial-admin-password"
+			},
+		},
+		{
+			name: "nginx temp root relative",
+			mutate: func(cfg *Config) {
+				cfg.Deployer.NginxTempRoot = "run/waf-nginx"
+			},
+		},
+		{
+			name: "deployer auth secret file unclean",
+			mutate: func(cfg *Config) {
+				cfg.Deployer.AuthSecretFile = "/run/../run/waf/deployer.secret"
+			},
+		},
+		{
+			name: "ban master pid file root",
+			mutate: func(cfg *Config) {
+				cfg.Nginx.BanMasterPIDFile = "/"
+			},
+		},
+	}
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := Default()
+			test.mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatal("Validate accepted unsafe security path")
+			}
+		})
+	}
+}
+
+func TestDefaultEventSocketIsIsolated(t *testing.T) {
+	t.Parallel()
+
+	cfg := Default()
+	if cfg.Logd.Socket != "/run/waf-events/events.sock" {
+		t.Fatalf("logd.socket default = %q, want /run/waf-events/events.sock", cfg.Logd.Socket)
+	}
+	if cfg.Deployer.Socket != "/run/waf/deployer.sock" {
+		t.Fatalf("deployer.socket default = %q, want /run/waf/deployer.sock", cfg.Deployer.Socket)
+	}
+}

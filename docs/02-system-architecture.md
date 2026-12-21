@@ -101,7 +101,7 @@ flowchart TB
 `wafd deployer` 负责把控制面的期望状态安全地落到 NGINX：
 
 1. 只监听本地 Unix socket `/run/waf/deployer.sock`，不提供 TCP 接口；
-2. 通过 socket 权限与 `SO_PEERCRED` 校验调用方；
+2. 通过 socket 权限与 `SO_PEERCRED` 校验调用方，并通过共享密钥对响应做 HMAC-SHA256 认证供控制面校验服务端身份；
 3. 校验候选路径、大小与 SHA-256，暂存 `active.conf`、站点配置、Pack 与证书；
 4. 执行 `nginx -t`，原子替换站点配置与 `active.conf`，发送 reload；
 5. 回读 `/__waf/status` 的组合 `config_sha256` 与 Pack 身份；
@@ -111,7 +111,7 @@ flowchart TB
 
 ### 2.5 事件服务 `wafd logd`
 
-- 通过 `/run/waf/events.sock` 接收非阻塞 Unix datagram 事件；
+- 通过 `/run/waf-events/events.sock` 接收非阻塞 Unix datagram 事件；
 - 严格校验 schema v1 字段与体量边界，执行敏感信息脱敏；
 - 按 `request_samples` 与 `max_request_sample_bytes` 控制可选 `body_excerpt`；
 - 异步写入有界队列、事件 SQLite 与按站点/UTC 日期划分的 JSONL.zstd 归档；
@@ -170,7 +170,10 @@ Linux 主机（单容器，network_mode: host）
 ├── /etc/waf/           生成的配置、Pack、站点配置、证书、GeoIP
 ├── /var/lib/waf/       控制库、事件库、产物、密码哈希、备份
 ├── /var/log/waf/       事件归档
-└── /run/waf/           本地 Unix socket 与运行时文件
+├── /run/waf/           控制面 Unix socket、部署器认证密钥与 master PID
+├── /run/waf-events/    隔离的 logd 事件 socket 目录
+├── /run/waf-ban/       NGINX worker 0 绑定的封禁管理 socket 目录
+└── /run/waf-nginx/     NGINX worker 可写的临时目录
 ```
 
 限制：
@@ -329,6 +332,6 @@ sequenceDiagram
 
 - **低延迟**：Pack 在 NGINX master 启动/reload 时加载并共享；请求路径无数据库、网络规则服务或文件下载；事件发送非阻塞。
 - **内存安全**：字段、解码输出、命中数与 Body 检测字节数均有上限；Body 流式模式只保留窗口与重叠；解码/压缩有输出上限。
-- **安全边界**：控制面仅通过受保护 API 暴露管理操作；部署器仅本地 Unix socket 并校验 peer credentials；NGINX worker 非 root；证书私钥加密存储且不进入 API/事件/日志；规则包必须验签。
+- **安全边界**：控制面仅通过受保护 API 暴露管理操作；部署器仅本地 Unix socket，校验调用方 peer credentials 并由控制面校验服务端 UID 与响应 HMAC；封禁通道校验服务端 UID 与受信 NGINX master 父子关系；NGINX worker 非 root 且不属于控制面组 `waf`；证书私钥加密存储且不进入 API/事件/日志；规则包必须验签。
 - **可观测性**：`/__waf/status` 与 `/__waf/metrics` 仅回环；事件由 `logd` 统一脱敏与查询；关键指标不使用规则 ID、路径、客户端 IP 等高基数标签。
 - **运维可恢复**：控制面、事件库、配置、证书与规则包均可本地备份；SQLite 在线备份与完整性检查由脚本提供；配置生效失败自动回滚。

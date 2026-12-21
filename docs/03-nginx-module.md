@@ -84,10 +84,10 @@ http {
     waf_metrics_zone waf_metrics 1m;
     waf_cc_zone waf_cc 16m;
     waf_ban_zone waf_ban 16m;
-    waf_ban_sock /run/waf/ban.sock;
-    waf_ban_state /run/waf/ban-state.bin;
+    waf_ban_sock /run/waf-ban/ban.sock;
+    waf_ban_state /var/lib/waf/ban-state.bin;
     waf_ban_event_interval 60;
-    waf_event_socket /run/waf/events.sock;
+    waf_event_socket /run/waf-events/events.sock;
     waf_geoip /etc/waf/geoip/ip-country.mmdb;
     waf_trusted_proxy 10.0.0.0/8;
 
@@ -198,7 +198,7 @@ Body 策略边界：
 - 自动封禁只统计 `enforce` 站点中 `waf_common`/`waf_vuln` 的**实际阻断**，不统计 CC、手动封禁、`observe` 或 fail-open/fail-closed 内部错误。
 - 自动封禁策略按 `Asia/Shanghai` 自然日计算当日第 N 次触发并选择分档时长，超过最高档仍按最高档；`ban_scope` 为 `site` 或 `global`。
 - 关闭自动封禁会清除自动运行态，但手动规则继续生效。
-- 封禁热更新通过 `waf_ban_sock`（`0660`）和 peer credentials 校验完成，不触发 reload；自动封禁表满时 fail-open 并递增 `waf_ban_zone_full_total`。
+- 封禁热更新通过 `waf_ban_sock`（`0660`）和 peer credentials 校验完成，不触发 reload；容器中该 socket 由 NGINX worker 0 在专用目录 `/run/waf-ban` 中绑定，控制面客户端另外校验服务端 peer UID 与受信 NGINX master PID 的父子关系；自动封禁表满时 fail-open 并递增 `waf_ban_zone_full_total`。
 
 ## 7. GeoIP 语义
 
@@ -243,7 +243,7 @@ Body 策略边界：
 
 ## 10. 事件出口
 
-- NGINX worker 向 `/run/waf/events.sock` 发送非阻塞 Unix datagram，单事件最大 `32 KiB`；
+- NGINX worker 向 `/run/waf-events/events.sock`（容器内由专用 `waf-events` 组授权）发送非阻塞 Unix datagram，单事件最大 `32 KiB`；
 - 每个请求最多一条攻击/观察事件；被例外抑制的命中发送 `event_type=waf_exception_hit`；
 - 事件发送失败不改变 verdict；`EAGAIN`/`ENOBUFS` 等情况丢弃并增加 `waf_event_dropped_total{reason}`；
 - 事件只包含 schema v1 字段、安全 Header 白名单、脱敏 Query、有界 `body_excerpt` 与命中摘要，不记录完整 Body、Cookie、Authorization 或完整原始 Header；
