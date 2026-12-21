@@ -1,0 +1,79 @@
+# 0waf
+
+0waf 是面向单机部署的应用层 Web 应用防火墙（WAF）设备。单个容器内打包 NGINX 数据面、
+检测模块、Go 控制面、React 控制台、事件服务与本地部署器，在保留真实客户端源 IP 的同时提供
+可观测、可审计、可回滚的站点防护。
+
+当前发布镜像为 `0waf/0waf:v0.1.2`，初始仅支持 `linux/amd64`。生产部署请固定版本 tag 或
+digest，不要依赖可变的 `latest`。
+
+## 快速开始
+
+容器必须使用 host 网络模式（`--network host`），不要添加 `-p` 端口映射；业务监听器会直接绑定
+宿主机端口。
+
+```bash
+docker run -d \
+  --name 0waf \
+  --restart unless-stopped \
+  --network host \
+  -v waf-etc:/etc/waf \
+  -v waf-lib:/var/lib/waf \
+  -v waf-log:/var/log/waf \
+  -e WAF_RULE_FEED_URL="<rule-feed-url>" \
+  -e WAF_RULE_FEED_PUBLIC_KEY="<ed25519-public-key>" \
+  0waf/0waf:v0.1.2
+
+docker exec 0waf cat /var/lib/waf/initial-admin-password
+curl -fsS http://127.0.0.1:8443/healthz
+```
+
+- Web 控制台与 API：默认仅监听 `http://127.0.0.1:8443`，首次登录用户名为 `admin`，初始密码
+  见上。密码只保留在 `/var/lib/waf/initial-admin-password`（`root:root 0600`），首次成功登录后
+  自动删除，不会写入容器日志。
+- 健康检查：`http://127.0.0.1:8443/healthz`。
+- NGINX 诊断：`http://127.0.0.1:18080/__waf/status` 与
+  `http://127.0.0.1:18080/__waf/metrics`（仅监听回环地址）。
+- 持久化卷：`/etc/waf`（配置、证书与主密钥）、`/var/lib/waf`（SQLite、规则、备份）、
+  `/var/log/waf`（日志与事件归档）。
+
+控制面默认不对外监听。需要远程访问时，请显式设置 `WAF_CONTROL_LISTEN`，启用认证、保持
+`WAF_COOKIE_SECURE=true`，并仅通过 `WAF_CONTROL_TRUSTED_PROXIES` 信任实际终止 HTTPS 的
+反向代理。远程明文 HTTP 会被拒绝。
+
+## 规则源
+
+镜像不内置漏洞规则。首次启动时规则目录为空，实例仍会正常启动；可通过以下方式提供规则：
+
+- 配置 `WAF_RULE_FEED_URL` 与 `WAF_RULE_FEED_PUBLIC_KEY`（可选 `WAF_RULE_FEED_TOKEN`），
+  从官方托管规则服务拉取签名 feed；
+- 在控制面通过 `/api/v1/rule-catalog` 离线导入最小全量规则包或签名 feed 规则包。
+
+在线更新会校验 TLS、schema、SHA-256、Ed25519 签名（含 `key_id`）与单调 `sequence` 防回滚；
+任何失败都会保留旧规则。基准规则永久免费，新规则在订阅窗口到期后转免费；订阅失效不会删除
+已安装规则。完整环境变量与离线导入说明见部署文档。
+
+## 配置与安全
+
+- 首次启动自动生成证书主密钥到 `/etc/waf/cert-master.key`（`0400 waf:waf`），请单独加密备份。
+- 证书私钥、规则 feed token 与管理员密码哈希均按最小权限保存；规则 feed token 加密存入
+  SQLite，只写不回显。
+- 审计日志默认保留 90 天、最多 200,000 行；事件库默认限制为 256 MiB / 200,000 行。
+- 镜像内嵌 DB-IP Lite 国家数据库（CC BY 4.0，https://db-ip.com），归属声明随镜像分发到
+  `/usr/share/doc/0waf/geoip-NOTICE.txt`。
+
+## 标签与平台
+
+- 发布 tag 与版本一致（如 `v0.1.2`）；初始仅支持 `linux/amd64`。
+- 基础镜像 `0waf/libwaf` 与 `0waf/libwaf-tools` 由 `libwaf.lock.json` 固定版本与 digest。
+
+## 文档与许可
+
+- 源码与文档：https://github.com/0waf/0waf
+- 部署与运维手册：https://github.com/0waf/0waf/blob/main/deploy/README.md
+- 官网：https://0waf.seclover.com
+- 0waf 采用 Apache License 2.0：https://github.com/0waf/0waf/blob/main/LICENSE
+- 基础镜像 `0waf/libwaf` 与 `0waf/libwaf-tools` 为闭源专有许可，其许可与第三方声明随镜像
+  位于 `/usr/share/libwaf/`。
+- 安全问题请通过 GitHub Security Advisories 私下报告：
+  https://github.com/0waf/0waf/security/advisories/new

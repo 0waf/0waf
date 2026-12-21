@@ -92,6 +92,9 @@ cd ..
 # 公开边界与文档本地链接
 bash scripts/check-public-boundary.sh
 
+# Docker Hub 仓库描述与 Overview 元数据
+python3 scripts/sync-dockerhub.py --dry-run
+
 # 依赖与漏洞检查（无 SBOM 依赖）
 bash scripts/check-dependencies.sh
 
@@ -203,6 +206,8 @@ bash scripts/check-dependencies.sh
 7. 规则更新链路按 v0.1 契约完成集成验收：首次空规则启动、feed 拉取/离线导入、Ed25519 验签、`sequence` 防回滚、失败保留旧规则、移除被引用 ID 拒绝、最近 5 版手动回滚、订阅失效不删规则；
 8. 验证记录明确列出实际运行的命令、版本、镜像 tag/digest 与仍存在的已知限制；`SKIP` 不计为 `PASS`；
 9. 闭源组件与官方服务的 EULA/第三方声明完成法务复核并随发布物提供。
+10. 发布工作流在推送镜像后同步 Docker Hub 仓库描述与 Overview（来源为 `docker/dockerhub.json` 与
+    `docker/DOCKERHUB.md`），CI 使用 `python3 scripts/sync-dockerhub.py --dry-run` 校验元数据。
 
 ## 8. 当前迁移项与验证限制
 
