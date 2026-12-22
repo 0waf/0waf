@@ -302,7 +302,7 @@ waf {
 - 控制面传输与响应头：默认仅回环监听；非回环监听必须启用认证、`Secure` Cookie 与受信反向代理配置，且拒绝非 HTTPS/非受信代理转发的远程请求。所有 API 与控制台响应设置 CSP（兼容 Vite）、`X-Frame-Options: DENY`（及 `frame-ancestors 'none'`）、`Referrer-Policy: no-referrer`，HTTPS 场景增加 HSTS；
 - CSRF token 由会话派生，写请求需要携带 `X-CSRF-Token`；
 - 初始密码可通过 `WAFD_ADMIN_PASSWORD` 一次性注入，永不写入日志或镜像；容器首次启动生成密码哈希与一次性明文文件（`root:root 0600`），首次成功登录后自动删除该明文文件；
-- 外部证书接口支持 `X-API-Key`：Key 必须为 32–256 个可见 ASCII 字符且至少 8 种不同字符，拒绝空白/控制字符；仅保存 SHA-256 哈希（高熵 Key 足以抵抗离线预映像且不耦合主密钥轮换）。同一真实客户端每分钟 5 次验证失败后锁定 5 分钟并告警，返回 429 + `Retry-After`；`POST /api/v1/certificates` 接受会话或 `X-API-Key`（使用 `cert`/`privkey` 字段时要求 API Key），`PATCH /api/v1/certificates/{id}` 仅接受 `X-API-Key`；外部调用无需会话 Cookie/CSRF；轮换与删除仍需管理员会话；
+- 外部证书接口支持 `X-API-Key`：Key 必须为 32–256 个可见 ASCII 字符且至少 8 种不同字符，拒绝空白/控制字符；仅保存 SHA-256 哈希（高熵 Key 足以抵抗离线预映像且不耦合主密钥轮换）。同一真实客户端每分钟 5 次验证失败后锁定 5 分钟并告警，返回 429 + `Retry-After`；`POST /api/v1/certificates` 接受会话或 `X-API-Key`（使用 `cert`/`privkey` 字段时要求 API Key），`PATCH /api/v1/certificates/{id}` 仅接受 `X-API-Key`；外部调用无需会话 Cookie/CSRF；轮换与删除仍需管理员会话。`PATCH` 对新证书要求 `not_after` 晚于现有证书；若与现有证书完全相同（证书链 SHA-256 相同且私钥匹配）则幂等返回 200，不重复写库、不重新物化、不触发站点重载；
 - 审计记录：actor、action、resource type/id、before/after hash、request ID、客户端 IP、User-Agent、结果、错误码与时间；
 - 审计不记录密码、私钥、完整 PEM、请求体、Cookie、Authorization、X-API-Key；敏感字段及 URL userinfo/查询串统一脱敏；后台按保留期与行数上限清理并输出告警；
 

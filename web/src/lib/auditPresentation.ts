@@ -202,6 +202,7 @@ const AUDIT_DETAIL_LABELS: Record<string, string> = {
   date: 'UTC 日期',
   filename: '文件名',
   size_bytes: '文件大小（字节）',
+  unchanged: '证书内容未变化',
 };
 
 const AUDIT_DETAIL_TECHNICAL_KEYS = new Set([

@@ -200,7 +200,7 @@ export function CertificateAPIKeyPanel() {
           </form>
 
           <InlineNote tone="info">
-            外部证书接口使用 X-API-Key 请求头认证；证书更新只接受到期时间晚于当前证书的新证书。
+            外部证书接口使用 X-API-Key 请求头认证；证书更新接受到期时间晚于当前证书的新证书，重复提交当前相同证书会幂等返回成功。
           </InlineNote>
         </div>
       )}

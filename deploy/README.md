@@ -490,7 +490,7 @@ services:
 - 同一客户端每分钟连续失败 5 次后临时锁定 5 分钟，返回 HTTP 429 与 `Retry-After` 并记录告警日志（不含 Key）；全局另有每分钟失败上限。锁定按解析后的真实客户端 IP 隔离并自动过期；
 - 外部调用方使用 `X-API-Key`（无需 Cookie/CSRF）调用：
   - `POST /api/v1/certificates`，请求体包含 `name`、`cert`、`privkey`；
-  - `PATCH /api/v1/certificates/{id}`（仅接受 `X-API-Key`），请求体包含 `cert`、`privkey`，可选 `name`，且新证书 `not_after` 必须晚于现有证书；
+  - `PATCH /api/v1/certificates/{id}`（仅接受 `X-API-Key`），请求体包含 `cert`、`privkey`，可选 `name`；若上传证书与现有证书完全一致（证书链 SHA-256 相同且私钥匹配），幂等返回 200，不重复写库、不重新物化、不触发站点重载；仅当证书内容变化但 `not_after` 不晚于现有证书时返回 400；
 - 外部更新成功后，如证书被活动站点引用，立即走生效管线。
 
 ### 11.3 主密钥

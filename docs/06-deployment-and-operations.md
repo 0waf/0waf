@@ -96,7 +96,7 @@ wafd logd (waf)
 - 私钥在 `control.db` 中以 AES-256-GCM 加密存储，实例化到 artifacts 目录后由部署器安装到 `/etc/waf/certs/<cert_id>/`；
 - 证书或私钥不进入 API 响应、事件、审计日志或控制台输出；
 - 仅当站点绑定 HTTPS 监听器时允许选择证书；被活动站点引用的证书不能删除，轮换/重新物化会立即走生效管线并在失败时回滚；
-- 外部证书更新可使用 `X-API-Key` 调用 `POST /api/v1/certificates` 与 `PATCH /api/v1/certificates/{id}`；Key 必须为 32–256 个可见 ASCII 字符且至少 8 种不同字符，仅存 SHA-256 哈希，连续失败按真实客户端 IP 临时锁定并告警；
+- 外部证书更新可使用 `X-API-Key` 调用 `POST /api/v1/certificates` 与 `PATCH /api/v1/certificates/{id}`；Key 必须为 32–256 个可见 ASCII 字符且至少 8 种不同字符，仅存 SHA-256 哈希，连续失败按真实客户端 IP 临时锁定并告警；`PATCH` 对相同证书幂等返回 200，仅拒绝内容变化但到期时间未晚于当前证书的更新；
 - 主密钥 `/etc/waf/cert-master.key` 丢失会导致已存私钥不可用，必须单独、加密备份；
 - 离线轮换主密钥使用 `wafd rotate-master-key --config <path> --new-master-key-file <path>`（需先停 control）；同一事务会重加密证书私钥与已保存的规则 feed token，任一失败全部回滚。
 

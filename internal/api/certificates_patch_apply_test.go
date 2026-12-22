@@ -107,6 +107,7 @@ func TestCertificatePatchBoundSiteAppliesImmediatelyAndRevertsOnFailure(t *testi
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("PATCH bound certificate = %d, body = %s", resp.StatusCode, body)
 	}
+	patchedETag := resp.Header.Get("ETag")
 	patched := decodeCertificateResponse(t, resp.StatusCode, body)
 	if patched.CommonName != "second.example.com" {
 		t.Fatalf("patched cert = %+v", patched)
@@ -128,6 +129,36 @@ func TestCertificatePatchBoundSiteAppliesImmediatelyAndRevertsOnFailure(t *testi
 	if err != nil {
 		t.Fatalf("read patched key: %v", err)
 	}
+	patchedRecord, err := env.st.GetCertificate(t.Context(), cert.ID)
+	if err != nil {
+		t.Fatalf("GetCertificate patched: %v", err)
+	}
+
+	// Reposting the active certificate from a webhook retry must not trigger
+	// another deployer apply or rewrite storage/files.
+	resp, body = doAPIRequest(
+		t,
+		http.MethodPatch,
+		itemURL,
+		externalCertificatePatchJSON(t, second),
+		nil,
+		"",
+		apiKeyHeader(testCertificateAPIKey),
+	)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("idempotent bound PATCH = %d, body = %s", resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("ETag"); got != patchedETag {
+		t.Fatalf("idempotent bound PATCH ETag = %q, want %q", got, patchedETag)
+	}
+	if env.deployer.requestCount() != 3 {
+		t.Fatalf(
+			"idempotent bound PATCH deployer requests = %d, want 3",
+			env.deployer.requestCount(),
+		)
+	}
+	assertCertificateRecordUnchanged(t, env, patchedRecord)
+	assertCertificateDiskBytes(t, patched, patchedCertBytes, patchedKeyBytes)
 
 	env.deployer.response = func(deployer.Request) (deployer.Response, error) {
 		return deployer.Response{
