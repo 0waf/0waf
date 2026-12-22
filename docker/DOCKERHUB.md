@@ -4,7 +4,7 @@
 检测模块、Go 控制面、React 控制台、事件服务与本地部署器，在保留真实客户端源 IP 的同时提供
 可观测、可审计、可回滚的站点防护。
 
-当前发布镜像为 `0waf/0waf:v0.1.4`，初始仅支持 `linux/amd64`。生产部署请固定版本 tag 或
+当前发布镜像为 `0waf/0waf:v0.1.5`，初始仅支持 `linux/amd64`。生产部署请固定版本 tag 或
 digest，不要依赖可变的 `latest`。
 
 ## 快速开始
@@ -22,7 +22,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<ed25519-public-key>" \
-  0waf/0waf:v0.1.4
+  0waf/0waf:v0.1.5
 
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
@@ -41,6 +41,13 @@ curl -fsS http://127.0.0.1:8443/healthz
 `WAF_COOKIE_SECURE=true`，并仅通过 `WAF_CONTROL_TRUSTED_PROXIES` 信任实际终止 HTTPS 的
 反向代理。远程明文 HTTP 会被拒绝。受信任网络中的明文 HTTP 例外需显式开启
 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭，仅放宽传输层要求，认证仍必须启用）。
+
+## 站点请求头与请求体上限
+
+- 站点可在控制台或 API 配置发往上游的有序请求头列表（默认 `X-Real-IP`、`X-Forwarded-For`、
+  `X-Forwarded-Proto`），支持 NGINX 变量；`Host`/`Connection`/`Upgrade` 等保留头不可覆盖。
+- `client_max_body_size` 与 WAF `waf_body_stream_limit` 独立配置：默认跟随检测上限，
+  可设为 `0` 表示 NGINX 不限制请求体，WAF 仍按自身检测上限判定。
 
 ## 规则源
 
@@ -75,7 +82,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 
 ## 标签与平台
 
-- 发布 tag 与版本一致（如 `v0.1.4`）；初始仅支持 `linux/amd64`。
+- 发布 tag 与版本一致（如 `v0.1.5`）；初始仅支持 `linux/amd64`。
 - 基础镜像 `0waf/libwaf` 与 `0waf/libwaf-tools` 由 `libwaf.lock.json` 固定版本与 digest。
 
 ## 文档与许可

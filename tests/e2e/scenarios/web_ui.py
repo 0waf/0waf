@@ -416,6 +416,24 @@ def _verify_persisted_state(
         "global block page default html",
     )
     site_detail = client.get(f"/api/v1/sites/{site['id']}").json()
+    reporter.require_eq(
+        site_detail.get("client_max_body_size"),
+        0,
+        "site client_max_body_size from Web UI",
+    )
+    reporter.require_eq(
+        site_detail.get("request_headers"),
+        [
+            {"name": "X-Real-IP", "value": "$remote_addr"},
+            {"name": "X-Forwarded-For", "value": "$remote_addr"},
+            {"name": "X-Forwarded-Proto", "value": "$scheme"},
+            {"name": "X-Custom", "value": "hello world"},
+        ],
+        "site request_headers from Web UI",
+    )
+    reporter.pass_(
+        "upstream request headers and client_max_body_size configured in Web UI persist through the API"
+    )
     site_block_page = site_detail.get("block_page") or {}
     reporter.require_eq(
         site_block_page.get("mode"),

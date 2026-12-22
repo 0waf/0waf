@@ -104,13 +104,14 @@ bash scripts/ops-drill.sh --only deployer-down
 | `scripts/e2e-docker.py` | 实时 Compose host 网络：构建/启动/健康、首次登录、监听器/站点即时生效、自研测试规则包导入、自定义规则校验/在线测试与 HTTP 命中、事件、重启持久化与清理 |
 | `scripts/e2e-events.py` | 事件生成、查询、脱敏证据、导出与保留行为 |
 | `scripts/e2e-real-deploy.py` | 多站点、证书、HTTP/HTTPS、整体回滚、漂移与真实部署链路 |
+| `scripts/e2e-site-options.py` | 站点请求头默认/自定义配置与防伪造转发、`client_max_body_size` 与 `waf_body_stream_limit` 拆分（默认跟随、0 不限制、有限值 413、API 校验） |
 | `scripts/e2e-reload-failure.py` | reload 失败注入、自动恢复与观察状态 |
 | `scripts/e2e-geoip.py` | 默认 DB-IP Lite、`WAF_GEOIP_DB` 覆盖/关闭、未知国家、坏/缺失数据库失败；可通过 `--geoip-db`/`GEOIP_DB` 指定数据库 |
 | `scripts/e2e-ban.py` | 默认关闭、手动/自动封禁、热更新无 reload、分档、作用域、白名单优先级、持久化与指标/事件/审计 |
 | `scripts/e2e-block-page.py` | 全局/站点拦截页、场景回退、状态码、安全头/CSP、HEAD、observe 与 custom_config 边界、页面校验失败回滚 |
 | `scripts/e2e-disk-full.py` | 容器内私有 tmpfs 满盘、logd 存活、恢复与事件数据库完整性 |
 | `scripts/e2e-syslog.py` | TLS Syslog 外发：CA 校验与显式跳过校验、默认仅 WAF 事件、UI/API 覆盖与恢复、审计/运维/NGINX 日志与脱敏、故障隔离 |
-| `scripts/e2e-web-ui.py` | 宿主机 Python Playwright 驱动真实浏览器验证控制台（需额外安装 Playwright/Chromium） |
+| `scripts/e2e-web-ui.py` | 宿主机 Python Playwright 驱动真实浏览器验证控制台（含站点请求头与客户端请求体上限表单；需额外安装 Playwright/Chromium） |
 | `scripts/e2e-render-deploy.py` | 配置渲染与包装器、deployer fake-runner 的成功/失败/回滚路径，以及容器内 NGINX 渲染验证 |
 
 运行示例：

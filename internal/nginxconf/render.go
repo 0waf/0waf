@@ -243,8 +243,12 @@ func writeSiteLocation(
 	builder.WriteString("            waf_stream_forward ")
 	builder.WriteString(onOff(site.body.streamForward))
 	builder.WriteString(";\n")
+	clientMaxBodySize := site.body.streamLimitBytes
+	if site.body.clientMaxBodySizeBytes != nil {
+		clientMaxBodySize = *site.body.clientMaxBodySizeBytes
+	}
 	builder.WriteString("            client_max_body_size ")
-	builder.WriteString(formatSize(site.body.streamLimitBytes))
+	builder.WriteString(formatSize(clientMaxBodySize))
 	builder.WriteString(";\n")
 	requestBuffering := site.body.mode != BodyModeHeaderOnly &&
 		!site.body.streamForward
@@ -261,6 +265,13 @@ func writeSiteLocation(
 	builder.WriteString(";\n")
 	builder.WriteString("            proxy_set_header Upgrade $http_upgrade;\n")
 	builder.WriteString("            proxy_set_header Connection $waf_connection_upgrade;\n")
+	for _, header := range site.requestHeaders {
+		builder.WriteString("            proxy_set_header ")
+		builder.WriteString(header.Name)
+		builder.WriteString(" ")
+		builder.WriteString(formatProxyHeaderValue(header.Value))
+		builder.WriteString(";\n")
+	}
 	builder.WriteString("            proxy_buffering off;\n")
 	builder.WriteString("            proxy_read_timeout ")
 	builder.WriteString(longConnectionTimeout)
@@ -329,6 +340,26 @@ func formatListenDirectiveAddress(address string, port int) string {
 		return strconv.Itoa(port)
 	}
 	return domain.FormatListenAddress(address, port)
+}
+
+func formatProxyHeaderValue(value string) string {
+	if value == "" {
+		return `""`
+	}
+	safe := true
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if c <= 0x20 || c == 0x7f || strings.ContainsRune(`"'\\;{}#`, rune(c)) {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return value
+	}
+	escaped := strings.ReplaceAll(value, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+	return `"` + escaped + `"`
 }
 
 func formatSize(bytes int) string {

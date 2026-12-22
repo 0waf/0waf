@@ -122,7 +122,7 @@ wafd help              # 用法
 
 ### 3.2 Site
 
-- 一个站点是一份完整配置文档：`listener_ids`（0–64 个）、精确 `host`、可选 `upstream_host`、可选 `certificate_id`、可选 `custom_config`、可选 `block_page` 覆盖、单一 `upstream` 池与一份 `policy`；
+- 一个站点是一份完整配置文档：`listener_ids`（0–64 个）、精确 `host`、可选 `upstream_host`、可选 `certificate_id`、可选 `custom_config`、可选 `request_headers`、可选 `client_max_body_size`、可选 `block_page` 覆盖、单一 `upstream` 池与一份 `policy`；
 - 站点名称只允许字母、数字、`-`、`_`、`.`，长度 1–64；改名不生成新配置版本、不触发 reload，也不被历史回滚覆盖；
 - 未绑定监听器的站点可以保存并生成版本，但不生成业务 `server`/上游块；
 - 每个站点只有一个精确 Host 和单一上游池，所有路径由 `location /` 转发；
@@ -176,6 +176,8 @@ waf {
 - `body`: `window` 8 KiB–1 MiB，`overlap` ≥1 KiB 且 < window，`stream_limit` 1 B–1 GiB；`stream_forward` 仅允许在 `stream` 模式启用；
 - `family_overrides` 与 `rule_overrides` 只接受当前通用检测族或当前运行时规则目录中存在的值；未知值被拒绝；
 - `custom_rules[].rule_id` 必须存在于全局自定义规则库，`mode` 只能是 `observe`/`block`；
+- `request_headers`：可选有序列表，每项 `{name, value}`；最多 32 项，头名称大小写不敏感唯一且必须是合法 HTTP token，名称 ≤64 字节、值 ≤1024 字节、合计 ≤8 KiB，值禁止控制字符；保留 `Host`/`Connection`/`Upgrade`/`Content-Length`/`Transfer-Encoding`；字段缺省时使用默认三项转发头（`X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto`），显式空数组表示不输出附加头；
+- `client_max_body_size`：可选整数字节数，`0` 表示 NGINX 不限制，或 `1`–`1 GiB`；缺省时等于 `policy.waf.body.stream_limit`；WAF 检测上限仍由 `stream_limit` 控制；
 - `custom_config` 最长 16 KiB，UTF-8，无 NUL/非法控制字节，允许换行与制表符，花括号和引号需配对；最终由 `nginx -t` 验证；
 - `block_page` 单页 ≤32 KiB、页面合计 ≤96 KiB、规范化文档 ≤256 KiB；`custom` 必须有 `default`，`inherit` 页面必须为空。
 

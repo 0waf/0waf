@@ -711,6 +711,7 @@ func buildNginxSite(
 		Host:               doc.Host,
 		UpstreamHost:       doc.UpstreamHost,
 		CustomConfig:       doc.CustomConfig,
+		RequestHeaders:     doc.RequestHeaders,
 		BlockPage:          blockPage,
 		ListenerIDs:        append([]string(nil), doc.ListenerIDs...),
 		CertificatePath:    certPath,
@@ -728,11 +729,12 @@ func buildNginxSite(
 		Mode:           doc.Policy.Mode,
 		PolicyRevision: revision,
 		Body: nginxconf.BodyPolicy{
-			Mode:             body.Mode,
-			WindowBytes:      body.WindowBytes,
-			OverlapBytes:     body.OverlapBytes,
-			StreamLimitBytes: body.StreamLimit,
-			StreamForward:    body.StreamForward,
+			Mode:                   body.Mode,
+			WindowBytes:            body.WindowBytes,
+			OverlapBytes:           body.OverlapBytes,
+			StreamLimitBytes:       body.StreamLimit,
+			StreamForward:          body.StreamForward,
+			ClientMaxBodySizeBytes: doc.ClientMaxBodySize,
 		},
 	}, nil
 }

@@ -115,6 +115,7 @@ python3 scripts/e2e-phase0.py --require
 python3 scripts/e2e-docker.py --require
 python3 scripts/e2e-events.py --require
 python3 scripts/e2e-real-deploy.py --require
+python3 scripts/e2e-site-options.py --require
 python3 scripts/e2e-reload-failure.py --require
 python3 scripts/e2e-geoip.py --require
 python3 scripts/e2e-ban.py --require
@@ -169,6 +170,7 @@ bash scripts/check-dependencies.sh
 | 备份/运维 | SQLite 在线备份、manifest 哈希、恢复校验、deployer 不可用、logd 磁盘压力 | `tests/ops/backup_restore.sh`、`scripts/ops-drill.sh` 非跳过项通过 |
 | 容器基础 | 镜像构建、host 网络启动、首次密码、登录、监听器/站点立即生效、事件与重启持久化 | `scripts/e2e-docker.py --require` 通过 |
 | 配置生效与回滚 | 多站点、证书轮换、整体回滚、reload 失败恢复、漂移观测 | `e2e-real-deploy.py --require`、`e2e-reload-failure.py --require` 通过 |
+| 站点请求头与 Body 上限 | 默认/自定义 `request_headers` 实际转发与防伪造、默认 `client_max_body_size` 跟随 `waf_body_stream_limit`、`client_max_body_size 0` 放行大 Body、有限上限 413、API 保留头校验 | `e2e-site-options.py --require` 与 Web 测试通过 |
 | 事件 | 事件产生、查询、脱敏、导出、统计、存储与磁盘压力 | `e2e-events.py --require`、`e2e-disk-full.py --require` 通过 |
 | GeoIP | 默认 DB-IP Lite、覆盖/关闭、国家策略、坏/缺失数据库失败 | `e2e-geoip.py --require` 通过（需有效 MMDB；错误路径按失败处理） |
 | 封禁 | 手动/自动策略、热更新无 reload、分档、作用域、白名单优先级、重启持久化 | `e2e-ban.py --require` 通过 |
@@ -198,7 +200,7 @@ bash scripts/check-dependencies.sh
 
 ## 7. 发布门禁
 
-发布 `v0.1.4` 前至少满足：
+发布 `v0.1.5` 前至少满足：
 
 1. 公开边界检查通过，且文档中无私有仓库链接、内部地址、旧 GeoIP 路径或限制再分发的旧文案；
 2. Go 测试、`go vet`、静态构建、Web 测试/类型检查/构建全部通过；

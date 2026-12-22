@@ -6,9 +6,9 @@
 
 | 项目 | 当前契约 |
 | --- | --- |
-| 版本 | `v0.1.4` |
+| 版本 | `v0.1.5` |
 | 平台 | 初始仅 `linux/amd64` |
-| 发布镜像 | `docker.io/0waf/0waf:v0.1.4`（不使用 Docker Official Images） |
+| 发布镜像 | `docker.io/0waf/0waf:v0.1.5`（不使用 Docker Official Images） |
 | 部署形态 | Docker Compose host 网络单容器；无端口映射；客户端源 IP 原样保留 |
 | 数据面 | 固定版本 `0waf/libwaf` 基础镜像（NGINX 1.30.9 + `ngx_http_waf_module.so`，无 `libwaf.so`） |
 | 工具镜像 | `0waf/libwaf-tools` 提供 `waf-eval` 与 `waf-pack-check`；运行镜像只内嵌 `waf-eval` |
@@ -16,7 +16,7 @@
 | Web 控制台 | React 19 + Vite + TypeScript，构建到 `/usr/share/waf/web`，由 `wafd control --ui-dir` 托管 |
 | 控制存储 | SQLite WAL；事件库独立；不运行在网络文件系统 |
 | 默认站点策略 | `mode=observe`、`fail_mode=open`、common/vuln 开启、HTTP 限制关闭 |
-| 默认 Body | `stream`，window 64 KiB、overlap 4 KiB、stream_limit 16 MiB、`stream_forward=off` |
+| 默认 Body | `stream`，window 64 KiB、overlap 4 KiB、stream_limit 16 MiB、`stream_forward=off`；客户端 `client_max_body_size` 默认跟随 `stream_limit`，可独立设为 `0`（不限制）或 1 B–1 GiB |
 | 规则来源 | 0waf 不内置漏洞规则；官方托管规则服务为唯一维护/发布/订阅渠道 |
 | 规则许可 | 所有规则 Apache-2.0；101 条基准规则及更新永久免费；新规则默认 30 天（可配置）窗口转免费 |
 | 规则签名 | Ed25519，`key_id` 可扩展，`sequence` 防回滚；官方发布公钥 `key_id=v1`（hex `efef9068ccd6decabffd3512201951d6f8e77a7821de4cea690c0d3a4c4fe07c`）；公开源码构建无默认公钥（注入前 fail-closed）；失败/订阅失效保留旧规则；本地保留最近 5 版手动回滚 |
@@ -25,11 +25,11 @@
 
 ## 2. 当前实现状态
 
-本节区分“当前公开仓库快照已可直接验证的能力”与“v0.1.4 发布契约中仍需完成集成/后续交付的项”，避免把规划写成现状。
+本节区分“当前公开仓库快照已可直接验证的能力”与“v0.1.5 发布契约中仍需完成集成/后续交付的项”，避免把规划写成现状。
 
 ### 2.1 当前快照已具备
 
-- **控制面**：监听器、完整站点配置、不可变版本/整站回滚、上游池、HTTP/HTTPS 回源、PEM 证书导入/加密存储/轮换/重新物化、全局默认策略、全局自定义规则与 `waf-eval` 校验、全局/站点拦截页面、手动/自动封禁、审计日志、事件查询/导出/统计、系统状态与漂移检查。
+- **控制面**：监听器、完整站点配置、不可变版本/整站回滚、上游池、可配置上游请求头、独立 `client_max_body_size`（`0` 表示不限制）、HTTP/HTTPS 回源、PEM 证书导入/加密存储/轮换/重新物化、全局默认策略、全局自定义规则与 `waf-eval` 校验、全局/站点拦截页面、手动/自动封禁、审计日志、事件查询/导出/统计、系统状态与漂移检查。
 - **认证**：单管理员 Argon2id、服务端会话、Cookie、CSRF、登录限速/锁定、有界 KDF 并发与原子失败预算预占、离线会话维护命令；容器入口启用认证并生成 root-only 初始密码文件（首次登录后删除）。
 - **数据面**：固定版本 NGINX + 检测模块、Pack v2 编译与加载、通用检测、漏洞规则（外部导入）、自定义规则、白名单、例外、GeoIP、HTTP 限制、CC、封禁、拦截页面、Body `header_only`/`stream`/`buffer`、事件与 Prometheus 指标。
 - **规则基础**：空规则目录启动（无内置漏洞规则）、`runtime_rule_catalog` 单例、`GET/PUT/POST /api/v1/rule-catalog` 显式导入最小全量规则包或签名 feed 规则包，并触发 Pack 重组与失败回滚。
@@ -40,13 +40,13 @@
 - **Web 控制台**：总览、站点、监听器、防护策略、拦截页面、证书、攻击日志、封禁、审计、系统状态、登录页、规则更新页（`/rule-feed`）与日志外发页（`/syslog`：连接/TLS/来源/高级参数、状态与各来源计数、测试发送、保存实时应用与恢复配置文件默认）；生产构建只连真实 API。
 - **镜像契约与 digest 锁定**：`libwaf.lock.json` 固定 `0waf/libwaf` 与 `0waf/libwaf-tools` 的 `v0.1.2` OCI index digest、`linux/amd64` 平台与 `contract.json` 哈希；`docker/Dockerfile` 默认使用锁定 digest，`scripts/check-libwaf-lock.py` 在 CI 校验；发布构建通过 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY` 注入官方公钥。
 
-### 2.2 v0.1.4 发布契约中仍需完成集成/后续交付
+### 2.2 v0.1.5 发布契约中仍需完成集成/后续交付
 
 - **官方规则服务支付与账号能力**：管理员登录、订阅用户中心与签名规则包下载已实现；订阅者账号密码登录、token 自助管理与真实支付（Stripe/支付宝/微信等）为后续项；v0.1 订阅由服务方管理员手工开通、延期与禁用。
 - **闭源组件许可文本**：镜像随附的专有 EULA、第三方声明与官网许可摘要仍需法务复核定稿。
 - **验收与工具脚本迁移状态**：`scripts/acceptance.py`、`scripts/check-dependencies.sh`、Phase 0 包装与 `scripts/fuzz-smoke.sh` 已按公开仓库当前验证迁移（不再依赖 C 构建、SBOM、性能、语料或规则服务）；`check-dependencies.sh` 默认要求 `govulncheck`，CI/发布安装固定版本 `golang.org/x/vuln/cmd/govulncheck@v1.11.0` 并执行 `--require-govulncheck`；真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.2` 镜像提供，本地缺失显式 `SKIP`，要求真实工具的发布/验收环境缺失失败。
 - **托管 CI**：仓库已附带 `.github/workflows/ci.yml`，运行 Go/Python/边界/依赖扫描/Web 验证；`docker/Dockerfile` 的公开基础镜像固定到核验的 OCI index digest，GitHub Actions 固定到完整 commit SHA；跨仓库 `libwaf` contract 一致性通过 `scripts/check-libwaf-contract.py` 在具备固定镜像时运行；发布镜像构建、digest 锁文件与容器 E2E 仍需发布凭据与环境。
-- **compose 默认镜像**：`compose.yaml` 当前引用本地 `0waf:latest`；使用发布镜像时应通过 Compose 覆盖文件指定 `0waf/0waf:v0.1.4`，本地开发可先构建 `0waf:latest`。
+- **compose 默认镜像**：`compose.yaml` 当前引用本地 `0waf:latest`；使用发布镜像时应通过 Compose 覆盖文件指定 `0waf/0waf:v0.1.5`，本地开发可先构建 `0waf:latest`。
 
 ## 3. 固定运行契约
 

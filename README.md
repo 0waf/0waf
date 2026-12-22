@@ -2,9 +2,9 @@
 
 0waf 是面向单机部署的应用层 Web 应用防火墙（WAF）设备。它把 NGINX 数据面、检测模块、Go 控制面、React 控制台、事件服务与本地部署器打包为一个 Docker 容器，在保留真实客户端源 IP 的同时提供可观测、可审计、可回滚的站点防护能力。
 
-当前文档对应 **v0.1.4**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.4`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
+当前文档对应 **v0.1.5**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.5`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
 
-`v0.1.4` 基于 `0waf/libwaf v0.1.2`（Vectorscan 5.4.13），在 v0.1.3 的控制面安全加固之上，新增基于 UDP/TCP/TLS 的日志外发（Syslog）与 Web 控制台“日志外发”管理页，并让 `WAF_RULE_FEED_URL` 未设置时默认使用官方公开 feed 地址 `https://0waf.seclover.com/api/v1/feed/latest`；`v0.1.3` 及更早镜像不包含后续改动。
+`v0.1.5` 基于 `0waf/libwaf v0.1.2`（Vectorscan 5.4.13），在 v0.1.4 的日志外发与默认 feed 基础上，新增站点级可配置上游请求头（Web 控制台与 API 可编辑、默认三项转发头、保留头保护）与客户端请求体上限拆分（`client_max_body_size` 可设 `0` 表示不限制，独立于 `waf_body_stream_limit` 检测上限），并补充对应容器与浏览器 E2E 覆盖；`v0.1.4` 及更早镜像不包含后续改动。
 
 ## 许可与公开边界
 
@@ -16,7 +16,7 @@
 
 ## 核心能力
 
-- **站点接入**：通过控制台管理监听器、精确域名站点、单一上游池、回源 `Host`、HTTP/HTTPS 回源、站点证书与多站点配置；保存即编译、校验、重载并确认生效。
+- **站点接入**：通过控制台管理监听器、精确域名站点、单一上游池、回源 `Host`、可配置上游请求头、HTTP/HTTPS 回源、站点证书与多站点配置；保存即编译、校验、重载并确认生效。
 - **请求检测**：通用漏洞检测、漏洞防护规则、自定义规则、白名单、例外、GeoIP 国家策略、HTTP 限制、CC 限速、请求体检查与手动/自动封禁。
 - **可解释与可回滚**：每个命中保留规则、字段、置信度与解码路径；站点配置采用不可变版本，支持整站回滚；失败时自动恢复上一生效配置。
 - **观察与拦截**：站点可设置为 `observe` 或 `enforce`，支持 `fail_open`/`fail_closed`、自定义静态拦截页面、按阶段区分的阻断状态码与有界脱敏请求证据。
@@ -49,7 +49,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<deployer-provided-rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<deployer-provided-ed25519-public-key>" \
-  0waf/0waf:v0.1.4
+  0waf/0waf:v0.1.5
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -60,7 +60,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.4
+    image: 0waf/0waf:v0.1.5
     environment:
       WAF_RULE_FEED_URL: "${WAF_RULE_FEED_URL:-}"
       WAF_RULE_FEED_TOKEN: "${WAF_RULE_FEED_TOKEN:-}"

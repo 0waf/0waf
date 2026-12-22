@@ -672,6 +672,9 @@ func TestPreviewConfigGoldenBytesAndHash(t *testing.T) {
             proxy_set_header Host $host;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $waf_connection_upgrade;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto $scheme;
             proxy_buffering off;
             proxy_read_timeout 3600s;
             proxy_send_timeout 3600s;
@@ -679,9 +682,9 @@ func TestPreviewConfigGoldenBytesAndHash(t *testing.T) {
         }
     }
 `
-	const expectedHash = "sha256:4100160eb071cf259efb263110ac99e645a03ef27413768cfa4ae43c004ac2fa"
+	const expectedHash = "sha256:d7396ad45c5c6a272b38f93f97db070d1f2771f87438331afbdcfd4bd24d6153"
 	const expectedPackHash = "sha256:def85ce8e9703967a48b6630e81bae7c421cb3c093a5b5a8ab57260f5164915d"
-	const expectedManifestHash = "sha256:6d75e475fbeba923399917d82290f175b68d86699891644ad369fca90e60bd8b"
+	const expectedManifestHash = "sha256:83c70ac3a6fabb4b7ac3cf2fc7b5397233b1f92374e44ae6c47fa9c9194032f9"
 	const expectedPackSize = 208
 
 	if string(plan.ConfigBytes) != expectedConfig {
@@ -712,7 +715,7 @@ func TestPreviewConfigGoldenBytesAndHash(t *testing.T) {
 		string(plan.SiteConfigs[0].Bytes) != expectedSiteConfig {
 		t.Fatalf("site config bytes do not match golden: %+v", plan.SiteConfigs)
 	}
-	if plan.ConfigName != "sha256-4100160eb071cf259efb263110ac99e645a03ef27413768cfa4ae43c004ac2fa.conf" {
+	if plan.ConfigName != "sha256-d7396ad45c5c6a272b38f93f97db070d1f2771f87438331afbdcfd4bd24d6153.conf" {
 		t.Fatalf("config name = %q", plan.ConfigName)
 	}
 	if plan.PackSHA256 != expectedPackHash ||

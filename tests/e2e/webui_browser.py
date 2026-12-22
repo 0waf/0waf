@@ -548,6 +548,52 @@ class _WebUIFlow:
         )
         self._fill("#site-host", self.site_host)
         self._fill('input[id^="site-server-address-"]', SITE_UPSTREAM)
+        default_options = self._evaluate(
+            """() => {
+                const clientMax = document.querySelector('#site-client-max-body-size');
+                const names = [...document.querySelectorAll(
+                    'input[id^="site-request-header-name-"]'
+                )].map((input) => input.value);
+                const values = [...document.querySelectorAll(
+                    'input[id^="site-request-header-value-"]'
+                )].map((input) => input.value);
+                return {
+                    clientMax: clientMax ? clientMax.value : null,
+                    names,
+                    values,
+                };
+            }"""
+        )
+        self._check(
+            default_options.get("clientMax") == "16777216"
+            and default_options.get("names")
+            == ["X-Real-IP", "X-Forwarded-For", "X-Forwarded-Proto"]
+            and default_options.get("values")
+            == ["$remote_addr", "$remote_addr", "$scheme"],
+            "new site form exposes editable default request headers and client_max_body_size",
+            json.dumps(default_options, ensure_ascii=False),
+        )
+        self._fill("#site-client-max-body-size", "0")
+        self.page.get_by_role(
+            "button",
+            name="添加请求头",
+        ).click(timeout=self.timeout_ms)
+        header_names = self.page.locator('input[id^="site-request-header-name-"]')
+        header_values = self.page.locator('input[id^="site-request-header-value-"]')
+        header_names.nth(3).fill("Host", timeout=self.timeout_ms)
+        self._wait_for(
+            """() => document.body.innerText.includes('该请求头为系统保留，不能覆盖。')
+                && [...document.querySelectorAll(
+                    '[aria-label="保存配置"] button[type="submit"]'
+                )].every((button) => button.disabled)""",
+            "reserved request header validation",
+        )
+        header_names.nth(3).fill("X-Custom", timeout=self.timeout_ms)
+        header_values.nth(3).fill("hello world", timeout=self.timeout_ms)
+        self._check(
+            True,
+            "site form rejects reserved request headers and accepts custom headers and body limit 0",
+        )
         self._wait_for(
             """() => {
                 const button = [...document.querySelectorAll(

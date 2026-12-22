@@ -85,15 +85,17 @@ func (p UpstreamPool) canonical() UpstreamPool {
 // Document is the complete site configuration saved as one immutable site
 // config revision.
 type Document struct {
-	SchemaVersion int                 `json:"schema_version"`
-	ListenerIDs   []string            `json:"listener_ids"`
-	Host          string              `json:"host"`
-	UpstreamHost  string              `json:"upstream_host,omitempty"`
-	CertificateID string              `json:"certificate_id,omitempty"`
-	CustomConfig  string              `json:"custom_config,omitempty"`
-	BlockPage     *blockpage.Override `json:"block_page,omitempty"`
-	Upstream      UpstreamPool        `json:"upstream"`
-	Policy        policy.Document     `json:"policy"`
+	SchemaVersion     int                     `json:"schema_version"`
+	ListenerIDs       []string                `json:"listener_ids"`
+	Host              string                  `json:"host"`
+	UpstreamHost      string                  `json:"upstream_host,omitempty"`
+	CertificateID     string                  `json:"certificate_id,omitempty"`
+	CustomConfig      string                  `json:"custom_config,omitempty"`
+	BlockPage         *blockpage.Override     `json:"block_page,omitempty"`
+	RequestHeaders    *[]domain.RequestHeader `json:"request_headers,omitempty"`
+	ClientMaxBodySize *int                    `json:"client_max_body_size,omitempty"`
+	Upstream          UpstreamPool            `json:"upstream"`
+	Policy            policy.Document         `json:"policy"`
 }
 
 // Default returns a valid starter document with default WAF policy, no
@@ -135,15 +137,17 @@ type upstreamPoolInput struct {
 }
 
 type documentInput struct {
-	SchemaVersion *int                `json:"schema_version"`
-	ListenerIDs   []string            `json:"listener_ids"`
-	Host          *string             `json:"host"`
-	UpstreamHost  *string             `json:"upstream_host"`
-	CertificateID *string             `json:"certificate_id"`
-	CustomConfig  *string             `json:"custom_config"`
-	BlockPage     *blockpage.Override `json:"block_page"`
-	Upstream      *upstreamPoolInput  `json:"upstream"`
-	Policy        *policy.Document    `json:"policy"`
+	SchemaVersion     *int                    `json:"schema_version"`
+	ListenerIDs       []string                `json:"listener_ids"`
+	Host              *string                 `json:"host"`
+	UpstreamHost      *string                 `json:"upstream_host"`
+	CertificateID     *string                 `json:"certificate_id"`
+	CustomConfig      *string                 `json:"custom_config"`
+	BlockPage         *blockpage.Override     `json:"block_page"`
+	RequestHeaders    *[]domain.RequestHeader `json:"request_headers"`
+	ClientMaxBodySize *int                    `json:"client_max_body_size"`
+	Upstream          *upstreamPoolInput      `json:"upstream"`
+	Policy            *policy.Document        `json:"policy"`
 }
 
 // Parse strictly decodes, normalizes, and validates one site config document.
@@ -189,6 +193,14 @@ func Parse(data []byte) (Document, error) {
 	}
 	if input.BlockPage != nil {
 		doc.BlockPage = input.BlockPage
+	}
+	if input.RequestHeaders != nil {
+		headers := append([]domain.RequestHeader{}, (*input.RequestHeaders)...)
+		doc.RequestHeaders = &headers
+	}
+	if input.ClientMaxBodySize != nil {
+		value := *input.ClientMaxBodySize
+		doc.ClientMaxBodySize = &value
 	}
 	if input.Policy != nil {
 		doc.Policy = *input.Policy
@@ -314,6 +326,21 @@ func (d Document) Normalize() (Document, error) {
 	}
 	doc.BlockPage = blockPage
 
+	if doc.RequestHeaders != nil {
+		headers, err := domain.NormalizeRequestHeaders("request_headers", *doc.RequestHeaders)
+		if err != nil {
+			return Document{}, err
+		}
+		doc.RequestHeaders = &headers
+	}
+	if doc.ClientMaxBodySize != nil {
+		if err := domain.ValidateClientMaxBodySize(*doc.ClientMaxBodySize); err != nil {
+			return Document{}, fmt.Errorf("client_max_body_size: %w", err)
+		}
+		value := *doc.ClientMaxBodySize
+		doc.ClientMaxBodySize = &value
+	}
+
 	upstream, err := normalizeUpstream(doc.Upstream)
 	if err != nil {
 		return Document{}, fmt.Errorf("upstream: %w", err)
@@ -405,26 +432,30 @@ func (d Document) CanonicalJSON() ([]byte, error) {
 	}
 	upstream := normalized.Upstream.canonical()
 	type canonicalDocument struct {
-		SchemaVersion int                 `json:"schema_version"`
-		ListenerIDs   []string            `json:"listener_ids"`
-		Host          string              `json:"host"`
-		UpstreamHost  string              `json:"upstream_host,omitempty"`
-		CertificateID string              `json:"certificate_id,omitempty"`
-		CustomConfig  string              `json:"custom_config,omitempty"`
-		BlockPage     *blockpage.Override `json:"block_page,omitempty"`
-		Upstream      UpstreamPool        `json:"upstream"`
-		Policy        json.RawMessage     `json:"policy"`
+		SchemaVersion     int                     `json:"schema_version"`
+		ListenerIDs       []string                `json:"listener_ids"`
+		Host              string                  `json:"host"`
+		UpstreamHost      string                  `json:"upstream_host,omitempty"`
+		CertificateID     string                  `json:"certificate_id,omitempty"`
+		CustomConfig      string                  `json:"custom_config,omitempty"`
+		BlockPage         *blockpage.Override     `json:"block_page,omitempty"`
+		Upstream          UpstreamPool            `json:"upstream"`
+		Policy            json.RawMessage         `json:"policy"`
+		RequestHeaders    *[]domain.RequestHeader `json:"request_headers,omitempty"`
+		ClientMaxBodySize *int                    `json:"client_max_body_size,omitempty"`
 	}
 	canonical := canonicalDocument{
-		SchemaVersion: normalized.SchemaVersion,
-		ListenerIDs:   normalized.ListenerIDs,
-		Host:          normalized.Host,
-		UpstreamHost:  normalized.UpstreamHost,
-		CertificateID: normalized.CertificateID,
-		CustomConfig:  normalized.CustomConfig,
-		BlockPage:     normalized.BlockPage,
-		Upstream:      upstream,
-		Policy:        json.RawMessage(policyJSON),
+		SchemaVersion:     normalized.SchemaVersion,
+		ListenerIDs:       normalized.ListenerIDs,
+		Host:              normalized.Host,
+		UpstreamHost:      normalized.UpstreamHost,
+		CertificateID:     normalized.CertificateID,
+		CustomConfig:      normalized.CustomConfig,
+		BlockPage:         normalized.BlockPage,
+		Upstream:          upstream,
+		Policy:            json.RawMessage(policyJSON),
+		RequestHeaders:    normalized.RequestHeaders,
+		ClientMaxBodySize: normalized.ClientMaxBodySize,
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

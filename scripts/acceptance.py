@@ -20,6 +20,7 @@ E2E_SCRIPTS = [
     "scripts/e2e-block-page.py",
     "scripts/e2e-render-deploy.py",
     "scripts/e2e-real-deploy.py",
+    "scripts/e2e-site-options.py",
     "scripts/e2e-reload-failure.py",
     "scripts/e2e-geoip.py",
     "scripts/e2e-web-ui.py",
