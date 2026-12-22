@@ -6,9 +6,9 @@
 
 | 项目 | 当前契约 |
 | --- | --- |
-| 版本 | `v0.1.5` |
+| 版本 | `v0.1.6` |
 | 平台 | 初始仅 `linux/amd64` |
-| 发布镜像 | `docker.io/0waf/0waf:v0.1.5`（不使用 Docker Official Images） |
+| 发布镜像 | `docker.io/0waf/0waf:v0.1.6`（不使用 Docker Official Images） |
 | 部署形态 | Docker Compose host 网络单容器；无端口映射；客户端源 IP 原样保留 |
 | 数据面 | 固定版本 `0waf/libwaf` 基础镜像（NGINX 1.30.9 + `ngx_http_waf_module.so`，无 `libwaf.so`） |
 | 工具镜像 | `0waf/libwaf-tools` 提供 `waf-eval` 与 `waf-pack-check`；运行镜像只内嵌 `waf-eval` |
@@ -25,28 +25,28 @@
 
 ## 2. 当前实现状态
 
-本节区分“当前公开仓库快照已可直接验证的能力”与“v0.1.5 发布契约中仍需完成集成/后续交付的项”，避免把规划写成现状。
+本节区分“当前公开仓库快照已可直接验证的能力”与“v0.1.6 发布契约中仍需完成集成/后续交付的项”，避免把规划写成现状。
 
 ### 2.1 当前快照已具备
 
-- **控制面**：监听器、完整站点配置、不可变版本/整站回滚、上游池、可配置上游请求头、独立 `client_max_body_size`（`0` 表示不限制）、HTTP/HTTPS 回源、PEM 证书导入/加密存储/轮换/重新物化、全局默认策略、全局自定义规则与 `waf-eval` 校验、全局/站点拦截页面、手动/自动封禁、审计日志、事件查询/导出/统计、系统状态与漂移检查。
+- **控制面**：监听器、完整站点配置、不可变版本/整站回滚、上游池、可配置上游请求头、独立 `client_max_body_size`（`0` 表示不限制）、HTTP/HTTPS 回源、PEM 证书导入/加密存储/轮换/重新物化/外部 API Key 更新（相同证书幂等返回 200）、全局默认策略、全局自定义规则与 `waf-eval` 校验、全局/站点拦截页面、手动/自动封禁、审计日志、事件查询/导出/统计、事件库与归档保留天数控制台配置、`JSONL.zst` 归档分页列表/下载、系统状态与漂移检查。
 - **认证**：单管理员 Argon2id、服务端会话、Cookie、CSRF、登录限速/锁定、有界 KDF 并发与原子失败预算预占、离线会话维护命令；容器入口启用认证并生成 root-only 初始密码文件（首次登录后删除）。
 - **数据面**：固定版本 NGINX + 检测模块、Pack v2 编译与加载、通用检测、漏洞规则（外部导入）、自定义规则、白名单、例外、GeoIP、HTTP 限制、CC、封禁、拦截页面、Body `header_only`/`stream`/`buffer`、事件与 Prometheus 指标。
 - **规则基础**：空规则目录启动（无内置漏洞规则）、`runtime_rule_catalog` 单例、`GET/PUT/POST /api/v1/rule-catalog` 显式导入最小全量规则包或签名 feed 规则包，并触发 Pack 重组与失败回滚。
 - **规则更新**：已实现签名在线 feed 客户端（Ed25519 验签、`key_id`、`sequence` 防回滚、免费/订阅快照合并与离线规则保留）、首次空规则自动检查、默认 24h（可设 `off`）定时检查、手动检查、token 一次性引导与主密钥派生密钥 AES-256-GCM 加密存储、最近 5 版历史与手动回滚 API；离线 `/api/v1/rule-catalog` 导入接受最小全量规则包或签名 feed 规则包（签名包校验 Ed25519、`key_id`、`sequence` 防回滚，并在回滚时重新验签），接入同一校验/生效/审计与历史链路。`compose.yaml` 已透传全部 7 个 `WAF_RULE_FEED_*` 变量（默认空值）。
 - **GeoIP**：镜像构建阶段下载 DB-IP Lite `dbip-country.mmdb`、按固定 SHA-256 校验、安装到默认路径并附带归属声明；`WAF_GEOIP_DB` 支持覆盖路径或 `off`。
 - **日志外发（Syslog）**：`wafd logd` 汇聚 WAF 安全事件、审计日志（提交后回调）与运维日志（`wafd` 进程 `slog`、入口脚本、NGINX 错误日志），经 UDP/TCP/TLS 以 RFC 5424 + JSON envelope 外发；三类来源独立开关（启用后默认仅 WAF 安全事件开启）；TLS 默认校验并支持自定义 CA/mTLS，显式 `insecure_skip_verify` 默认关闭且开启时 UI/日志告警；Web `/syslog` 页面与 `/api/v1/syslog` 提供配置、状态/计数、测试发送、保存实时应用与恢复基线（UI 覆盖持久化于 `control.db`）。
-- **观测与运维**：`logd` 事件校验/脱敏/SQLite/JSONL.zstd 归档/保留与 syslog 汇聚外发；`/__waf/status` 与 `/__waf/metrics` 仅回环；备份恢复脚本、运维演练脚本、公开边界检查脚本。
-- **Web 控制台**：总览、站点、监听器、防护策略、拦截页面、证书、攻击日志、封禁、审计、系统状态、登录页、规则更新页（`/rule-feed`）与日志外发页（`/syslog`：连接/TLS/来源/高级参数、状态与各来源计数、测试发送、保存实时应用与恢复配置文件默认）；生产构建只连真实 API。
+- **观测与运维**：`logd` 事件校验/脱敏/SQLite/`JSONL.zst` 归档/保留与 syslog 汇聚外发；事件库/归档保留天数由控制台覆盖并热应用到 `logd`；`/__waf/status` 与 `/__waf/metrics` 仅回环；备份恢复脚本、运维演练脚本、公开边界检查脚本。
+- **Web 控制台**：总览、站点、监听器、防护策略、拦截页面、证书（含接口导入说明与外部 API Key 面板）、攻击日志（事件列表、归档文件分页/下载、保留设置）、封禁、审计、系统状态、登录页、规则更新页（`/rule-feed`）与日志外发页（`/syslog`：连接/TLS/来源/高级参数、状态与各来源计数、测试发送、保存实时应用与恢复配置文件默认）；生产构建只连真实 API。
 - **镜像契约与 digest 锁定**：`libwaf.lock.json` 固定 `0waf/libwaf` 与 `0waf/libwaf-tools` 的 `v0.1.2` OCI index digest、`linux/amd64` 平台与 `contract.json` 哈希；`docker/Dockerfile` 默认使用锁定 digest，`scripts/check-libwaf-lock.py` 在 CI 校验；发布构建通过 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY` 注入官方公钥。
 
-### 2.2 v0.1.5 发布契约中仍需完成集成/后续交付
+### 2.2 v0.1.6 发布契约中仍需完成集成/后续交付
 
 - **官方规则服务支付与账号能力**：管理员登录、订阅用户中心与签名规则包下载已实现；订阅者账号密码登录、token 自助管理与真实支付（Stripe/支付宝/微信等）为后续项；v0.1 订阅由服务方管理员手工开通、延期与禁用。
 - **闭源组件许可文本**：镜像随附的专有 EULA、第三方声明与官网许可摘要仍需法务复核定稿。
 - **验收与工具脚本迁移状态**：`scripts/acceptance.py`、`scripts/check-dependencies.sh`、Phase 0 包装与 `scripts/fuzz-smoke.sh` 已按公开仓库当前验证迁移（不再依赖 C 构建、SBOM、性能、语料或规则服务）；`check-dependencies.sh` 默认要求 `govulncheck`，CI/发布安装固定版本 `golang.org/x/vuln/cmd/govulncheck@v1.11.0` 并执行 `--require-govulncheck`；真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.2` 镜像提供，本地缺失显式 `SKIP`，要求真实工具的发布/验收环境缺失失败。
 - **托管 CI**：仓库已附带 `.github/workflows/ci.yml`，运行 Go/Python/边界/依赖扫描/Web 验证；`docker/Dockerfile` 的公开基础镜像固定到核验的 OCI index digest，GitHub Actions 固定到完整 commit SHA；跨仓库 `libwaf` contract 一致性通过 `scripts/check-libwaf-contract.py` 在具备固定镜像时运行；发布镜像构建、digest 锁文件与容器 E2E 仍需发布凭据与环境。
-- **compose 默认镜像**：`compose.yaml` 当前引用本地 `0waf:latest`；使用发布镜像时应通过 Compose 覆盖文件指定 `0waf/0waf:v0.1.5`，本地开发可先构建 `0waf:latest`。
+- **compose 默认镜像**：`compose.yaml` 当前引用本地 `0waf:latest`；使用发布镜像时应通过 Compose 覆盖文件指定 `0waf/0waf:v0.1.6`，本地开发可先构建 `0waf:latest`。
 
 ## 3. 固定运行契约
 
@@ -105,7 +105,7 @@
 
 - 事件 schema v1，最大 32 KiB；每事件最多 64 条命中；`matched_text` ≤256 字节；
 - 事件查询默认 50、最大 200；导出默认 1000、最大 10000；
-- 事件库默认保留 30 天、256 MiB、200,000 行，归档 180 天，磁盘水位 90%；写入前执行水位/配额检查并计数驱逐/丢弃；
+- 事件库默认保留 30 天、256 MiB、200,000 行，归档默认保留 180 天，磁盘水位 90%；事件库与归档保留天数可在控制台配置（0–3650，0 表示不按时间清理），覆盖持久化于 `control.db` 并热应用到 `logd`；写入前执行水位/配额检查并计数驱逐/丢弃；
 - 审计日志默认保留 90 天并限制 200,000 行，后台清理时告警；未认证登录/无会话登出噪声按类别聚合限速，已认证管理员操作完整记录；
 - `request` 证据只包含安全 Header 白名单、脱敏 Query、可选 `body_excerpt`（硬上限 2 KiB）与命中摘要；不保存完整 Body/Cookie/Authorization；
 - `observe` 在事件中表示为 `action=allow` + `would_block=true`；

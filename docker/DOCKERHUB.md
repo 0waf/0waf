@@ -4,7 +4,7 @@
 检测模块、Go 控制面、React 控制台、事件服务与本地部署器，在保留真实客户端源 IP 的同时提供
 可观测、可审计、可回滚的站点防护。
 
-当前发布镜像为 `0waf/0waf:v0.1.5`，初始仅支持 `linux/amd64`。生产部署请固定版本 tag 或
+当前发布镜像为 `0waf/0waf:v0.1.6`，初始仅支持 `linux/amd64`。生产部署请固定版本 tag 或
 digest，不要依赖可变的 `latest`。
 
 ## 快速开始
@@ -22,7 +22,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<ed25519-public-key>" \
-  0waf/0waf:v0.1.5
+  0waf/0waf:v0.1.6
 
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
@@ -71,18 +71,25 @@ curl -fsS http://127.0.0.1:8443/healthz
 - 外发使用按来源隔离的有界队列，目标不可达、队列满或消息超长只计数并限频告警，不影响
   请求判定、本地事件/审计存储与查询；首期不做持久化 spool 或历史回补。完整配置见部署手册。
 
+## 攻击日志、归档与保留策略
+
+- 控制台“攻击日志”页（`/events`）提供事件列表、归档文件和保留设置三个页签。
+- “归档文件”分页列出 `/var/log/waf/events` 下按站点与 UTC 日期划分的 `JSONL.zst` 文件，支持按站点筛选和下载原始归档。
+- “保留设置”可在控制台配置事件库与归档保留天数（0–3650，0 表示不按时间清理）；保存后热应用到 `logd` 并持久化覆盖配置，同时立即触发过期数据清理。
+
 ## 配置与安全
 
 - 首次启动自动生成证书主密钥到 `/etc/waf/cert-master.key`（`0400 waf:waf`），请单独加密备份。
 - 证书私钥、规则 feed token 与管理员密码哈希均按最小权限保存；规则 feed token 加密存入
   SQLite，只写不回显。
-- 审计日志默认保留 90 天、最多 200,000 行；事件库默认限制为 256 MiB / 200,000 行。
+- 审计日志默认保留 90 天、最多 200,000 行；事件库默认保留 30 天、限制为 256 MiB / 200,000 行，归档默认保留 180 天；事件库/归档保留天数可在控制台调整。
+- 外部证书 `PATCH` 更新要求新证书 `not_after` 晚于现有证书；重复提交当前相同证书（证书链与私钥匹配）时幂等返回 200，不重复写库、不重新物化、不触发站点重载。
 - 镜像内嵌 DB-IP Lite 国家数据库（CC BY 4.0，https://db-ip.com），归属声明随镜像分发到
   `/usr/share/doc/0waf/geoip-NOTICE.txt`。
 
 ## 标签与平台
 
-- 发布 tag 与版本一致（如 `v0.1.5`）；初始仅支持 `linux/amd64`。
+- 发布 tag 与版本一致（如 `v0.1.6`）；初始仅支持 `linux/amd64`。
 - 基础镜像 `0waf/libwaf` 与 `0waf/libwaf-tools` 由 `libwaf.lock.json` 固定版本与 digest。
 
 ## 文档与许可
