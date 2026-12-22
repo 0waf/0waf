@@ -11,7 +11,7 @@
 
 0waf 不是把 ModSecurity 规则直接翻译进 NGINX 的转换器，也不是额外串联的独立 WAF HTTP 代理。它把站点、监听器、上游、策略版本、规则更新和检测结果组织为可审计、可解释、可回滚的配置。
 
-当前版本为 `v0.1.3`，初始仅支持 `linux/amd64`，唯一受支持的部署形态是 Docker Compose 单容器 appliance（host 网络）。
+当前版本为 `v0.1.4`，初始仅支持 `linux/amd64`，唯一受支持的部署形态是 Docker Compose 单容器 appliance（host 网络）。
 
 ## 2. 目标用户与职责
 

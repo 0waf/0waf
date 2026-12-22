@@ -2,9 +2,9 @@
 
 0waf 是面向单机部署的应用层 Web 应用防火墙（WAF）设备。它把 NGINX 数据面、检测模块、Go 控制面、React 控制台、事件服务与本地部署器打包为一个 Docker 容器，在保留真实客户端源 IP 的同时提供可观测、可审计、可回滚的站点防护能力。
 
-当前文档对应 **v0.1.3**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.3`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
+当前文档对应 **v0.1.4**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.4`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
 
-`v0.1.3` 基于 `0waf/libwaf v0.1.2`（Vectorscan 5.4.13），在 v0.1.2 的请求级解码预算、XSS/SSTI 边界修复、ban socket master 绑定与控制面安全加固之上，新增默认关闭的 `WAF_CONTROL_ALLOW_INSECURE` 逃生开关（仅用于受信任网络中的明文 HTTP 控制面访问）；`v0.1.1` 与 `v0.1.0` 镜像不包含后续改动。
+`v0.1.4` 基于 `0waf/libwaf v0.1.2`（Vectorscan 5.4.13），在 v0.1.3 的控制面安全加固之上，新增基于 UDP/TCP/TLS 的日志外发（Syslog）与 Web 控制台“日志外发”管理页，并让 `WAF_RULE_FEED_URL` 未设置时默认使用官方公开 feed 地址 `https://0waf.seclover.com/api/v1/feed/latest`；`v0.1.3` 及更早镜像不包含后续改动。
 
 ## 许可与公开边界
 
@@ -49,7 +49,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<deployer-provided-rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<deployer-provided-ed25519-public-key>" \
-  0waf/0waf:v0.1.3
+  0waf/0waf:v0.1.4
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -60,7 +60,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.3
+    image: 0waf/0waf:v0.1.4
     environment:
       WAF_RULE_FEED_URL: "${WAF_RULE_FEED_URL:-}"
       WAF_RULE_FEED_TOKEN: "${WAF_RULE_FEED_TOKEN:-}"
