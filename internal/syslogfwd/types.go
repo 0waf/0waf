@@ -131,16 +131,18 @@ type RuntimeStatus struct {
 
 // AdminRequest is one request to the logd control socket.
 type AdminRequest struct {
-	Op     string               `json:"op"`
-	Config *config.SyslogConfig `json:"config,omitempty"`
+	Op        string                       `json:"op"`
+	Config    *config.SyslogConfig         `json:"config,omitempty"`
+	Retention *config.EventRetentionConfig `json:"retention,omitempty"`
 }
 
 // AdminResponse is one response from the logd control socket.
 type AdminResponse struct {
-	OK       bool          `json:"ok"`
-	Error    string        `json:"error,omitempty"`
-	Status   RuntimeStatus `json:"status,omitempty"`
-	TestedAt string        `json:"tested_at,omitempty"`
+	OK        bool                         `json:"ok"`
+	Error     string                       `json:"error,omitempty"`
+	Status    RuntimeStatus                `json:"status,omitempty"`
+	Retention *config.EventRetentionConfig `json:"retention,omitempty"`
+	TestedAt  string                       `json:"tested_at,omitempty"`
 }
 
 // IngestEnvelope is the local audit/operational log wire envelope.

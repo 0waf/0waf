@@ -338,6 +338,7 @@ class _WebUIFlow:
         self._verify_block_pages()
         self._verify_ban_page()
         self._verify_events_page()
+        self._verify_events_management_page()
         self._verify_audit_page()
         self._verify_syslog_page()
         self._verify_request_invariants()
@@ -1457,11 +1458,229 @@ class _WebUIFlow:
             "event-detail ban links to /bans and renders the active rule",
         )
 
+    def _verify_events_management_page(self) -> None:
+        self._click('nav[aria-label="主导航"] a[href="/events"]')
+        self._wait_for_heading_and_text(
+            "攻击日志",
+            ["事件列表", "归档文件", "保留设置", self.seed_path],
+            "events page tabs with seeded event",
+        )
+
+        self._click('button[role="tab"]:has-text("归档文件")')
+        self._wait_for(
+            """() => {
+                const region = document.querySelector(
+                    '[aria-label="归档文件表格"]'
+                );
+                return !!region &&
+                    /\\.jsonl\\.zst/.test(region.innerText || '') &&
+                    !!region.querySelector('button');
+            }""",
+            "archive files table with jsonl.zst and download action",
+        )
+        archive_state = self._evaluate(
+            """() => {
+                const region = document.querySelector(
+                    '[aria-label="归档文件表格"]'
+                );
+                const rows = region
+                    ? [...region.querySelectorAll('tbody tr')]
+                    : [];
+                return {
+                    rows: rows.length,
+                    hasZst: rows.some((row) =>
+                        /\\.jsonl\\.zst/.test(row.textContent || '')
+                    ),
+                    hasSiteFilter: !!document.querySelector(
+                        '#event-archive-site-filter'
+                    ),
+                    problems: document.querySelectorAll('.problem-note').length,
+                };
+            }"""
+        )
+        self._check(
+            archive_state.get("rows", 0) >= 1
+            and archive_state.get("hasZst") is True
+            and archive_state.get("hasSiteFilter") is True
+            and archive_state.get("problems") == 0,
+            "Archive files tab lists JSONL.zst files with site filter",
+            json.dumps(archive_state, ensure_ascii=False),
+        )
+        self._check_request_ok(
+            "GET",
+            "/api/v1/events/archives",
+            200,
+            "Archive files tab loaded GET /api/v1/events/archives with 200",
+        )
+
+        with self.page.expect_download(timeout=self.timeout_ms) as download_info:
+            self._click(
+                '[aria-label="归档文件表格"] tbody tr .row-action button'
+            )
+        download = download_info.value
+        suggested = download.suggested_filename
+        downloaded_path = download.path()
+        downloaded_size = (
+            downloaded_path.stat().st_size if downloaded_path is not None else 0
+        )
+        self._check(
+            suggested.endswith(".jsonl.zst") and downloaded_size > 0,
+            "Archive download produces a non-empty .jsonl.zst file",
+            f"filename={suggested!r} size={downloaded_size}",
+        )
+        archive_download_requests = [
+            record
+            for record in self._order
+            if record["method"] == "GET"
+            and (
+                self._same_origin_path(record["url"]) or ""
+            ).startswith("/api/v1/events/archives/")
+            and record["status"] == 200
+        ]
+        self._check(
+            bool(archive_download_requests),
+            "Archive download fetched the archive through the authenticated API",
+        )
+
+        self._click('button[role="tab"]:has-text("保留设置")')
+        self._wait_for(
+            """() => {
+                const retention = document.querySelector(
+                    '#event-retention-days'
+                );
+                const archive = document.querySelector(
+                    '#event-archive-retention-days'
+                );
+                const text = document.body ? document.body.innerText : '';
+                return !!retention && !!archive &&
+                    text.includes('配置来源') &&
+                    text.includes('当前生效') &&
+                    text.includes('保存保留设置');
+            }""",
+            "retention settings form",
+        )
+        initial_retention = self._evaluate(
+            """() => ({
+                retention: document.querySelector(
+                    '#event-retention-days'
+                )?.value,
+                archive: document.querySelector(
+                    '#event-archive-retention-days'
+                )?.value,
+                source: document.body ? document.body.innerText : '',
+            })"""
+        )
+        self._check(
+            initial_retention.get("retention") == "30"
+            and initial_retention.get("archive") == "180"
+            and "配置文件默认" in str(initial_retention.get("source", "")),
+            "Retention form shows baseline 30/180 days from config",
+            json.dumps(
+                {
+                    "retention": initial_retention.get("retention"),
+                    "archive": initial_retention.get("archive"),
+                },
+                ensure_ascii=False,
+            ),
+        )
+        self._check_request_ok(
+            "GET",
+            "/api/v1/events/retention",
+            200,
+            "Retention tab loaded GET /api/v1/events/retention with 200",
+        )
+
+        self._fill("#event-retention-days", "7")
+        self._fill("#event-archive-retention-days", "14")
+        self._click('button[type="submit"]:has-text("保存保留设置")')
+        self._wait_for(
+            """() => {
+                const retention = document.querySelector(
+                    '#event-retention-days'
+                );
+                const archive = document.querySelector(
+                    '#event-archive-retention-days'
+                );
+                const text = document.body ? document.body.innerText : '';
+                const saved = [...document.querySelectorAll('[role="status"]')]
+                    .some((item) =>
+                        (item.textContent || '').includes(
+                            '攻击日志保留设置已保存并应用'
+                        )
+                    );
+                return retention?.value === '7' &&
+                    archive?.value === '14' &&
+                    text.includes('控制台覆盖') &&
+                    text.includes('事件库 7 天') &&
+                    saved;
+            }""",
+            "retention settings saved with 7/14 days",
+        )
+        self._check_request_ok(
+            "PUT",
+            "/api/v1/events/retention",
+            200,
+            "Retention save PUT /api/v1/events/retention returned 200",
+        )
+
+        def handle_dialog(dialog: Any) -> None:
+            dialog.accept()
+
+        self.page.on("dialog", handle_dialog)
+        try:
+            self._click('button:has-text("恢复默认")')
+            self._wait_for(
+                """() => {
+                    const retention = document.querySelector(
+                        '#event-retention-days'
+                    );
+                    const archive = document.querySelector(
+                        '#event-archive-retention-days'
+                    );
+                    const text = document.body ? document.body.innerText : '';
+                    return retention?.value === '30' &&
+                        archive?.value === '180' &&
+                        text.includes('配置文件默认');
+                }""",
+                "retention settings restored to baseline 30/180 days",
+            )
+        finally:
+            self.page.remove_listener("dialog", handle_dialog)
+        self._check_request_ok(
+            "DELETE",
+            "/api/v1/events/retention",
+            200,
+            "Retention reset DELETE /api/v1/events/retention returned 200",
+        )
+
+        self._click('button[role="tab"]:has-text("事件列表")')
+        self._wait_for_heading_and_text(
+            "攻击日志",
+            [self.seed_path, "攻击记录"],
+            "events list tab after archive and retention management",
+        )
+        self._check(
+            self._evaluate(
+                "() => document.querySelectorAll('.problem-note').length"
+            )
+            == 0,
+            "Events list remains healthy after archive and retention tabs",
+        )
+
     def _verify_audit_page(self) -> None:
         self._click('nav[aria-label="主导航"] a[href="/audit"]')
         self._wait_for_heading_and_text(
             "审计日志",
-            ["管理员登录", "创建站点", "创建封禁", "修改封禁配置", "修改拦截页面"],
+            [
+                "管理员登录",
+                "创建站点",
+                "创建封禁",
+                "修改封禁配置",
+                "修改拦截页面",
+                "配置攻击日志保留策略",
+                "恢复攻击日志保留默认策略",
+                "下载攻击日志归档",
+            ],
             "audit page with login and site.create entries",
         )
         audit_state = self._evaluate(
@@ -1478,6 +1697,9 @@ class _WebUIFlow:
                     hasBanCreate: text.includes('创建封禁'),
                     hasBanPolicy: text.includes('修改封禁配置'),
                     hasBlockPage: text.includes('修改拦截页面'),
+                    hasRetentionConfigure: text.includes('配置攻击日志保留策略'),
+                    hasRetentionReset: text.includes('恢复攻击日志保留默认策略'),
+                    hasArchiveDownload: text.includes('下载攻击日志归档'),
                 };
             }"""
         )
@@ -1488,8 +1710,11 @@ class _WebUIFlow:
             and audit_state.get("hasSiteCreate") is True
             and audit_state.get("hasBanCreate") is True
             and audit_state.get("hasBanPolicy") is True
-            and audit_state.get("hasBlockPage") is True,
-            "Audit page renders login, site creation, ban creation, ban policy, and block page entries",
+            and audit_state.get("hasBlockPage") is True
+            and audit_state.get("hasRetentionConfigure") is True
+            and audit_state.get("hasRetentionReset") is True
+            and audit_state.get("hasArchiveDownload") is True,
+            "Audit page renders login, site, ban, block page, archive download, and retention entries",
             json.dumps(audit_state, ensure_ascii=False),
         )
 

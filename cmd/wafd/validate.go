@@ -32,14 +32,15 @@ type validateDeployerSummary struct {
 }
 
 type validateLogdSummary struct {
-	Socket           string `json:"socket"`
-	ForwardSocket    string `json:"forward_socket"`
-	ControlSocket    string `json:"control_socket"`
-	EventDatabase    string `json:"event_database"`
-	ArchiveDir       string `json:"archive_dir"`
-	RetentionDays    int    `json:"retention_days"`
-	MaxDatabaseBytes int64  `json:"max_database_bytes"`
-	MaxEventRows     int64  `json:"max_event_rows"`
+	Socket               string `json:"socket"`
+	ForwardSocket        string `json:"forward_socket"`
+	ControlSocket        string `json:"control_socket"`
+	EventDatabase        string `json:"event_database"`
+	ArchiveDir           string `json:"archive_dir"`
+	RetentionDays        int    `json:"retention_days"`
+	ArchiveRetentionDays int    `json:"archive_retention_days"`
+	MaxDatabaseBytes     int64  `json:"max_database_bytes"`
+	MaxEventRows         int64  `json:"max_event_rows"`
 }
 
 type validateSyslogSummary struct {
@@ -102,14 +103,15 @@ func runValidate(args []string, stdout, stderr io.Writer) error {
 			AllowedGIDs:   append([]uint32{}, cfg.Deployer.AllowedGIDs...),
 		},
 		Logd: validateLogdSummary{
-			Socket:           cfg.Logd.Socket,
-			ForwardSocket:    cfg.Logd.ForwardSocket,
-			ControlSocket:    cfg.Logd.ControlSocket,
-			EventDatabase:    cfg.Logd.EventDatabase,
-			ArchiveDir:       cfg.Logd.ArchiveDir,
-			RetentionDays:    cfg.Logd.RetentionDays,
-			MaxDatabaseBytes: cfg.Logd.MaxDatabaseBytes,
-			MaxEventRows:     cfg.Logd.MaxEventRows,
+			Socket:               cfg.Logd.Socket,
+			ForwardSocket:        cfg.Logd.ForwardSocket,
+			ControlSocket:        cfg.Logd.ControlSocket,
+			EventDatabase:        cfg.Logd.EventDatabase,
+			ArchiveDir:           cfg.Logd.ArchiveDir,
+			RetentionDays:        cfg.Logd.RetentionDays,
+			ArchiveRetentionDays: cfg.Logd.ArchiveRetentionDays,
+			MaxDatabaseBytes:     cfg.Logd.MaxDatabaseBytes,
+			MaxEventRows:         cfg.Logd.MaxEventRows,
 		},
 		Syslog: validateSyslogSummary{
 			Enabled:               cfg.Syslog.Enabled,

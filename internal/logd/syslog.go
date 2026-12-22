@@ -156,6 +156,31 @@ func (s *Server) handleSyslogAdmin(
 	ctx context.Context,
 	req syslogfwd.AdminRequest,
 ) syslogfwd.AdminResponse {
+	switch req.Op {
+	case "retention_status":
+		cfg := s.retentionConfig()
+		return syslogfwd.AdminResponse{OK: true, Retention: &cfg}
+	case "retention_apply":
+		if req.Retention == nil {
+			return syslogfwd.AdminResponse{
+				OK:    false,
+				Error: "retention config is required",
+			}
+		}
+		if err := s.applyRetention(*req.Retention); err != nil {
+			return syslogfwd.AdminResponse{
+				OK:    false,
+				Error: syslogfwd.SanitizeText(err.Error(), 512),
+			}
+		}
+		cfg := s.retentionConfig()
+		s.logger.Info(
+			"logd retention settings updated",
+			"retention_days", cfg.RetentionDays,
+			"archive_retention_days", cfg.ArchiveRetentionDays,
+		)
+		return syslogfwd.AdminResponse{OK: true, Retention: &cfg}
+	}
 	if s.syslogManager == nil {
 		return syslogfwd.AdminResponse{
 			OK:    false,

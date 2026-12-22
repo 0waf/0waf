@@ -70,14 +70,14 @@ wafd help              # 用法
 | `deployer.max_request_bytes` | `65536` | 部署器请求上限 |
 | `logd.socket` | `/run/waf-events/events.sock` | 事件 socket |
 | `logd.forward_socket` | 空（容器入口设为 `/run/waf-log/forward.sock`） | 内部审计/运维日志 Unix datagram 入口 |
-| `logd.control_socket` | 空（容器入口设为 `/run/waf-log/control.sock`） | 控制面查询/应用 syslog 配置的本地控制 socket |
+| `logd.control_socket` | 空（容器入口设为 `/run/waf-log/control.sock`） | 控制面查询/应用 syslog 与攻击日志保留设置的本地控制 socket |
 | `logd.event_database` | `/var/lib/waf/events.db` | 事件 SQLite；容器可通过 `WAF_EVENT_DATABASE` 指向独立卷中的路径 |
 | `logd.archive_dir` | `/var/log/waf/events` | JSONL.zstd 归档目录 |
 | `logd.queue_capacity` | `4096` | 有界事件队列（1–65536） |
 | `logd.request_samples` | `false` | 容器入口默认由 `WAF_LOG_REQUEST_SAMPLES` 设为 `true` |
 | `logd.max_request_sample_bytes` | `8192` | 配置上限 0–8 KiB；单事件摘录硬上限 2 KiB |
-| `logd.retention_days` | `30` | 事件库保留天数（可为 0） |
-| `logd.archive_retention_days` | `180` | 归档保留天数（可为 0） |
+| `logd.retention_days` | `30` | 事件库保留天数（0–3650，0 表示不按时间清理）；可在控制台配置并热应用，UI 覆盖持久化于 `control.db` |
+| `logd.archive_retention_days` | `180` | 归档保留天数（0–3650，0 表示不按时间清理）；可在控制台配置并热应用，UI 覆盖持久化于 `control.db` |
 | `logd.disk_watermark_percent` | `90` | 磁盘水位（1–100） |
 | `logd.max_database_bytes` | `268435456`（256 MiB） | 事件库目标字节上限（主文件 + 有界 WAL）；写入前检查并驱逐/丢弃 |
 | `logd.max_event_rows` | `200000` | 事件库行数上限；写入前超限驱逐最旧行 |
@@ -274,6 +274,9 @@ waf {
 | GET/POST | `/api/v1/events` | 全局事件查询 |
 | GET | `/api/v1/events/{id}` | 事件详情 |
 | GET | `/api/v1/events/export`、`/events/stats` | 事件导出/统计 |
+| GET/PUT/DELETE | `/api/v1/events/retention` | 读取/保存/恢复攻击日志保留设置（事件库与归档保留天数，0–3650；保存后热应用到 `logd`，写操作需认证/CSRF 并写审计） |
+| GET | `/api/v1/events/archives` | 分页列出 `JSONL.zst` 归档文件；支持 `site_id`、`page`、`limit`（1–100，默认 20），按 UTC 日期倒序 |
+| GET | `/api/v1/events/archives/{site_id}/{filename}` | 下载单个 `YYYYMMDD.jsonl.zst` 归档文件（流式、不跟随符号链接，写入下载审计） |
 | POST | `/api/v1/events/{event_id}/ban` | 从事件一键封禁来源 IP |
 | GET/POST | `/api/v1/bans` | 手动封禁列表/创建 |
 | GET/PATCH/DELETE | `/api/v1/bans/{id}` | 手动封禁详情/局部更新/删除 |

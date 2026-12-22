@@ -53,6 +53,7 @@ const (
 	MaxLogdDiskWatermarkPercent     = 100
 	DefaultLogdDiskWatermarkPercent = 90
 	MinLogdRetentionDays            = 0
+	MaxLogdRetentionDays            = 3650
 	MinLogdMaxDatabaseBytes         = int64(1 << 20)
 	MaxLogdMaxDatabaseBytes         = int64(16 << 30)
 	DefaultLogdMaxDatabaseBytes     = int64(256 << 20)

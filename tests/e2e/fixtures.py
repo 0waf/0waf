@@ -540,8 +540,9 @@ def seed_event_payload(
     site_id: str = "site_e2e_web_ui",
     host: str = "e2e.example.test",
     user_agent: str = "Mozilla/5.0 E2E Browser",
+    timestamp: str | None = None,
 ) -> bytes:
-    now = (
+    now = timestamp or (
         datetime.datetime.now(datetime.timezone.utc)
         .isoformat(timespec="milliseconds")
         .replace("+00:00", "Z")

@@ -51,6 +51,7 @@ type applyCoordinator struct {
 
 type eventQueryService struct {
 	database   string
+	archiveDir string
 	mu         sync.Mutex
 	reader     *logd.EventReader
 	readerInfo os.FileInfo
@@ -82,11 +83,23 @@ type syslogRuntime struct {
 	lastTest time.Time
 }
 
+type eventRetentionRuntime struct {
+	baseline config.EventRetentionConfig
+	admin    EventRetentionAdmin
+}
+
 // SyslogAdmin is the local logd syslog control client used by the API.
 type SyslogAdmin interface {
 	Status(ctx context.Context) (syslogfwd.RuntimeStatus, error)
 	Apply(ctx context.Context, cfg config.SyslogConfig) (syslogfwd.RuntimeStatus, error)
 	Test(ctx context.Context) (time.Time, error)
+}
+
+// EventRetentionAdmin is the local logd retention control client used by the
+// API.
+type EventRetentionAdmin interface {
+	RetentionStatus(ctx context.Context) (config.EventRetentionConfig, error)
+	ApplyRetention(ctx context.Context, cfg config.EventRetentionConfig) (config.EventRetentionConfig, error)
 }
 
 // API is the control-plane HTTP handler.
@@ -111,6 +124,7 @@ type API struct {
 	bans                   *banadmin.Service
 	ruleFeed               *rulefeed.Service
 	syslog                 syslogRuntime
+	eventRetention         eventRetentionRuntime
 	handler                http.Handler
 }
 
@@ -138,6 +152,7 @@ type Options struct {
 	Bans                   *banadmin.Service
 	RuleFeed               RuleFeedOptions
 	Syslog                 SyslogOptions
+	EventRetention         EventRetentionOptions
 	TrustedProxies         []string
 	RequireSecureTransport bool
 }
@@ -172,6 +187,12 @@ type SyslogOptions struct {
 	Admin    SyslogAdmin
 }
 
+// EventRetentionOptions configures UI/API attack-log retention management.
+type EventRetentionOptions struct {
+	Baseline config.EventRetentionConfig
+	Admin    EventRetentionAdmin
+}
+
 type ApplyOptions struct {
 	ArtifactsRoot           string
 	InstallRoot             string
@@ -182,7 +203,8 @@ type ApplyOptions struct {
 }
 
 type EventQueryOptions struct {
-	Database string
+	Database   string
+	ArchiveDir string
 }
 
 type DeployerStatusOptions struct {
@@ -238,7 +260,10 @@ func NewAPIWithOptions(st *store.Store, logger *slog.Logger, options Options) *A
 			nginxRuntime:            nginxRuntime,
 			deployer:                options.Apply.Deployer,
 		},
-		events: eventQueryService{database: options.Events.Database},
+		events: eventQueryService{
+			database:   options.Events.Database,
+			archiveDir: options.Events.ArchiveDir,
+		},
 		certificates: certificateRuntime{
 			key:            options.Certificates.MasterKey,
 			materializeDir: materializeDir,
@@ -257,6 +282,10 @@ func NewAPIWithOptions(st *store.Store, logger *slog.Logger, options Options) *A
 	a.syslog = syslogRuntime{
 		baseline: baseline,
 		admin:    options.Syslog.Admin,
+	}
+	a.eventRetention = eventRetentionRuntime{
+		baseline: options.EventRetention.Baseline,
+		admin:    options.EventRetention.Admin,
 	}
 	auditRetentionDays := options.Audit.RetentionDays
 	if auditRetentionDays <= 0 {

@@ -110,7 +110,7 @@ docker compose exec waf cat /var/lib/waf/initial-admin-password
 
 `WAF_COOKIE_SECURE` 默认 `true`，会话 Cookie 仅通过 HTTPS（或可信 HTTPS 反向代理）发送。仅在本机回环做明文 HTTP 调试时，才显式设置 `WAF_COOKIE_SECURE=false`；非回环监听搭配 `cookie_secure=false` 或关闭认证会被配置校验拒绝，除非显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭）。证书主密钥首次启动时自动生成到 `/etc/waf/cert-master.key`（`0400 waf:waf`），请单独、加密备份。
 
-审计日志默认保留 90 天、最多 200,000 行，后台定期清理并在清理或达到上限时输出告警日志；可通过 `WAF_AUDIT_RETENTION_DAYS` 与 `WAF_AUDIT_MAX_ROWS` 调整。事件库同样默认限制为 256 MiB / 200,000 行，写入前检查磁盘水位与配额，超限事件从事件库丢弃/驱逐并计数，详见 [deploy/README.md](deploy/README.md)。
+审计日志默认保留 90 天、最多 200,000 行，后台定期清理并在清理或达到上限时输出告警日志；可通过 `WAF_AUDIT_RETENTION_DAYS` 与 `WAF_AUDIT_MAX_ROWS` 调整。事件库默认保留 30 天、归档默认保留 180 天，可在控制台“攻击日志”页的“保留设置”与“归档文件”中配置和下载；事件库同样默认限制为 256 MiB / 200,000 行，写入前检查磁盘水位与配额，超限事件从事件库丢弃/驱逐并计数，详见 [deploy/README.md](deploy/README.md)。
 
 ### 日志外发（Syslog）
 

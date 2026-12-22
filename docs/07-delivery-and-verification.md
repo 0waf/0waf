@@ -171,12 +171,12 @@ bash scripts/check-dependencies.sh
 | 容器基础 | 镜像构建、host 网络启动、首次密码、登录、监听器/站点立即生效、事件与重启持久化 | `scripts/e2e-docker.py --require` 通过 |
 | 配置生效与回滚 | 多站点、证书轮换、整体回滚、reload 失败恢复、漂移观测 | `e2e-real-deploy.py --require`、`e2e-reload-failure.py --require` 通过 |
 | 站点请求头与 Body 上限 | 默认/自定义 `request_headers` 实际转发与防伪造、默认 `client_max_body_size` 跟随 `waf_body_stream_limit`、`client_max_body_size 0` 放行大 Body、有限上限 413、API 保留头校验 | `e2e-site-options.py --require` 与 Web 测试通过 |
-| 事件 | 事件产生、查询、脱敏、导出、统计、存储与磁盘压力 | `e2e-events.py --require`、`e2e-disk-full.py --require` 通过 |
+| 事件 | 事件产生、查询、脱敏、导出、统计、归档分页/下载、保留设置、存储与磁盘压力 | `e2e-events.py --require`、`e2e-disk-full.py --require` 通过 |
 | GeoIP | 默认 DB-IP Lite、覆盖/关闭、国家策略、坏/缺失数据库失败 | `e2e-geoip.py --require` 通过（需有效 MMDB；错误路径按失败处理） |
 | 封禁 | 手动/自动策略、热更新无 reload、分档、作用域、白名单优先级、重启持久化 | `e2e-ban.py --require` 通过 |
 | 拦截页面 | 默认/封禁/CC 场景、状态码、CSP/安全头、HEAD、observe 与回滚 | `e2e-block-page.py --require` 与 Web 测试通过 |
 | 日志外发 | Syslog TLS CA 校验与显式跳过校验、默认仅 WAF 事件、UI/API 覆盖与恢复、审计/运维/NGINX 日志脱敏、故障隔离 | `e2e-syslog.py --require` 与 Web 测试通过 |
-| 浏览器 | 登录、站点/策略编辑、拦截页面、历史版本、事件/封禁、系统页 | `e2e-web-ui.py --require` 通过（需 Playwright/Chromium） |
+| 浏览器 | 登录、站点/策略编辑、拦截页面、历史版本、事件/归档/保留设置/封禁、系统页 | `e2e-web-ui.py --require` 通过（需 Playwright/Chromium） |
 | 规则更新（后端） | 首次空规则启动、在线签名 feed、token 加密/清除、首次/定时/手动检查、验签/防回滚/失败保留、离线 `rule-catalog` 导入、最近 5 版回滚 | 公开仓库 Go 测试覆盖；E2E 使用自研测试规则包与自定义规则；真实规则服务集成在发布流程验收 |
 | 规则工具（可选） | `waf-eval` / `waf-pack-check` 从固定工具镜像加载 Pack 并评估请求 | 配置 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.2` 镜像时通过；本地缺失显式 `SKIP`，要求真实工具的环境缺失失败（公开仓库基础 CI 不依赖该镜像） |
 

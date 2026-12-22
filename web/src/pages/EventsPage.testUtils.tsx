@@ -4,6 +4,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { createHttpClient } from '../api/client';
 import { ApiProvider } from '../api/context';
+import { ToastProvider } from '../state/ToastContext';
 import type {
   EventPage,
   RuleCatalog,
@@ -217,6 +218,11 @@ export type FetchOverrides = {
   events?: Response | ((url: URL, init?: RequestInit) => Response);
   detail?: (id: string, url: URL) => Response;
   exportResult?: (url: URL) => Response;
+  archives?: (url: URL) => Response;
+  archiveDownload?: (siteId: string, filename: string) => Response;
+  retention?: () => Response;
+  retentionUpdate?: (init?: RequestInit) => Response;
+  retentionReset?: () => Response;
   sites?: () => Response;
   rules?: () => Response;
 };
@@ -240,6 +246,42 @@ export function installFetch(overrides: FetchOverrides = {}) {
         throw new Error(`unexpected export ${url.pathname}${url.search}`);
       }
       return overrides.exportResult(url);
+    }
+    if (url.pathname === '/api/v1/events/archives') {
+      if (!overrides.archives) {
+        throw new Error(`unexpected archives ${url.pathname}${url.search}`);
+      }
+      return overrides.archives(url);
+    }
+    if (url.pathname.startsWith('/api/v1/events/archives/')) {
+      if (!overrides.archiveDownload) {
+        throw new Error(`unexpected archive download ${url.pathname}`);
+      }
+      const rest = url.pathname.slice('/api/v1/events/archives/'.length);
+      const slash = rest.indexOf('/');
+      if (slash <= 0) throw new Error(`invalid archive download ${url.pathname}`);
+      return overrides.archiveDownload(
+        decodeURIComponent(rest.slice(0, slash)),
+        decodeURIComponent(rest.slice(slash + 1)),
+      );
+    }
+    if (url.pathname === '/api/v1/events/retention') {
+      if (init?.method === 'PUT') {
+        if (!overrides.retentionUpdate) {
+          throw new Error('unexpected retention update');
+        }
+        return overrides.retentionUpdate(init);
+      }
+      if (init?.method === 'DELETE') {
+        if (!overrides.retentionReset) {
+          throw new Error('unexpected retention reset');
+        }
+        return overrides.retentionReset();
+      }
+      if (!overrides.retention) {
+        throw new Error('unexpected retention load');
+      }
+      return overrides.retention();
     }
     if (url.pathname.startsWith('/api/v1/events/')) {
       const id = decodeURIComponent(url.pathname.slice('/api/v1/events/'.length));
@@ -265,12 +307,14 @@ export function renderEvents(entry = '/events') {
   });
   return render(
     <ApiProvider client={client}>
-      <MemoryRouter initialEntries={[entry]}>
-        <Routes>
-          <Route path="/events" element={<EventsPage />} />
-          <Route path="/events/:eventId" element={<EventDetailPage />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[entry]}>
+          <Routes>
+            <Route path="/events" element={<EventsPage />} />
+            <Route path="/events/:eventId" element={<EventDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     </ApiProvider>,
   );
 }

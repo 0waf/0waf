@@ -531,6 +531,8 @@ wafd rotate-master-key --config /etc/waf/waf.yaml --new-master-key-file /path/to
 - NGINX worker 向 `/run/waf-events/events.sock` 发送非阻塞、有界 schema v1 JSON 事件；
 - `wafd logd` 校验、脱敏并写入 `/var/lib/waf/events.db`（WAL）与 `/var/log/waf/events` 下按站点/UTC 日期划分的 `JSONL.zstd` 归档；
 - 默认：事件库保留 30 天、归档保留 180 天、磁盘水位 90%、事件库上限 256 MiB / 200,000 行；每次写入前检查事件库所在文件系统水位与配额，超限时驱逐最旧行、回退到仅归档（归档也有水位检查），无法写入则丢弃并计数；
+- 控制台“攻击日志 → 保留设置”可配置事件库与归档保留天数（0–3650，0 表示不按时间清理）；保存/恢复默认通过 `GET/PUT/DELETE /api/v1/events/retention` 持久化到 `control.db` 并经本地控制 socket 热应用到 `logd`，写入审计日志；`logd` 重启时会读取该覆盖；
+- 控制台“攻击日志 → 归档文件”通过 `GET /api/v1/events/archives` 分页列出归档文件（支持按站点筛选），通过 `GET /api/v1/events/archives/{site_id}/{filename}` 下载原始 `JSONL.zst`；下载仅接受登录管理员会话并记录 `event_archive.download` 审计；
 - `logd` 统计包含 `database_bytes`、`database_rows`、`db_watermark_dropped`、`db_quota_dropped`、`db_capacity_evicted`，每 5 分钟输出 `logd stats` 结构化日志并在关闭时输出最终统计，可对接日志告警；底层 `events.db` 默认与 `control.db` 同卷，关键部署可通过独立挂载/卷或宿主机文件系统 quota 限制 `/var/lib/waf` 的事件库路径，并监控剩余空间；
 - 事件失败不改变请求判定；
 - 事件证据（安全 Header 白名单、脱敏 Query、可选 `body_excerpt`、`hits[].matched_text`）在 32 KiB 事件上限内显式标记截断；不保存完整 Body、Cookie 或 Authorization；

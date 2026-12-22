@@ -77,6 +77,47 @@ func (c *AdminClient) Test(ctx context.Context) (time.Time, error) {
 	return testedAt, nil
 }
 
+// RetentionStatus requests the active attack-log retention settings.
+func (c *AdminClient) RetentionStatus(
+	ctx context.Context,
+) (config.EventRetentionConfig, error) {
+	resp, err := c.do(ctx, AdminRequest{Op: "retention_status"})
+	if err != nil {
+		return config.EventRetentionConfig{}, err
+	}
+	if !resp.OK {
+		return config.EventRetentionConfig{}, &AdminError{Detail: resp.Error}
+	}
+	if resp.Retention == nil {
+		return config.EventRetentionConfig{},
+			errors.New("missing retention status from logd")
+	}
+	return *resp.Retention, nil
+}
+
+// ApplyRetention asks logd to validate and activate attack-log retention
+// settings.
+func (c *AdminClient) ApplyRetention(
+	ctx context.Context,
+	cfg config.EventRetentionConfig,
+) (config.EventRetentionConfig, error) {
+	resp, err := c.do(ctx, AdminRequest{
+		Op:        "retention_apply",
+		Retention: &cfg,
+	})
+	if err != nil {
+		return config.EventRetentionConfig{}, err
+	}
+	if !resp.OK {
+		return config.EventRetentionConfig{}, &AdminError{Detail: resp.Error}
+	}
+	if resp.Retention == nil {
+		return config.EventRetentionConfig{},
+			errors.New("missing retention status from logd")
+	}
+	return *resp.Retention, nil
+}
+
 func (c *AdminClient) do(
 	ctx context.Context,
 	req AdminRequest,

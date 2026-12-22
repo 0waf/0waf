@@ -309,6 +309,18 @@ func TestValidateRejectsInvalidLogdSettings(t *testing.T) {
 			},
 		},
 		{
+			name: "oversized retention",
+			mutate: func(cfg *Config) {
+				cfg.Logd.RetentionDays = domain.MaxLogdRetentionDays + 1
+			},
+		},
+		{
+			name: "oversized archive retention",
+			mutate: func(cfg *Config) {
+				cfg.Logd.ArchiveRetentionDays = domain.MaxLogdRetentionDays + 1
+			},
+		},
+		{
 			name: "watermark too low",
 			mutate: func(cfg *Config) {
 				cfg.Logd.DiskWatermarkPercent = 0

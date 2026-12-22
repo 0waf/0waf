@@ -194,6 +194,15 @@ func runControl(args []string, stderr io.Writer) error {
 		syslogAdmin,
 		logger,
 	)
+	eventRetentionBaseline := baselineEventRetention(cfg)
+	reconcileEventRetentionConfig(
+		ctx,
+		st,
+		eventRetentionBaseline,
+		cfg.Logd.ControlSocket,
+		syslogAdmin,
+		logger,
+	)
 
 	deployerClientOptions := deployer.ClientOptions{
 		SocketPath:                 cfg.Deployer.Socket,
@@ -246,7 +255,8 @@ func runControl(args []string, stderr io.Writer) error {
 			Deployer:                deployerClient,
 		},
 		Events: api.EventQueryOptions{
-			Database: cfg.Logd.EventDatabase,
+			Database:   cfg.Logd.EventDatabase,
+			ArchiveDir: cfg.Logd.ArchiveDir,
 		},
 		DeployerStatus: api.DeployerStatusOptions{
 			URL:        cfg.Deployer.StatusURL,
@@ -262,6 +272,10 @@ func runControl(args []string, stderr io.Writer) error {
 		RuleFeed:     ruleFeedOptions,
 		Syslog: api.SyslogOptions{
 			Baseline: cfg.Syslog,
+			Admin:    syslogAdmin,
+		},
+		EventRetention: api.EventRetentionOptions{
+			Baseline: eventRetentionBaseline,
 			Admin:    syslogAdmin,
 		},
 		TrustedProxies:         cfg.Control.TrustedProxies,

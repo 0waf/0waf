@@ -174,6 +174,22 @@ var apiRoutes = []routeSpec{
 		handler: (*API).handleEventsStats,
 	},
 	{
+		pattern: "/api/v1/events/archives",
+		methods: []string{http.MethodGet},
+		handler: (*API).handleEventArchives,
+	},
+	{
+		pattern: "/api/v1/events/archives/{site_id}/{filename}",
+		methods: []string{http.MethodGet},
+		handler: (*API).handleEventArchiveDownload,
+	},
+	{
+		pattern: "/api/v1/events/retention",
+		methods: []string{http.MethodGet, http.MethodPut, http.MethodDelete},
+		handler: (*API).handleEventRetention,
+		audit:   true,
+	},
+	{
 		pattern: "/api/v1/events/{id}",
 		methods: []string{http.MethodGet},
 		handler: (*API).handleEvent,

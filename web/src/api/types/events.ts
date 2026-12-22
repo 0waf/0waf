@@ -218,3 +218,62 @@ export interface EventStats {
   top_rules: EventStatsCount[];
   buckets: EventStatsBucket[];
 }
+
+/** One persisted per-site/per-UTC-day JSONL.zst attack-log archive. */
+export interface EventArchiveFile {
+  site_id: string;
+  /** UTC date in YYYY-MM-DD form. */
+  date: string;
+  filename: string;
+  size_bytes: number;
+  modified_at: string;
+}
+
+/** Query parameters accepted by `GET /api/v1/events/archives`. */
+export interface EventArchiveQuery {
+  site_id?: string;
+  /** 1-based page number; defaults to 1. */
+  page?: number;
+  /** 1–100; server defaults to 20. */
+  limit?: number;
+}
+
+/** One page of archive files from `GET /api/v1/events/archives`. */
+export interface EventArchivePage {
+  files: EventArchiveFile[];
+  page: number;
+  limit: number;
+  total: number;
+  has_more: boolean;
+}
+
+/** Downloaded archive blob returned by `GET /api/v1/events/archives/{site}/{file}`. */
+export interface EventArchiveDownload {
+  filename: string;
+  contentType: string;
+  content: Blob;
+}
+
+/** Runtime-configurable attack-log retention settings. */
+export interface EventRetentionConfig {
+  retention_days: number;
+  archive_retention_days: number;
+}
+
+export interface EventRetentionRuntime {
+  available: boolean;
+  retention_days: number;
+  archive_retention_days: number;
+  last_error?: string;
+}
+
+/** `GET/PUT/DELETE /api/v1/events/retention` response. */
+export interface EventRetentionResponse {
+  config: EventRetentionConfig;
+  source: 'config' | 'override' | 'override_invalid' | string;
+  has_override: boolean;
+  override_error?: string;
+  updated_at?: string;
+  baseline: EventRetentionConfig;
+  runtime: EventRetentionRuntime;
+}

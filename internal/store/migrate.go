@@ -385,6 +385,18 @@ var migrations = []migration{
 			)`,
 		},
 	},
+	{
+		version: 5,
+		statements: []string{
+			`CREATE TABLE event_retention_config (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				retention_days INTEGER NOT NULL CHECK (retention_days >= 0),
+				archive_retention_days INTEGER NOT NULL
+					CHECK (archive_retention_days >= 0),
+				updated_at TEXT NOT NULL
+			)`,
+		},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

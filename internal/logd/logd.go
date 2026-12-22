@@ -132,6 +132,10 @@ type Server struct {
 	store   *eventStore
 	archive *jsonlArchive
 
+	retentionDays        atomic.Int64
+	archiveRetentionDays atomic.Int64
+	retentionWake        chan struct{}
+
 	forwardConn     *net.UnixConn
 	controlListener net.Listener
 	syslogManager   *syslogfwd.Manager
@@ -299,7 +303,10 @@ func Listen(opts Options) (*Server, error) {
 		done:            make(chan struct{}),
 		shutdownCtx:     shutdownCtx,
 		shutdownCancel:  shutdownCancel,
+		retentionWake:   make(chan struct{}, 1),
 	}
+	server.retentionDays.Store(int64(opts.RetentionDays))
+	server.archiveRetentionDays.Store(int64(opts.ArchiveRetentionDays))
 	return server, nil
 }
 
@@ -335,11 +342,21 @@ func normalizeOptions(opts *Options) error {
 			opts.MaxRequestSampleBytes, domain.MaxLogdRequestSampleBytes,
 		)
 	}
-	if opts.RetentionDays < domain.MinLogdRetentionDays {
-		return errors.New("logd retention days must not be negative")
+	if opts.RetentionDays < domain.MinLogdRetentionDays ||
+		opts.RetentionDays > domain.MaxLogdRetentionDays {
+		return fmt.Errorf(
+			"logd retention days must be between %d and %d",
+			domain.MinLogdRetentionDays,
+			domain.MaxLogdRetentionDays,
+		)
 	}
-	if opts.ArchiveRetentionDays < domain.MinLogdRetentionDays {
-		return errors.New("logd archive retention days must not be negative")
+	if opts.ArchiveRetentionDays < domain.MinLogdRetentionDays ||
+		opts.ArchiveRetentionDays > domain.MaxLogdRetentionDays {
+		return fmt.Errorf(
+			"logd archive retention days must be between %d and %d",
+			domain.MinLogdRetentionDays,
+			domain.MaxLogdRetentionDays,
+		)
 	}
 	// A zero percent means "unset"; negative values remain invalid.
 	if opts.DiskWatermarkPercent == 0 {
@@ -699,6 +716,8 @@ func (s *Server) maintenanceWorker() {
 			return
 		case <-ticker.C:
 			s.runRetention()
+		case <-s.retentionWake:
+			s.runRetention()
 		case <-statsTicker.C:
 			s.logger.Info("logd stats", "stats", s.Stats())
 		}
@@ -707,12 +726,14 @@ func (s *Server) maintenanceWorker() {
 
 func (s *Server) runRetention() {
 	now := s.opts.now()
+	retentionDays := int(s.retentionDays.Load())
+	archiveRetentionDays := int(s.archiveRetentionDays.Load())
 	ctx, cancel := context.WithTimeout(s.shutdownCtx, operationTimeout)
 	defer cancel()
 
 	if s.store != nil {
-		if s.opts.RetentionDays > 0 {
-			cutoff := now.AddDate(0, 0, -s.opts.RetentionDays)
+		if retentionDays > 0 {
+			cutoff := now.AddDate(0, 0, -retentionDays)
 			removed, err := s.store.deleteOlderThan(ctx, cutoff)
 			if err != nil {
 				s.logSinkError(&s.lastDBLog, "prune event database", err)
@@ -744,8 +765,8 @@ func (s *Server) runRetention() {
 			s.logSinkError(&s.lastDBLog, "inspect event database files", err)
 		}
 	}
-	if s.archive != nil && s.opts.ArchiveRetentionDays > 0 {
-		cutoff := now.AddDate(0, 0, -s.opts.ArchiveRetentionDays)
+	if s.archive != nil && archiveRetentionDays > 0 {
+		cutoff := now.AddDate(0, 0, -archiveRetentionDays)
 		removed, err := s.archive.pruneBefore(cutoff)
 		if err != nil {
 			s.logSinkError(&s.lastArchiveLog, "prune archive", err)

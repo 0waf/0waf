@@ -65,6 +65,13 @@ Flags:
 			}
 		},
 	))
+	initialRetention, retentionErr := loadInitialEventRetentionConfig(cfg)
+	if retentionErr != "" {
+		logger.Warn(
+			"persisted event retention override ignored",
+			"error", retentionErr,
+		)
+	}
 	srv, err := logd.Listen(logd.Options{
 		SocketPath:            cfg.Logd.Socket,
 		ForwardSocket:         cfg.Logd.ForwardSocket,
@@ -78,8 +85,8 @@ Flags:
 		QueueCapacity:         cfg.Logd.QueueCapacity,
 		RequestSamples:        cfg.Logd.RequestSamples,
 		MaxRequestSampleBytes: cfg.Logd.MaxRequestSampleBytes,
-		RetentionDays:         cfg.Logd.RetentionDays,
-		ArchiveRetentionDays:  cfg.Logd.ArchiveRetentionDays,
+		RetentionDays:         initialRetention.RetentionDays,
+		ArchiveRetentionDays:  initialRetention.ArchiveRetentionDays,
 		DiskWatermarkPercent:  cfg.Logd.DiskWatermarkPercent,
 		MaxDatabaseBytes:      cfg.Logd.MaxDatabaseBytes,
 		MaxEventRows:          cfg.Logd.MaxEventRows,
@@ -103,8 +110,8 @@ Flags:
 		"queue_capacity", cfg.Logd.QueueCapacity,
 		"request_samples", cfg.Logd.RequestSamples,
 		"max_request_sample_bytes", cfg.Logd.MaxRequestSampleBytes,
-		"retention_days", cfg.Logd.RetentionDays,
-		"archive_retention_days", cfg.Logd.ArchiveRetentionDays,
+		"retention_days", initialRetention.RetentionDays,
+		"archive_retention_days", initialRetention.ArchiveRetentionDays,
 		"disk_watermark_percent", cfg.Logd.DiskWatermarkPercent,
 		"max_database_bytes", cfg.Logd.MaxDatabaseBytes,
 		"max_event_rows", cfg.Logd.MaxEventRows,

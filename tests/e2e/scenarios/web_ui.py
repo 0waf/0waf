@@ -22,7 +22,8 @@ def _build_parser() -> argparse.ArgumentParser:
             "Launch the containerized appliance console and drive it with "
             "Python Playwright on the host: login, SPA routes, site creation, "
             "global and site block pages, ban list/config and event-detail "
-            "bans, events, audit, syslog forwarding, and system pages."
+            "bans, events, archive downloads, retention settings, audit, "
+            "syslog forwarding, and system pages."
         ),
         epilog=(
             "SKIP semantics: missing Docker or Playwright browser prerequisites "
@@ -373,6 +374,18 @@ def _seed_event(
         harness.wait_for(visible, timeout=15, message="seeded event visibility")
     except TimeoutError:
         reporter.fail("seeded logd event was not readable through /api/v1/events")
+    try:
+        harness.wait_for(
+            lambda: appliance.exec_shell(
+                "ls /var/log/waf/events/*/*.jsonl.zst >/dev/null 2>&1",
+                check=False,
+            ).returncode
+            == 0,
+            timeout=10,
+            message="seeded event archive file",
+        )
+    except TimeoutError:
+        reporter.fail("seeded logd event did not produce a JSONL.zst archive")
     reporter.pass_("seeded logd event persisted and is readable through /api/v1/events")
 
 

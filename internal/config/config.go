@@ -262,6 +262,34 @@ type LogdConfig struct {
 	MaxEventRows          int64  `yaml:"max_event_rows" json:"max_event_rows"`
 }
 
+// EventRetentionConfig is the runtime attack-log retention setting managed by
+// the control plane and applied to logd.
+type EventRetentionConfig struct {
+	RetentionDays        int `json:"retention_days" yaml:"retention_days"`
+	ArchiveRetentionDays int `json:"archive_retention_days" yaml:"archive_retention_days"`
+}
+
+// Validate checks the retention bounds shared by config, API, and logd.
+func (c EventRetentionConfig) Validate() error {
+	if c.RetentionDays < domain.MinLogdRetentionDays ||
+		c.RetentionDays > domain.MaxLogdRetentionDays {
+		return fmt.Errorf(
+			"retention_days must be between %d and %d",
+			domain.MinLogdRetentionDays,
+			domain.MaxLogdRetentionDays,
+		)
+	}
+	if c.ArchiveRetentionDays < domain.MinLogdRetentionDays ||
+		c.ArchiveRetentionDays > domain.MaxLogdRetentionDays {
+		return fmt.Errorf(
+			"archive_retention_days must be between %d and %d",
+			domain.MinLogdRetentionDays,
+			domain.MaxLogdRetentionDays,
+		)
+	}
+	return nil
+}
+
 const (
 	defaultLogdQueueCapacity         = domain.DefaultLogdQueueCapacity
 	defaultLogdMaxRequestSampleBytes = domain.DefaultLogdRequestSampleBytes
@@ -592,11 +620,21 @@ func (c LogdConfig) validate() error {
 			domain.MaxLogdRequestSampleBytes,
 		)
 	}
-	if c.RetentionDays < domain.MinLogdRetentionDays {
-		return errors.New("logd.retention_days must not be negative")
+	if c.RetentionDays < domain.MinLogdRetentionDays ||
+		c.RetentionDays > domain.MaxLogdRetentionDays {
+		return fmt.Errorf(
+			"logd.retention_days must be between %d and %d",
+			domain.MinLogdRetentionDays,
+			domain.MaxLogdRetentionDays,
+		)
 	}
-	if c.ArchiveRetentionDays < domain.MinLogdRetentionDays {
-		return errors.New("logd.archive_retention_days must not be negative")
+	if c.ArchiveRetentionDays < domain.MinLogdRetentionDays ||
+		c.ArchiveRetentionDays > domain.MaxLogdRetentionDays {
+		return fmt.Errorf(
+			"logd.archive_retention_days must be between %d and %d",
+			domain.MinLogdRetentionDays,
+			domain.MaxLogdRetentionDays,
+		)
 	}
 	if c.DiskWatermarkPercent < domain.MinLogdDiskWatermarkPercent ||
 		c.DiskWatermarkPercent > domain.MaxLogdDiskWatermarkPercent {
