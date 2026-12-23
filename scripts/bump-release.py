@@ -6,9 +6,11 @@ Usage:
   python3 scripts/bump-release.py --patch [--allow-stale]
   python3 scripts/bump-release.py --check
 
---check reports the current version and residual references to it without
-editing files. --notes replaces the current release description paragraph in
-README.md; otherwise only its leading version token is updated.
+--check verifies that the current version is consistent across buildinfo,
+web/package.json and documentation; --check-stale OLD reports any residual
+vOLD references left after a bump. Neither edits files. --notes replaces the
+current release description paragraph in README.md; otherwise only its
+leading version token is updated.
 """
 
 from __future__ import annotations
@@ -139,12 +141,32 @@ def apply_changes(old: str, new: str, notes: str, dry_run: bool) -> None:
             path.write_text(text, encoding="utf-8")
 
 
+def check_consistency(version: str) -> list[str]:
+    issues: list[str] = []
+    pkg = json.loads(PACKAGE_FILE.read_text(encoding="utf-8"))
+    if pkg.get("version") != version:
+        issues.append(f"web/package.json version {pkg.get('version')} != {version}")
+    readme = README_FILE.read_text(encoding="utf-8")
+    if f"当前文档对应 **v{version}**" not in readme:
+        issues.append(f"README.md does not declare v{version}")
+    if f"0waf/0waf:v{version}" not in readme:
+        issues.append(f"README.md has no 0waf/0waf:v{version} image reference")
+    docs_readme = (ROOT / "docs/README.md").read_text(encoding="utf-8")
+    if f"v{version}" not in docs_readme:
+        issues.append(f"docs/README.md does not mention v{version}")
+    dockerhub = (ROOT / "docker/DOCKERHUB.md").read_text(encoding="utf-8")
+    if f"0waf/0waf:v{version}" not in dockerhub:
+        issues.append(f"docker/DOCKERHUB.md has no 0waf/0waf:v{version} reference")
+    return issues
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Bump 0waf version across source, web and docs.")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--version", help="new semver version, e.g. 0.1.9")
     group.add_argument("--patch", action="store_true", help="increment patch version automatically")
-    group.add_argument("--check", action="store_true", help="report current version and stale references")
+    group.add_argument("--check", action="store_true", help="verify current version consistency")
+    group.add_argument("--check-stale", metavar="OLD", help="report residual vOLD references")
     parser.add_argument("--notes", default="", help="replace the README release description line")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--allow-stale", action="store_true", help="do not fail on residual v<old> references")
@@ -152,15 +174,23 @@ def main(argv: list[str] | None = None) -> int:
 
     old = current_version()
     if args.check:
-        stale = find_stale_refs(old)
+        issues = check_consistency(old)
         print(f"current version: {old}")
-        print(f"residual v{old} references: {len(stale)}")
+        if issues:
+            for issue in issues:
+                print(f"  - {issue}", file=sys.stderr)
+            return 1
+        print("version consistency ok")
+        return 0
+    if args.check_stale:
+        stale = find_stale_refs(args.check_stale)
+        print(f"residual v{args.check_stale} references: {len(stale)}")
         for hit in stale:
             print(f"  {hit}")
         return 1 if stale else 0
 
     if not args.version and not args.patch:
-        parser.error("one of --version, --patch, or --check is required")
+        parser.error("one of --version, --patch, --check, or --check-stale is required")
     new = args.version or next_patch(old)
     if not VERSION_RE.match(new):
         parser.error(f"invalid version: {new}")
