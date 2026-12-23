@@ -5,7 +5,7 @@
 ## 1. 支持范围与约束
 
 - 唯一受支持的部署形态：**Docker Compose 单容器 appliance**；
-- 初始平台：`linux/amd64`；版本 `v0.1.8`；
+- 初始平台：`linux/amd64`；版本 `v0.1.9`；
 - 前置条件：Docker Engine、Docker Compose v2、可用端口（控制面 `8443`、回环诊断 `18080`、业务端口按需）；
 - 容器使用 `network_mode: host`，不配置端口映射；业务监听器由控制台创建并直接绑定宿主机端口；
 - 单容器内由入口脚本监管 `wafd logd`、NGINX、`wafd deployer` 与 `wafd control`；
@@ -16,7 +16,7 @@
 
 ## 2. 镜像与交付布局
 
-发布镜像 `0waf/0waf:v0.1.8` 组合以下产物：
+发布镜像 `0waf/0waf:v0.1.9` 组合以下产物：
 
 - `0waf/libwaf` 基础镜像：固定版本 NGINX 1.30.9 与静态链接的 `ngx_http_waf_module.so`；不含 `libwaf.so`；
 - `0waf/libwaf-tools`：提供 `/usr/local/bin/waf-eval`（运行镜像不包含 `waf-pack-check`）；

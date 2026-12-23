@@ -2,9 +2,9 @@
 
 0waf 是面向单机部署的应用层 Web 应用防火墙（WAF）设备。它把 NGINX 数据面、检测模块、Go 控制面、React 控制台、事件服务与本地部署器打包为一个 Docker 容器，在保留真实客户端源 IP 的同时提供可观测、可审计、可回滚的站点防护能力。
 
-当前文档对应 **v0.1.8**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.8`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
+当前文档对应 **v0.1.9**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.9`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
 
-`v0.1.8` 基于 `0waf/libwaf v0.1.3`（Vectorscan 5.4.13），在 v0.1.7 基础上将审计日志详情改为右侧抽屉展示、攻击日志详情改为在新标签页打开；保留 v0.1.7 的时间本地化、证书接口导入引导、`ser.hessian` 修复等能力；`v0.1.7` 及更早镜像不包含后续改动。
+`v0.1.9` 重新设计总览页：新增真实请求流量采样、事件趋势/构成/站点下钻与上一周期对比，并落地发版流程与官网部署自动化优化。
 
 ## 许可与公开边界
 
@@ -50,7 +50,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<deployer-provided-rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<deployer-provided-ed25519-public-key>" \
-  0waf/0waf:v0.1.8
+  0waf/0waf:v0.1.9
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -61,7 +61,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.8
+    image: 0waf/0waf:v0.1.9
     environment:
       WAF_RULE_FEED_URL: "${WAF_RULE_FEED_URL:-}"
       WAF_RULE_FEED_TOKEN: "${WAF_RULE_FEED_TOKEN:-}"

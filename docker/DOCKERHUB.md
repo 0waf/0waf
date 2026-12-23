@@ -4,7 +4,7 @@
 检测模块、Go 控制面、React 控制台、事件服务与本地部署器，在保留真实客户端源 IP 的同时提供
 可观测、可审计、可回滚的站点防护。
 
-当前发布镜像为 `0waf/0waf:v0.1.8`，初始仅支持 `linux/amd64`。生产部署请固定版本 tag 或
+当前发布镜像为 `0waf/0waf:v0.1.9`，初始仅支持 `linux/amd64`。生产部署请固定版本 tag 或
 digest，不要依赖可变的 `latest`。
 
 ## 快速开始
@@ -22,7 +22,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<ed25519-public-key>" \
-  0waf/0waf:v0.1.8
+  0waf/0waf:v0.1.9
 
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
@@ -89,7 +89,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 
 ## 标签与平台
 
-- 发布 tag 与版本一致（如 `v0.1.8`）；初始仅支持 `linux/amd64`。
+- 发布 tag 与版本一致（如 `v0.1.9`）；初始仅支持 `linux/amd64`。
 - 基础镜像 `0waf/libwaf` 与 `0waf/libwaf-tools` 由 `libwaf.lock.json` 固定版本与 digest。
 
 ## 文档与许可
