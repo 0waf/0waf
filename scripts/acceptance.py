@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""0waf public-repository acceptance runner."""
+"""0waf public-repository acceptance runner.
+
+Supports --quick (skip slow race/fuzz/E2E checks) and --only to run a focused
+gate (go, web, webui, boundary) before the full release acceptance suite.
+"""
 
 from __future__ import annotations
 
@@ -30,13 +34,31 @@ E2E_SCRIPTS = [
 ]
 
 
+ONLY_GROUPS = {
+    "webui": {"web", "webui", "boundary"},
+    "web": {"web", "boundary"},
+    "go": {"go", "boundary"},
+    "boundary": {"boundary"},
+}
+
+
 class Acceptance:
-    def __init__(self, *, quick: bool, tmp: Path) -> None:
+    def __init__(self, *, quick: bool, tmp: Path, only: str = "") -> None:
         self.quick = quick
         self.tmp = tmp
+        self.only = only
         self.passed: list[str] = []
         self.failed: list[str] = []
         self.skipped: list[str] = []
+
+    def allows(self, group: str) -> bool:
+        return not self.only or group in ONLY_GROUPS[self.only]
+
+    def skip_unless(self, group: str, name: str) -> bool:
+        if self.allows(group):
+            return True
+        self.skip(f"{name} (skipped by --only {self.only})")
+        return False
 
     def section(self, title: str) -> None:
         print(f"\n==> {title}", flush=True)
@@ -60,7 +82,10 @@ class Acceptance:
         *,
         cwd: Path | None = None,
         env: dict[str, str] | None = None,
+        group: str = "",
     ) -> bool:
+        if group and not self.skip_unless(group, name):
+            return False
         self.section(name)
         result = subprocess.run(
             args,
@@ -74,8 +99,10 @@ class Acceptance:
         self.fail(name)
         return False
 
-    def run_web(self, label: str, args: list[str]) -> bool:
+    def run_web(self, label: str, args: list[str], *, group: str = "web") -> bool:
         name = f"Web: {label}"
+        if not self.skip_unless(group, name):
+            return False
         self.section(name)
         result = subprocess.run(
             ["pnpm", *args],
@@ -95,7 +122,10 @@ class Acceptance:
         *,
         args: list[str] | None = None,
         env: dict[str, str] | None = None,
+        group: str = "go",
     ) -> None:
+        if not self.skip_unless(group, name):
+            return
         path = ROOT / script
         if not path.is_file():
             self.fail(f"{name} (missing)")
@@ -137,6 +167,9 @@ class Acceptance:
 
     def run_e2e(self, script: str) -> None:
         name = f"E2E: {script}"
+        group = "webui" if script == "scripts/e2e-web-ui.py" else "e2e"
+        if self.only and not self.skip_unless(group, name):
+            return
         if self.quick:
             self.skip(f"{name} (skipped by --quick)")
             return
@@ -164,13 +197,22 @@ def _build_parser() -> argparse.ArgumentParser:
             "checks; skip race tests, fuzz smoke, and E2E scripts"
         ),
     )
+    parser.add_argument(
+        "--only",
+        choices=sorted(ONLY_GROUPS),
+        default="",
+        help=(
+            "Run a focused gate instead of the full suite: webui = Web + browser E2E; "
+            "web = Web; go = Go/harness/backup/ops; boundary = boundary only"
+        ),
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     tmp = Path(tempfile.mkdtemp(prefix="waf-acceptance-")).resolve()
-    acc = Acceptance(quick=args.quick, tmp=tmp)
+    acc = Acceptance(quick=args.quick, tmp=tmp, only=args.only)
     try:
         _run_suite(acc)
     finally:
@@ -203,12 +245,16 @@ def _print_list(title: str, items: list[str]) -> None:
 def _run_suite(acc: Acceptance) -> None:
     os.chdir(ROOT)
     print("0waf acceptance runner")
-    print("Usage: scripts/acceptance.py [--quick] [--help]")
-    mode = "quick" if acc.quick else "full"
+    print("Usage: scripts/acceptance.py [--quick] [--only webui|web|go|boundary] [--help]")
+    mode = acc.only or ("quick" if acc.quick else "full")
     detail = (
-        "skips Go race, fuzz smoke, and E2E scripts"
-        if acc.quick
-        else "Go race, fuzz smoke, and E2E scripts run with explicit SKIPs"
+        f"focused gate: {', '.join(sorted(ONLY_GROUPS[acc.only]))}"
+        if acc.only
+        else (
+            "skips Go race, fuzz smoke, and E2E scripts"
+            if acc.quick
+            else "Go race, fuzz smoke, and E2E scripts run with explicit SKIPs"
+        )
     )
     print(f"Mode: {mode} ({detail})")
     print(f"Temporary workspace: {acc.tmp}")
@@ -222,6 +268,7 @@ def _run_suite(acc: Acceptance) -> None:
         "Go: go test -count=1 ./...",
         ["go", "test", "-count=1", "./..."],
         env=go_env,
+        group="go",
     )
     if acc.quick:
         acc.skip("Go: go test -race -count=1 ./... (skipped by --quick)")
@@ -230,18 +277,26 @@ def _run_suite(acc: Acceptance) -> None:
             "Go: go test -race -count=1 ./...",
             ["go", "test", "-race", "-count=1", "./..."],
             env=go_env,
+            group="go",
         )
-    acc.run("Go: go vet ./...", ["go", "vet", "./..."], env=go_env)
-    acc.run("Go: go build ./...", ["go", "build", "./..."], env=go_env)
+    acc.run("Go: go vet ./...", ["go", "vet", "./..."], env=go_env, group="go")
+    acc.run("Go: go build ./...", ["go", "build", "./..."], env=go_env, group="go")
     acc.run(
         "Go: CGO_ENABLED=0 go build ./...",
         ["go", "build", "./..."],
         env={**go_env, "CGO_ENABLED": "0"},
+        group="go",
     )
-    acc.run("Go: go mod verify", ["go", "mod", "verify"], env=go_env)
+    acc.run("Go: go mod verify", ["go", "mod", "verify"], env=go_env, group="go")
     acc.run(
         "Lockfile: scripts/check-libwaf-lock.py",
         [sys.executable, "scripts/check-libwaf-lock.py"],
+        group="go",
+    )
+    acc.run(
+        "Release: scripts/bump-release.py --check",
+        [sys.executable, "scripts/bump-release.py", "--check"],
+        group="go",
     )
     acc.run(
         "Python: E2E harness unit tests",
@@ -255,13 +310,14 @@ def _run_suite(acc: Acceptance) -> None:
             "-p",
             "test_*.py",
         ],
+        group="go",
     )
 
     rules_tools = ROOT / "rules" / "tools"
     if rules_tools.is_dir():
         validate = rules_tools / "validate.py"
         if validate.is_file():
-            acc.run("Rules: python3 rules/tools/validate.py", ["python3", str(validate)])
+            acc.run("Rules: python3 rules/tools/validate.py", ["python3", str(validate)], group="go")
         else:
             acc.skip("Rules: rules/tools/validate.py (not present)")
         acc.run(
@@ -276,6 +332,7 @@ def _run_suite(acc: Acceptance) -> None:
                 "-p",
                 "test_*.py",
             ],
+            group="go",
         )
     else:
         acc.skip("Rules: rules/tools validation/tests (not present)")
@@ -285,6 +342,7 @@ def _run_suite(acc: Acceptance) -> None:
         acc.run(
             "Public boundary: scripts/check-public-boundary.sh",
             ["bash", str(boundary)],
+            group="boundary",
         )
     else:
         acc.fail("Public boundary: scripts/check-public-boundary.sh (missing)")
@@ -295,7 +353,7 @@ def _run_suite(acc: Acceptance) -> None:
     elif acc.quick:
         acc.skip("Go fuzz: scripts/fuzz-smoke.sh (skipped by --quick)")
     else:
-        acc.run("Go fuzz: scripts/fuzz-smoke.sh", ["bash", str(fuzz_smoke)])
+        acc.run("Go fuzz: scripts/fuzz-smoke.sh", ["bash", str(fuzz_smoke)], group="go")
 
     if shutil.which("pnpm") is None:
         acc.skip("Web: pnpm unavailable (install/build/test/typecheck skipped)")
@@ -312,6 +370,7 @@ def _run_suite(acc: Acceptance) -> None:
         acc.run(
             "Backups/ops: bash tests/ops/backup_restore.sh",
             ["bash", str(backup_test)],
+            group="go",
         )
     else:
         acc.skip("Backups/ops: tests/ops/backup_restore.sh (not present)")
