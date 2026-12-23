@@ -34,8 +34,8 @@
 #   docker build --build-arg HTTP_PROXY=... --build-arg HTTPS_PROXY=... \
 #     --build-arg NO_PROXY=... -f docker/Dockerfile -t 0waf:dev .
 
-ARG LIBWAF_IMAGE=0waf/libwaf@sha256:16c55ce1a7e6e810e737b53330d03192905de11d141909e3ac5295c46222a4ee
-ARG LIBWAF_TOOLS_IMAGE=0waf/libwaf-tools@sha256:40d340505a81af37ca55e10f6867b940604e000a380656a65de351dde6dbfdb0
+ARG LIBWAF_IMAGE=0waf/libwaf@sha256:dcc0d19fee0b2fda6fd34788c53682027faa8b90e5f70320fcedea4ee75b2e71
+ARG LIBWAF_TOOLS_IMAGE=0waf/libwaf-tools@sha256:4f6a8e0fcfe0e3b860eb7fa6dae598285392c580e41fbedf62555bd58f5ccf25
 ARG GEOIP_DB_URL=https://github.com/sapics/ip-location-db/releases/download/latest/dbip-country.mmdb
 ARG GEOIP_DB_SHA256=90870db29d500078c1ae3691160f538bbeab329208c97dc9c0de8d43550ef01d
 

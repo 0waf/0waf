@@ -226,7 +226,7 @@ waf {
 ### 5.1 约定
 
 - Base path：`/api/v1`；健康检查为 `/healthz`；
-- JSON 请求/响应；时间使用 RFC 3339 UTC；ID 带类型前缀；
+- JSON 请求/响应；时间使用 RFC 3339 UTC（数据库、API 与导出保持 UTC；Web 控制台时间展示按浏览器本地时区格式化并标注时区偏移）；ID 带类型前缀；
 - 列表使用游标分页，默认 50、最大 200；
 - 错误使用 RFC 9457 `application/problem+json`；
 - 更新/删除使用强 `If-Match` ETag；缺失返回 428，非法返回 400，过期返回 412；

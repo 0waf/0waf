@@ -5,7 +5,7 @@
 ## 1. 支持范围与约束
 
 - 唯一受支持的部署形态：**Docker Compose 单容器 appliance**；
-- 初始平台：`linux/amd64`；版本 `v0.1.6`；
+- 初始平台：`linux/amd64`；版本 `v0.1.7`；
 - 前置条件：Docker Engine、Docker Compose v2、可用端口（控制面 `8443`、回环诊断 `18080`、业务端口按需）；
 - 容器使用 `network_mode: host`，不配置端口映射；业务监听器由控制台创建并直接绑定宿主机端口；
 - 单容器内由入口脚本监管 `wafd logd`、NGINX、`wafd deployer` 与 `wafd control`；
@@ -16,7 +16,7 @@
 
 ## 2. 镜像与交付布局
 
-发布镜像 `0waf/0waf:v0.1.6` 组合以下产物：
+发布镜像 `0waf/0waf:v0.1.7` 组合以下产物：
 
 - `0waf/libwaf` 基础镜像：固定版本 NGINX 1.30.9 与静态链接的 `ngx_http_waf_module.so`；不含 `libwaf.so`；
 - `0waf/libwaf-tools`：提供 `/usr/local/bin/waf-eval`（运行镜像不包含 `waf-pack-check`）；
@@ -97,6 +97,7 @@ wafd logd (waf)
 - 证书或私钥不进入 API 响应、事件、审计日志或控制台输出；
 - 仅当站点绑定 HTTPS 监听器时允许选择证书；被活动站点引用的证书不能删除，轮换/重新物化会立即走生效管线并在失败时回滚；
 - 外部证书更新可使用 `X-API-Key` 调用 `POST /api/v1/certificates` 与 `PATCH /api/v1/certificates/{id}`；Key 必须为 32–256 个可见 ASCII 字符且至少 8 种不同字符，仅存 SHA-256 哈希，连续失败按真实客户端 IP 临时锁定并告警；`PATCH` 对相同证书幂等返回 200，仅拒绝内容变化但到期时间未晚于当前证书的更新；
+- 控制台“接口导入”说明中的示例使用当前页面 origin 补全完整 API URL；PATCH 示例提供已有证书选择并补全证书 ID，始终保留 `<API_KEY>` 占位，不展示真实 Key、证书或私钥；
 - 主密钥 `/etc/waf/cert-master.key` 丢失会导致已存私钥不可用，必须单独、加密备份；
 - 离线轮换主密钥使用 `wafd rotate-master-key --config <path> --new-master-key-file <path>`（需先停 control）；同一事务会重加密证书私钥与已保存的规则 feed token，任一失败全部回滚。
 

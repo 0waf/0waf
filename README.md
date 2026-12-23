@@ -2,9 +2,9 @@
 
 0waf 是面向单机部署的应用层 Web 应用防火墙（WAF）设备。它把 NGINX 数据面、检测模块、Go 控制面、React 控制台、事件服务与本地部署器打包为一个 Docker 容器，在保留真实客户端源 IP 的同时提供可观测、可审计、可回滚的站点防护能力。
 
-当前文档对应 **v0.1.6**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.6`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
+当前文档对应 **v0.1.7**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.7`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
 
-`v0.1.6` 基于 `0waf/libwaf v0.1.2`（Vectorscan 5.4.13），在 v0.1.5 基础上新增攻击日志保留策略控制台配置（事件库与 `JSONL.zst` 归档保留天数，保存后热应用于 `logd`）、`JSONL.zst` 归档文件分页列表与下载、外部 API Key 面板布局修复，以及外部证书 `PATCH` 更新对相同证书的幂等返回；`v0.1.5` 及更早镜像不包含后续改动。
+`v0.1.7` 基于 `0waf/libwaf v0.1.3`（Vectorscan 5.4.13），在 v0.1.6 基础上修复 `ser.hessian` 仅对 body 起点的真实 Hessian 协议帧检测，减少流式窗口边界误报；证书管理“接口导入”示例补全当前访问地址的完整 URL，并支持选择已有证书补全 PATCH 证书 ID；Web 控制台时间展示按浏览器本地时区格式化并标注时区偏移，数据库、API 与导出时间保持 UTC；`v0.1.6` 及更早镜像不包含后续改动。
 
 ## 许可与公开边界
 
@@ -50,7 +50,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<deployer-provided-rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<deployer-provided-ed25519-public-key>" \
-  0waf/0waf:v0.1.6
+  0waf/0waf:v0.1.7
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -61,7 +61,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.6
+    image: 0waf/0waf:v0.1.7
     environment:
       WAF_RULE_FEED_URL: "${WAF_RULE_FEED_URL:-}"
       WAF_RULE_FEED_TOKEN: "${WAF_RULE_FEED_TOKEN:-}"

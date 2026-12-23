@@ -30,7 +30,7 @@
 ```bash
 export LIBWAF_TOOLS_DIR="${TMPDIR:-/tmp}/0waf-tools"
 mkdir -p "$LIBWAF_TOOLS_DIR"
-cid="$(docker create 0waf/libwaf-tools:v0.1.2)"
+cid="$(docker create 0waf/libwaf-tools:v0.1.3)"
 docker cp "$cid:/usr/local/bin/waf-eval" "$LIBWAF_TOOLS_DIR/waf-eval"
 docker cp "$cid:/usr/local/bin/waf-pack-check" "$LIBWAF_TOOLS_DIR/waf-pack-check"
 docker rm "$cid"
@@ -42,7 +42,7 @@ chmod 0755 "$LIBWAF_TOOLS_DIR/waf-eval" "$LIBWAF_TOOLS_DIR/waf-pack-check"
 - 工具来自固定版本镜像，不从私有源码重新编译；
 - 在要求真实工具的发布/验收环境中缺失工具应直接失败；本地未配置时，依赖真实工具的测试必须显式输出 `SKIP`，不能伪装为通过；
 - 显式设置但缺少可执行工具的 `LIBWAF_TOOLS_DIR` 直接失败；`pkg/wafeval` 真实工具测试从 `LIBWAF_TOOLS_DIR/waf-eval`（或 PATH）查找；
-- Phase 0 在未设置 `LIBWAF_TOOLS_DIR` 时，会尝试从本地固定 `0waf/libwaf-tools:v0.1.2` 镜像提取（可用 `LIBWAF_TOOLS_IMAGE` 覆盖）；都没有时本地显式 `SKIP`，要求真实工具的验收环境失败。公开仓库基础 CI 不依赖该镜像。
+- Phase 0 在未设置 `LIBWAF_TOOLS_DIR` 时，会尝试从本地固定 `0waf/libwaf-tools:v0.1.3` 镜像提取（可用 `LIBWAF_TOOLS_IMAGE` 覆盖）；都没有时本地显式 `SKIP`，要求真实工具的验收环境失败。公开仓库基础 CI 不依赖该镜像。
 
 ## 开发与测试命令
 
@@ -99,7 +99,7 @@ bash scripts/check-public-boundary.sh
 - 从固定版本的 `0waf/libwaf-tools` 或 `0waf/libwaf` 镜像校验 common detector 清单与 `rules/common-display.json` 一致：
 
 ```bash
-python3 scripts/check-libwaf-contract.py --image 0waf/libwaf-tools:v0.1.2
+python3 scripts/check-libwaf-contract.py --image 0waf/libwaf-tools:v0.1.3
 ```
 
 - 真实镜像构建、固定 digest 锁文件与跨仓库规则包导入验收在具备固定基础镜像/工具镜像的发布或本地环境执行。
