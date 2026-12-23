@@ -168,12 +168,12 @@ class Acceptance:
     def run_e2e(self, script: str) -> None:
         name = f"E2E: {script}"
         group = "webui" if script == "scripts/e2e-web-ui.py" else "e2e"
-        if self.only and not self.skip_unless(group, name):
+        if not self.skip_unless(group, name):
             return
         if self.quick:
             self.skip(f"{name} (skipped by --quick)")
             return
-        self.run_script(name, script)
+        self.run_script(name, script, group=group)
 
 
 def _build_parser() -> argparse.ArgumentParser:
