@@ -1355,7 +1355,13 @@ class _WebUIFlow:
             f"problem-note={events_problems}",
         )
 
-        self._click("main table.data-table tbody tr .row-action a")
+        list_page = self.page
+        with self.context.expect_page(timeout=self.timeout_ms) as popup_info:
+            self._click("main table.data-table tbody tr .row-action a")
+        detail_page = popup_info.value
+        detail_page.wait_for_load_state("domcontentloaded")
+        self.page = detail_page
+        self._attach_listeners()
         self._wait_for_heading_and_text(
             "事件详情",
             [
@@ -1457,6 +1463,8 @@ class _WebUIFlow:
             True,
             "event-detail ban links to /bans and renders the active rule",
         )
+        self.page.close()
+        self.page = list_page
 
     def _verify_events_management_page(self) -> None:
         self._click('nav[aria-label="主导航"] a[href="/events"]')
@@ -1716,6 +1724,28 @@ class _WebUIFlow:
             and audit_state.get("hasArchiveDownload") is True,
             "Audit page renders login, site, ban, block page, archive download, and retention entries",
             json.dumps(audit_state, ensure_ascii=False),
+        )
+        self._click("main table.data-table tbody tr .row-action button")
+        self._wait_for(
+            """() => {
+                const drawer = document.querySelector(
+                    '[role="dialog"][aria-label="审计记录详情"]'
+                );
+                return !!drawer && (drawer.textContent || '').includes('审计记录详情')
+                    && location.pathname === '/audit';
+            }""",
+            "audit detail side drawer",
+        )
+        self._check(
+            True,
+            "Audit detail opens in a side drawer without leaving /audit",
+        )
+        self._click('button:has-text("关闭详情")')
+        self._wait_for(
+            """() => !document.querySelector(
+                '[role="dialog"][aria-label="审计记录详情"]'
+            )""",
+            "audit detail drawer closed",
         )
 
     def _verify_syslog_page(self) -> None:
