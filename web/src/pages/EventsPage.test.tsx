@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { EventPage, WafEvent } from '../api/types';
-import { formatDateTime } from '../lib/format';
 import { jsonResponse as json, problemResponse } from '../test/http';
 import {
   expectOnlySafeListButtons,
@@ -91,86 +90,9 @@ describe('attack log list page', () => {
     expect(container.textContent).not.toContain('Request ID');
     expectOnlySafeListButtons();
 
-    fireEvent.click(within(first).getByRole('link', { name: /查看详情/ }));
-    expect(await screen.findByRole('heading', { name: '请求详情' })).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: '规则命中' }).closest('section'))
-        .toHaveTextContent('联合查询注入');
-      expect(screen.getByRole('heading', { name: '事件摘要' }).closest('section'))
-        .toHaveTextContent('shop.example');
-    });
-
-    const summary = screen.getByRole('heading', { name: '事件摘要' })
-      .closest('section') as HTMLElement;
-    expect(summary).toHaveTextContent('shop.example');
-    expect(summary).toHaveTextContent('阻断');
-    expect(summary).toHaveTextContent('状态码 403');
-    expect(summary).toHaveTextContent('203.0.113.9');
-    expect(summary).toHaveTextContent('SG');
-    expect(summary).toHaveTextContent(
-      'POST https://shop.example/api/login?next=%2Fdashboard&user=admin',
-    );
-    expect(summary).toHaveTextContent('联合查询注入');
-    expect(summary).toHaveTextContent('SQL 注入');
-    expect(summary).toHaveTextContent(formatDateTime(newest.ts));
-    expect(summary.querySelector('time')).toHaveAttribute('dateTime', newest.ts);
-
-    const requestPanel = screen.getByRole('heading', { name: '请求详情' })
-      .closest('section') as HTMLElement;
-    expect(requestPanel).toHaveTextContent(
-      'POST /api/login?next=%2Fdashboard&user=admin HTTP/1.1',
-    );
-    expect(requestPanel).toHaveTextContent('https · HTTP/1.1');
-    expect(requestPanel).toHaveTextContent('Mozilla/5.0 TestAgent');
-    expect(requestPanel).toHaveTextContent('https://shop.example/login');
-    expect(requestPanel).toHaveTextContent('application/x-www-form-urlencoded');
-    expect(requestPanel).toHaveTextContent('user=admin&note=hello+world');
-    expect(requestPanel).toHaveTextContent('请求内容已截断，仅展示摘要部分。');
-    expect(requestPanel).toHaveTextContent('敏感请求头与凭据已自动隐藏或脱敏。');
-    const queryRegion = screen.getByRole('region', { name: '查询参数表格' });
-    expect(within(queryRegion).getByText('/dashboard')).toBeInTheDocument();
-    expect(within(queryRegion).getByText('admin')).toBeInTheDocument();
-    const headersRegion = screen.getByRole('region', { name: '请求头表格' });
-    expect(within(headersRegion).getByText('Accept')).toBeInTheDocument();
-    expect(within(headersRegion).getByText('application/json')).toBeInTheDocument();
-
-    const hitsPanel = screen.getByRole('heading', { name: '规则命中' })
-      .closest('section') as HTMLElement;
-    expect(hitsPanel).toHaveTextContent('联合查询注入');
-    expect(hitsPanel).toHaveTextContent('SQL 注入');
-    expect(hitsPanel).toHaveTextContent('高');
-    expect(hitsPanel).toHaveTextContent('查询参数');
-    expect(hitsPanel).toHaveTextContent('URL 解码 → HTML 解码');
-    expect(hitsPanel).toHaveTextContent("' UNION SELECT password FROM users --");
-    expect(hitsPanel).toHaveTextContent('另有 1 条命中未显示');
-    const firstHit = within(hitsPanel).getByRole('group', { name: '命中 1' });
-    expect(firstHit).toHaveTextContent('主要命中');
-    const secondHit = within(hitsPanel).getByRole('group', { name: '命中 2' });
-    expect(secondHit).toHaveTextContent('请求体');
-    expect(within(secondHit).getByText('—')).toBeInTheDocument();
-
-    const techDetails = screen.getByText('技术详情').closest('details') as HTMLElement;
-    expect(techDetails).not.toHaveAttribute('open');
-    expect(within(techDetails).getByText('evt_newest')).toBeInTheDocument();
-    expect(within(techDetails).getByText('req_newest')).toBeInTheDocument();
-    expect(within(techDetails).getByText('site_1')).toBeInTheDocument();
-    expect(within(techDetails).getByText('sha256:pack123')).toBeInTheDocument();
-    expect(techDetails.textContent).not.toContain('部署 ID');
-    expect(techDetails.textContent).not.toContain('deployment_id');
-    expect(techDetails.textContent).not.toContain('request_sample');
-    expect(within(techDetails).getByText('v7')).toBeInTheDocument();
-    expect(within(techDetails).getByText('v1')).toBeInTheDocument();
-    expect(within(techDetails).getByText('attack')).toBeInTheDocument();
-
-    for (const panel of [summary, requestPanel, hitsPanel]) {
-      expect(panel.textContent).not.toContain('evt_newest');
-      expect(panel.textContent).not.toContain('req_newest');
-      expect(panel.textContent).not.toContain('site_1');
-      expect(panel.textContent).not.toContain('sha256:pack123');
-      expect(panel.textContent).not.toContain('部署 ID');
-      expect(panel.textContent).not.toContain('deployment_id');
-      expect(panel.textContent).not.toContain('request_sample');
-    }
+    const detailLink = within(first).getByRole('link', { name: /查看详情/ });
+    expect(detailLink).toHaveAttribute('target', '_blank');
+    expect(detailLink).toHaveAttribute('rel', 'noopener noreferrer');
     expect(document.body.textContent).not.toContain('super-secret-token');
     expect(document.body.textContent).not.toContain('No unredacted sample');
     expect(document.body.textContent).not.toContain('隐私与请求样本');
@@ -182,7 +104,6 @@ describe('attack log list page', () => {
     expect(document.body.textContent).not.toContain('would_block=');
     expect(document.body.textContent).not.toContain('rule_id=');
     expect(document.body.textContent).not.toContain('decode_path');
-    expect(screen.getByRole('link', { name: /返回攻击日志/ })).toHaveAttribute('href', '/events');
     for (const [, init] of fetchMock.mock.calls) {
       expect((init as RequestInit | undefined)?.method ?? 'GET').toBe('GET');
     }
