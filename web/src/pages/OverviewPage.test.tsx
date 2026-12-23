@@ -25,7 +25,7 @@ function baseSystemStatus(overrides: Record<string, unknown> = {}) {
   return {
     service: 'wafd',
     role: 'control',
-    version: '0.1.8',
+    version: '1.2.3',
     status: 'ok',
     time: '2026-12-15T12:00:00Z',
     uptime_seconds: 3600,
@@ -416,7 +416,7 @@ describe('OverviewPage redesigned dashboard', () => {
 
     const systemCard = kpiCard(container, '系统健康');
     expect(within(systemCard).getByText('正常')).toBeInTheDocument();
-    expect(systemCard).toHaveTextContent('配置已同步 · v0.1.8');
+    expect(systemCard).toHaveTextContent('配置已同步 · v1.2.3');
 
     const sitesCard = kpiCard(container, '防护站点');
     expect(sitesCard).toHaveTextContent('2');
