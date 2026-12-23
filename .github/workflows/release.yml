@@ -61,6 +61,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: 0waf/0waf:${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           build-args: |
             LIBWAF_IMAGE=${{ steps.lock.outputs.libwaf_image }}
             LIBWAF_TOOLS_IMAGE=${{ steps.lock.outputs.libwaf_tools_image }}
