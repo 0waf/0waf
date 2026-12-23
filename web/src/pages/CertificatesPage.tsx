@@ -367,7 +367,7 @@ export function CertificatesPage() {
           aria-labelledby="certificates-tab-api"
         >
           <div className="stack gap-18 top-gap">
-            <CertificateAPIImportGuide />
+            <CertificateAPIImportGuide certificates={certificates.data} />
             <CertificateAPIKeyPanel />
           </div>
         </div>
