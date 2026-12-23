@@ -538,6 +538,7 @@ wafd rotate-master-key --config /etc/waf/waf.yaml --new-master-key-file /path/to
 - 事件证据（安全 Header 白名单、脱敏 Query、可选 `body_excerpt`、`hits[].matched_text`）在 32 KiB 事件上限内显式标记截断；不保存完整 Body、Cookie 或 Authorization；
 - `WAF_LOG_REQUEST_SAMPLES=false` 禁用存储的 body 摘录；`logd.request_samples` 与 `max_request_sample_bytes` 控制存储，单事件摘录硬上限 2 KiB；
 - 查询/导出/统计接口：`/api/v1/events`、`/events/{id}`、`/events/export`、`/events/stats` 及站点级对应接口；
+- 真实请求流量采样：`wafd control` 每 15 秒读取回环 `/__waf/metrics` 的 `waf_requests_total`，按 UTC 分钟聚合存入 `control.db`（约 32 天，`samples` 标记覆盖次数），通过 `GET /api/v1/traffic/stats` 提供聚合与采样状态；采样失败或未覆盖时段保留为缺口（`samples=0`），不伪造 0 请求，也不影响 WAF 判定；
 - 事件丢失可在 `/__waf/status` 的 `event_dropped_total` 与 `waf_event_dropped_total{reason}` 观测。
 
 ### 13.2 状态与 Prometheus 指标
@@ -549,6 +550,7 @@ curl -sS http://127.0.0.1:${WAF_STATUS_PORT:-18080}/__waf/metrics
 
 - `/__waf/status` 返回 Pack/config/Body/CC/封禁/GeoIP/事件/metrics 运行状态；
 - `/__waf/metrics` 输出 Prometheus 文本；只监听回环，Prometheus 必须同机抓取或通过受保护本地代理；
+- 控制面只从本机回环读取 `/__waf/metrics` 的 `waf_requests_total` 用于总览真实流量采样（不新增监听端口或外部请求）；完整指标仍由 Prometheus 同机抓取；
 - 指标名、标签与语义见 [docs/03-nginx-module.md](../docs/03-nginx-module.md) 第 12 节；
 - 示例文件：[prometheus/scrape.example.yml](prometheus/scrape.example.yml) 使用 `127.0.0.1:18080` 作为占位符，请替换为实际 `WAF_STATUS_PORT`；[prometheus/waf-alerts.yml](prometheus/waf-alerts.yml) 提供入门告警规则（阈值需按实际流量调整）；
 - 禁止将 `rule_id`、路径、Query、客户端 IP、Header、Cookie、Body、User-Agent 或 request ID 作为指标 label；

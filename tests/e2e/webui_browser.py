@@ -8,6 +8,7 @@ import shutil
 import time
 import urllib.parse
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 SITE_UPSTREAM = "127.0.0.1:9000"
@@ -403,16 +404,30 @@ class _WebUIFlow:
 
         self._wait_for_heading_and_text(
             "总览",
-            ["系统健康", "服务正常", "还没有防护站点", "攻击事件", "运行同步", "事件服务"],
+            [
+                "系统健康",
+                "服务正常",
+                "还没有防护站点",
+                "请求总数",
+                "攻击事件",
+                "规则更新",
+                "请求与拦截趋势",
+            ],
             "authenticated Overview with real API data",
         )
-        overview_errors = self._evaluate(
-            "() => document.querySelectorAll('.error-state').length"
+        overview_state = self._evaluate(
+            """() => ({
+                errors: document.querySelectorAll('.error-state').length,
+                kpis: document.querySelectorAll('.overview-kpi').length,
+                attention: document.querySelectorAll('.attention-section').length,
+            })"""
         )
         self._check(
-            overview_errors == 0 and self._evaluate("() => location.pathname") == "/",
+            overview_state.get("errors") == 0
+            and overview_state.get("kpis") == 6
+            and self._evaluate("() => location.pathname") == "/",
             "admin login through UI authenticates and Overview renders operator status data",
-            f"error-state={overview_errors}",
+            f"overview-state={overview_state}",
         )
 
         cookies = self.context.cookies([f"{base}/"])
@@ -1957,6 +1972,405 @@ def run_web_ui_flow(
             pass
         except Exception as exc:  # noqa: BLE001 - report browser flow failures
             result.failures.append(f"browser flow failed: {exc}")
+        return result
+    finally:
+        if context is not None:
+            with contextlib.suppress(Exception):
+                context.close()
+        if browser is not None:
+            with contextlib.suppress(Exception):
+                browser.close()
+        with contextlib.suppress(Exception):
+            playwright.stop()
+
+
+def _format_count(value: int) -> str:
+    return f"{int(value):,}"
+
+
+def run_overview_flow(
+    *,
+    base_url: str,
+    username: str,
+    password: str,
+    expected: dict[str, Any],
+    timeout_ms: int = 30000,
+    chrome_bin: str = "",
+    screenshot_dir: str = "",
+    on_browser_launched: Callable[[str], None] | None = None,
+) -> FlowResult:
+    """Verify the redesigned overview against real sampled traffic and events."""
+
+    sync_playwright, playwright_error, timeout_error = _import_playwright()
+    playwright = sync_playwright().start()
+    browser = None
+    context = None
+    try:
+        browser, browser_desc = _launch_browser(
+            playwright,
+            chrome_bin,
+            playwright_error,
+        )
+        if on_browser_launched is not None:
+            on_browser_launched(browser_desc)
+        result = FlowResult(browser=browser_desc)
+        context = browser.new_context(viewport={"width": 1440, "height": 1000})
+        page = context.new_page()
+        page_errors: list[str] = []
+        console_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        page.on("console", lambda message: (
+            console_errors.append(message.text or "console.error")
+            if message.type == "error" else None
+        ))
+
+        def check(condition: bool, name: str, detail: str = "") -> None:
+            if condition:
+                result.assertions.append(name)
+                return
+            message = f"{name}: {detail}" if detail else name
+            result.failures.append(message)
+            raise _AssertionFailure(message)
+
+        def wait_for(expression: str, description: str, arg: Any = None) -> None:
+            try:
+                page.wait_for_function(
+                    expression,
+                    arg=arg,
+                    timeout=timeout_ms,
+                )
+            except timeout_error as exc:
+                raise RuntimeError(f"timed out waiting for {description}") from exc
+
+        base = base_url.rstrip("/")
+        page.goto(f"{base}/", wait_until="load", timeout=timeout_ms)
+        wait_for(
+            """() => document.querySelector('h1') &&
+                document.querySelector('h1').textContent.trim() === '管理员登录'""",
+            "admin login page",
+        )
+        page.fill("#login-username", username)
+        page.fill("#login-password", password)
+        page.click('.login-form button[type="submit"]')
+        wait_for(
+            """() => {
+                const h = document.querySelector('h1');
+                if (!h || h.textContent.trim() !== '总览') return false;
+                if (document.querySelector('.skeleton')) return false;
+                return document.querySelectorAll('.overview-kpi').length === 6;
+            }""",
+            "overview KPI dashboard",
+        )
+
+        total_requests = int(expected["total_requests"])
+        blocked = int(expected["blocked"])
+        observed = int(expected["observed"])
+        events_total = int(expected["events_total"])
+        site_count = int(expected["site_count"])
+        rule_count = int(expected["rule_count"])
+        kpis = page.evaluate(
+            """() => Array.from(document.querySelectorAll('.overview-kpi'))
+                .map((card) => card.innerText)"""
+        )
+        request_card = next((card for card in kpis if "请求总数" in card), "")
+        rate_card = next((card for card in kpis if "拦截率" in card), "")
+        site_card = next((card for card in kpis if "防护站点" in card), "")
+        event_card = next((card for card in kpis if "攻击事件" in card), "")
+        rule_card = next((card for card in kpis if "规则更新" in card), "")
+        check(
+            _format_count(total_requests) in request_card,
+            "overview request KPI matches sampled traffic API",
+            f"total={total_requests} card={request_card!r}",
+        )
+        check(
+            _format_count(blocked) in rate_card
+            and _format_count(observed) in rate_card,
+            "overview interception KPI matches sampled traffic actions",
+            f"blocked={blocked} observed={observed} card={rate_card!r}",
+        )
+        check(
+            str(site_count) in site_card,
+            "overview site KPI matches configured sites",
+            f"sites={site_count} card={site_card!r}",
+        )
+        check(
+            _format_count(events_total) in event_card,
+            "overview event KPI matches stored event stats",
+            f"events={events_total} card={event_card!r}",
+        )
+        check(
+            f"{_format_count(rule_count)} 条" in rule_card,
+            "overview rule KPI matches runtime rule catalog",
+            f"rules={rule_count} card={rule_card!r}",
+        )
+
+        state = page.evaluate(
+            """() => {
+                const body = document.body.innerText || '';
+                const panels = Array.from(document.querySelectorAll('section.panel'));
+                const panel = (heading) => panels.find((section) =>
+                    section.querySelector('h2')?.textContent.trim() === heading);
+                const traffic = panel('请求与拦截趋势');
+                const events = panel('攻击事件趋势');
+                return {
+                    errors: document.querySelectorAll('.error-state').length,
+                    trafficBars: traffic ? traffic.querySelectorAll('.trend-col-link').length : 0,
+                    eventBars: events ? events.querySelectorAll('.trend-col-link').length : 0,
+                    familyLinks: document.querySelectorAll('a[href*="family=sqli"]').length,
+                    ruleLinks: document.querySelectorAll('a[href*="rule_id=test.rule.sqli.union"]').length,
+                    siteLinks: document.querySelectorAll('a[href*="site_id="]').length,
+                    attention: document.querySelector('.attention-section')?.innerText || '',
+                    primaryHasRaw: ['stored_waf_events', 'nginx_waf_requests_total', '/__waf/metrics']
+                        .some((token) => body.includes(token)),
+                };
+            }"""
+        )
+        check(
+            state.get("errors") == 0,
+            "overview renders no error state with real sampled data",
+            str(state),
+        )
+        check(
+            int(state.get("trafficBars") or 0) > 0
+            and int(state.get("eventBars") or 0) > 0,
+            "overview renders real traffic and event trend charts",
+            str(state),
+        )
+        check(
+            int(state.get("familyLinks") or 0) > 0
+            and int(state.get("ruleLinks") or 0) > 0
+            and int(state.get("siteLinks") or 0) > 0,
+            "overview renders family, rule, and site drill-down links",
+            str(state),
+        )
+        check(
+            "站点处于仅观察模式" in str(state.get("attention")),
+            "overview attention surfaces observe-mode site",
+            str(state),
+        )
+        check(
+            not state.get("primaryHasRaw"),
+            "overview primary copy hides raw identifiers and metric paths",
+            str(state),
+        )
+
+        page.evaluate(
+            """() => {
+                const detail = document.querySelector('.overview-technical details');
+                if (!detail) throw new Error('technical details missing');
+                detail.querySelector('summary').click();
+            }"""
+        )
+        wait_for(
+            """() => document.querySelector('.overview-technical details')?.open === true""",
+            "technical details expansion",
+        )
+        technical_text = page.evaluate(
+            """() => document.querySelector('.overview-technical details')?.innerText || ''"""
+        )
+        check(
+            "nginx_waf_requests_total" in technical_text
+            and "stored_waf_events" in technical_text
+            and "/__waf/metrics" in technical_text,
+            "overview technical details expose sampling and event sources",
+            str(technical_text)[:200],
+        )
+        page.evaluate(
+            """() => {
+                const detail = document.querySelector('.overview-technical details');
+                if (detail) detail.querySelector('summary').click();
+            }"""
+        )
+
+        page.evaluate(
+            """() => {
+                const panels = Array.from(document.querySelectorAll('section.panel'));
+                const traffic = panels.find((section) =>
+                    section.querySelector('h2')?.textContent.trim() === '请求与拦截趋势');
+                if (!traffic) throw new Error('traffic panel missing');
+                const button = Array.from(traffic.querySelectorAll('button'))
+                    .find((item) => item.textContent.includes('查看数据表'));
+                if (!button) throw new Error('traffic data table button missing');
+                button.click();
+            }"""
+        )
+        wait_for(
+            """() => {
+                const panels = Array.from(document.querySelectorAll('section.panel'));
+                const traffic = panels.find((section) =>
+                    section.querySelector('h2')?.textContent.trim() === '请求与拦截趋势');
+                return !!traffic && traffic.querySelectorAll('table tbody tr').length > 0;
+            }""",
+            "traffic data table",
+        )
+        table_rows = page.evaluate(
+            """() => {
+                const panels = Array.from(document.querySelectorAll('section.panel'));
+                const traffic = panels.find((section) =>
+                    section.querySelector('h2')?.textContent.trim() === '请求与拦截趋势');
+                return traffic ? traffic.querySelectorAll('table tbody tr').length : 0;
+            }"""
+        )
+        check(
+            int(table_rows) > 0,
+            "overview traffic data table exposes accessible rows",
+            f"rows={table_rows}",
+        )
+        page.evaluate(
+            """() => {
+                const panels = Array.from(document.querySelectorAll('section.panel'));
+                const traffic = panels.find((section) =>
+                    section.querySelector('h2')?.textContent.trim() === '请求与拦截趋势');
+                const button = Array.from(traffic.querySelectorAll('button'))
+                    .find((item) => item.textContent.includes('收起数据表'));
+                if (button) button.click();
+            }"""
+        )
+        wait_for(
+            """() => {
+                const panels = Array.from(document.querySelectorAll('section.panel'));
+                const traffic = panels.find((section) =>
+                    section.querySelector('h2')?.textContent.trim() === '请求与拦截趋势');
+                return !!traffic && traffic.querySelectorAll('table').length === 0;
+            }""",
+            "traffic data table collapse",
+        )
+
+        desktop_layout = page.evaluate(
+            """() => {
+                const grids = Array.from(document.querySelectorAll('.overview-grid'));
+                const rows = grids.map((grid) => {
+                    const children = Array.from(grid.children)
+                        .map((element) => element.getBoundingClientRect());
+                    const first = children[0];
+                    const last = children[children.length - 1];
+                    return {
+                        leftX: Math.round(first.x),
+                        rightX: Math.round(last.x),
+                        rightWidth: Math.round(last.width),
+                        leftBottom: Math.round(first.bottom),
+                        rightBottom: Math.round(last.bottom),
+                    };
+                });
+                const columnsAligned = rows.length > 1 && rows.every((row) =>
+                    Math.abs(row.leftX - rows[0].leftX) <= 1
+                    && Math.abs(row.rightX - rows[0].rightX) <= 1
+                    && Math.abs(row.rightWidth - rows[0].rightWidth) <= 1);
+                const bottomsAligned = rows.length > 0 && rows.every((row) =>
+                    Math.abs(row.leftBottom - row.rightBottom) <= 1);
+                return {rows, columnsAligned, bottomsAligned};
+            }"""
+        )
+        check(
+            bool(desktop_layout.get("columnsAligned"))
+            and bool(desktop_layout.get("bottomsAligned")),
+            "overview desktop grid columns and card bottoms align",
+            str(desktop_layout),
+        )
+
+        if screenshot_dir:
+            shots = Path(screenshot_dir)
+            shots.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(shots / "overview-desktop.png"), full_page=True)
+
+        with page.expect_response(
+            lambda response: (
+                "/api/v1/traffic/stats" in response.url
+                and "bucket=day" in response.url
+                and response.status == 200
+            ),
+            timeout=timeout_ms,
+        ) as day_response:
+            page.locator(".segmented-option", has_text="7 天").click()
+        check(
+            day_response.value.status == 200,
+            "overview range switch requests sampled traffic day buckets",
+        )
+        wait_for(
+            """() => {
+                if (!location.search.includes('range=7d')) return false;
+                if (document.querySelector('.skeleton')) return false;
+                const body = document.body.innerText || '';
+                return body.includes('近 7 天');
+            }""",
+            "overview 7 day range",
+        )
+        pressed = page.evaluate(
+            """() => Array.from(document.querySelectorAll('.segmented-option'))
+                .find((button) => button.textContent.includes('7 天'))
+                ?.getAttribute('aria-pressed')"""
+        )
+        check(
+            pressed == "true"
+            and page.evaluate("() => document.querySelectorAll('.error-state').length") == 0,
+            "overview 7 day range updates responsive state",
+            f"aria-pressed={pressed!r}",
+        )
+        page.locator(".segmented-option", has_text="24 小时").click()
+        wait_for(
+            """() => {
+                if (location.search.includes('range=')) return false;
+                if (document.querySelector('.skeleton')) return false;
+                return (document.body.innerText || '').includes('近 24 小时');
+            }""",
+            "overview 24 hour range restore",
+        )
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.wait_for_timeout(300)
+        overflow = page.evaluate(
+            """() => {
+                const width = window.innerWidth;
+                const scrollWidth = document.documentElement.scrollWidth;
+                const bodyScrollWidth = document.body.scrollWidth;
+                const page = document.querySelector('.overview-page');
+                const rect = page ? page.getBoundingClientRect() : {left: 0, right: 0};
+                const leftGap = rect.left;
+                const rightGap = width - rect.right;
+                const offenders = Array.from(document.querySelectorAll('body *'))
+                    .map((element) => {
+                        const rect = element.getBoundingClientRect();
+                        return {
+                            tag: element.tagName,
+                            cls: typeof element.className === 'string' ? element.className : '',
+                            right: Math.round(rect.right),
+                            width: Math.round(rect.width),
+                        };
+                    })
+                    .filter((item) => item.width > 0 && item.right > width + 1)
+                    .slice(0, 8);
+                return {
+                    width,
+                    scrollWidth,
+                    bodyScrollWidth,
+                    leftGap: Math.round(leftGap),
+                    rightGap: Math.round(rightGap),
+                    offenders,
+                };
+            }"""
+        )
+        check(
+            int(overflow.get("scrollWidth") or 0) <= int(overflow.get("width") or 0)
+            and int(overflow.get("bodyScrollWidth") or 0) <= int(overflow.get("width") or 0),
+            "overview mobile layout has no horizontal overflow",
+            str(overflow),
+        )
+        check(
+            abs(int(overflow.get("leftGap") or 0) - int(overflow.get("rightGap") or 0)) <= 1,
+            "overview mobile page gutters are symmetric",
+            str(overflow),
+        )
+        if screenshot_dir:
+            shots = Path(screenshot_dir)
+            shots.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(shots / "overview-mobile.png"), full_page=True)
+        page.set_viewport_size({"width": 1440, "height": 1000})
+
+        check(
+            not page_errors and not console_errors,
+            "overview browser flow has no page or console errors",
+            f"page={page_errors} console={console_errors}",
+        )
         return result
     finally:
         if context is not None:

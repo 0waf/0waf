@@ -103,6 +103,7 @@ bash scripts/ops-drill.sh --only deployer-down
 | `scripts/e2e-phase0.py` | 无内置规则 `wafd pack --policy --out`、`waf-pack-check`/`waf-eval`（工具可用时）、容器内 NGINX enforce/observe/body smoke |
 | `scripts/e2e-docker.py` | 实时 Compose host 网络：构建/启动/健康、首次登录、监听器/站点即时生效、自研测试规则包导入、自定义规则校验/在线测试与 HTTP 命中、事件、重启持久化与清理 |
 | `scripts/e2e-events.py` | 事件生成、查询、脱敏证据、归档分页/下载、保留设置热应用与重启持久化 |
+| `scripts/e2e-overview.py` | 真实请求流量采样（环回 `/__waf/metrics` → `control.db` 分钟桶 → `/api/v1/traffic/stats`）、事件统计 `previous`/`by_site`、总览 KPI/图表/风险/时间范围切换/数据表与浏览器渲染（含可选 `--screenshot-dir` 截图） |
 | `scripts/e2e-real-deploy.py` | 多站点、证书、HTTP/HTTPS、整体回滚、漂移与真实部署链路 |
 | `scripts/e2e-site-options.py` | 站点请求头默认/自定义配置与防伪造转发、`client_max_body_size` 与 `waf_body_stream_limit` 拆分（默认跟随、0 不限制、有限值 413、API 校验） |
 | `scripts/e2e-reload-failure.py` | reload 失败注入、自动恢复与观察状态 |

@@ -28,6 +28,7 @@ import (
 	"github.com/0waf/0waf/internal/securityheaders"
 	"github.com/0waf/0waf/internal/store"
 	"github.com/0waf/0waf/internal/syslogfwd"
+	"github.com/0waf/0waf/internal/traffic"
 	"github.com/0waf/0waf/internal/trustproxy"
 	"github.com/0waf/0waf/pkg/banadmin"
 	"github.com/0waf/0waf/pkg/pack"
@@ -88,6 +89,11 @@ type eventRetentionRuntime struct {
 	admin    EventRetentionAdmin
 }
 
+type trafficRuntime struct {
+	sampleInterval time.Duration
+	retention      time.Duration
+}
+
 // SyslogAdmin is the local logd syslog control client used by the API.
 type SyslogAdmin interface {
 	Status(ctx context.Context) (syslogfwd.RuntimeStatus, error)
@@ -125,6 +131,7 @@ type API struct {
 	ruleFeed               *rulefeed.Service
 	syslog                 syslogRuntime
 	eventRetention         eventRetentionRuntime
+	traffic                trafficRuntime
 	handler                http.Handler
 }
 
@@ -153,6 +160,7 @@ type Options struct {
 	RuleFeed               RuleFeedOptions
 	Syslog                 SyslogOptions
 	EventRetention         EventRetentionOptions
+	Traffic                TrafficOptions
 	TrustedProxies         []string
 	RequireSecureTransport bool
 }
@@ -191,6 +199,13 @@ type SyslogOptions struct {
 type EventRetentionOptions struct {
 	Baseline config.EventRetentionConfig
 	Admin    EventRetentionAdmin
+}
+
+// TrafficOptions configures metadata for the sampled data-plane request
+// statistics endpoint. Sampling itself runs in a separate local goroutine.
+type TrafficOptions struct {
+	SampleInterval time.Duration
+	Retention      time.Duration
 }
 
 type ApplyOptions struct {
@@ -286,6 +301,18 @@ func NewAPIWithOptions(st *store.Store, logger *slog.Logger, options Options) *A
 	a.eventRetention = eventRetentionRuntime{
 		baseline: options.EventRetention.Baseline,
 		admin:    options.EventRetention.Admin,
+	}
+	trafficSampleInterval := options.Traffic.SampleInterval
+	if trafficSampleInterval <= 0 {
+		trafficSampleInterval = traffic.DefaultSampleInterval
+	}
+	trafficRetention := options.Traffic.Retention
+	if trafficRetention <= 0 {
+		trafficRetention = traffic.DefaultRetention
+	}
+	a.traffic = trafficRuntime{
+		sampleInterval: trafficSampleInterval,
+		retention:      trafficRetention,
 	}
 	auditRetentionDays := options.Audit.RetentionDays
 	if auditRetentionDays <= 0 {

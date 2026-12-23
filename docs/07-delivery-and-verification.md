@@ -114,6 +114,7 @@ docker build -f docker/Dockerfile -t 0waf:latest .
 python3 scripts/e2e-phase0.py --require
 python3 scripts/e2e-docker.py --require
 python3 scripts/e2e-events.py --require
+python3 scripts/e2e-overview.py --require
 python3 scripts/e2e-real-deploy.py --require
 python3 scripts/e2e-site-options.py --require
 python3 scripts/e2e-reload-failure.py --require
@@ -165,13 +166,14 @@ bash scripts/check-dependencies.sh
 | --- | --- | --- |
 | 公开边界 | `scripts/check-public-boundary.sh` 扫描禁止模式与 Markdown 本地链接 | 退出码 0；无私有路径、内部域名、私有仓库链接、旧 GeoIP 路径或泄露规则数据 |
 | Go 单元/集成 | 领域模型、策略、Pack v2、规则目录、NGINX 配置渲染、部署器、API、认证、证书、事件、封禁、存储 | `go test -count=1 ./...`、`go vet ./...`、`CGO_ENABLED=0 go build ./...` 通过 |
-| Web | 组件行为、认证、策略/站点/拦截页/事件/封禁/证书页面 | `pnpm test`、`pnpm typecheck`、`pnpm build` 通过 |
+| Web | 组件行为、认证、策略/站点/拦截页/事件/封禁/证书页面、总览图表/范围/下钻/空错状态与真实流量采样展示 | `pnpm test`、`pnpm typecheck`、`pnpm build` 通过 |
 | 配置契约 | `deploy/waf.yaml.example` 严格加载、Prometheus 抓取与告警规则校验 | Go 测试通过；Prometheus 规则不引用禁止标签 |
 | 备份/运维 | SQLite 在线备份、manifest 哈希、恢复校验、deployer 不可用、logd 磁盘压力 | `tests/ops/backup_restore.sh`、`scripts/ops-drill.sh` 非跳过项通过 |
 | 容器基础 | 镜像构建、host 网络启动、首次密码、登录、监听器/站点立即生效、事件与重启持久化 | `scripts/e2e-docker.py --require` 通过 |
 | 配置生效与回滚 | 多站点、证书轮换、整体回滚、reload 失败恢复、漂移观测 | `e2e-real-deploy.py --require`、`e2e-reload-failure.py --require` 通过 |
 | 站点请求头与 Body 上限 | 默认/自定义 `request_headers` 实际转发与防伪造、默认 `client_max_body_size` 跟随 `waf_body_stream_limit`、`client_max_body_size 0` 放行大 Body、有限上限 413、API 保留头校验 | `e2e-site-options.py --require` 与 Web 测试通过 |
 | 事件 | 事件产生、查询、脱敏、导出、统计、归档分页/下载、保留设置、存储与磁盘压力 | `e2e-events.py --require`、`e2e-disk-full.py --require` 通过 |
+| 真实流量采样与总览 | 环回 `/__waf/metrics` 解析与增量/重置、`traffic_buckets` 聚合与保留、`GET /api/v1/traffic/stats` 契约、总览 KPI/趋势/风险/下钻与空/错状态 | Go/前端单测通过；容器内总览/采样 smoke 与 E2E 通过（无外部网络依赖） |
 | GeoIP | 默认 DB-IP Lite、覆盖/关闭、国家策略、坏/缺失数据库失败 | `e2e-geoip.py --require` 通过（需有效 MMDB；错误路径按失败处理） |
 | 封禁 | 手动/自动策略、热更新无 reload、分档、作用域、白名单优先级、重启持久化 | `e2e-ban.py --require` 通过 |
 | 拦截页面 | 默认/封禁/CC 场景、状态码、CSP/安全头、HEAD、observe 与回滚 | `e2e-block-page.py --require` 与 Web 测试通过 |

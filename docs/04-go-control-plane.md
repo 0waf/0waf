@@ -274,6 +274,7 @@ waf {
 | GET/POST | `/api/v1/events` | 全局事件查询 |
 | GET | `/api/v1/events/{id}` | 事件详情 |
 | GET | `/api/v1/events/export`、`/events/stats` | 事件导出/统计 |
+| GET | `/api/v1/traffic/stats` | 真实请求流量采样统计（按 UTC hour/day 聚合，含前一周期、采样状态与覆盖标记） |
 | GET/PUT/DELETE | `/api/v1/events/retention` | 读取/保存/恢复攻击日志保留设置（事件库与归档保留天数，0–3650；保存后热应用到 `logd`，写操作需认证/CSRF 并写审计） |
 | GET | `/api/v1/events/archives` | 分页列出 `JSONL.zst` 归档文件；支持 `site_id`、`page`、`limit`（1–100，默认 20），按 UTC 日期倒序 |
 | GET | `/api/v1/events/archives/{site_id}/{filename}` | 下载单个 `YYYYMMDD.jsonl.zst` 归档文件（流式、不跟随符号链接，写入下载审计） |
@@ -396,11 +397,11 @@ waf {
 - `GET /api/v1/events` 支持按 `site_id`、时间 `from`/`to`、`action`、`rule_id`、`event_type`、`event_id`、`stage`、`family`、`client_ip`、`request_id`、`cursor`、`limit` 过滤；
 - 默认每页 50 条，最大 200；按 `(ts_unix_ms DESC, event_id DESC)` 稳定分页；
 - 导出支持 CSV/JSONL，默认 1000、最大 10000 条，写入 `event.export` 审计；
-- 事件统计默认最近 24 小时，最长 31 天，按 hour/day 分桶，返回总数、blocked、observed、allowed、would_block、by_stage、by_family、top_rules 与 buckets；
+- 事件统计默认最近 24 小时，最长 31 天，按 hour/day 分桶，返回总数、blocked、observed、allowed、would_block、by_stage、by_family、top_rules、buckets、`previous`（前一个等长窗口的汇总）与 `by_site`（按事件总数降序的 Top 10 站点及动作分布）；
 - 存储事件证据遵守 schema v1 边界：安全 Header 白名单、脱敏 Query、可选 `body_excerpt`、命中 `matched_text`；完整 Body、Cookie、Authorization 不落库；
 - 事件数据库不可用或未配置时，查询/导出/统计返回 503，控制面其他功能与数据面不受影响。
 
-### 10.2 日志外发（Syslog）
+### 10.1 日志外发（Syslog）
 
 - **来源与默认值**：`wafd logd` 汇聚 WAF 安全事件、审计日志（`store` 提交并脱敏后回调，覆盖普通 API/规则服务/证书事务路径）与运维日志（`control`/`deployer`/`logd` 的 `slog`、入口脚本 `wafd log-send`、NGINX 错误日志 tailer）。全局 `syslog.enabled` 默认 `false`；启用后 `sources.events=true`、`sources.audit=false`、`sources.ops.enabled=false`，审计与运维需显式开启；NGINX `access_log` 保持关闭；
 - **本地入口与权限**：`/run/waf-log` 为 `waf:waf 0750`；`forward.sock` 为 `waf:waf 0660`，仅 root/`waf` 可写审计与运维日志；`control.sock` 为 `waf:waf 0600`，校验 `SO_PEERCRED` UID（`waf`/root），不接受网络监听；
@@ -410,7 +411,16 @@ waf {
 - **配置优先级与 UI**：`waf.yaml`/`WAF_SYSLOG_*` 是基线；Web 控制台 `/syslog` 保存的覆盖持久化于 `control.db` 的 `syslog_config` 单例（含 TLS 路径，不含密钥内容）并优先于基线。`logd` 启动时先按基线初始化并只读读取覆盖（损坏/TLS 不可读时外发禁用并显示错误，避免误发到基线），`control` 启动后校准；保存经 `control.sock` 先校验/加载 TLS 再应用到 `logd`，持久化失败回滚运行配置；`DELETE /api/v1/syslog` 恢复基线。配置修改不触发 NGINX reload；
 - **可观测性**：`GET /api/v1/syslog`、`GET /api/v1/system/status` 的 `syslog` 摘要、`/syslog` 页面与 `logd stats` 的 `syslog` 对象展示连接状态、`last_error`、各来源 `sent`/`failed`/`queue_dropped`/`oversized_dropped`/队列深度与 `ingest_rejected`/`config_change_dropped`；敏感内容不进入错误、审计或状态。
 
-### 10.1 事件 schema v1 字段
+### 10.2 真实请求流量采样
+
+- **数据源与流程**：`wafd control` 在启动后以固定 15 秒周期读取配置的循环诊断地址（由 `nginx.status_listen` 决定，默认 `http://127.0.0.1:18080/__waf/metrics`）上的 Prometheus 文本，仅解析 `waf_requests_total{site,action,stage}`；使用与部署器状态读取相同的回环校验、无代理客户端、有界超时与响应大小上限（4 MiB），并仅允许回环重定向；
+- **增量与计数语义**：首次成功读取只建立基线，不伪造历史；后续按 series key 计算单调增量并汇总为最终请求动作：`block`→阻断、`observe`→仅观察、`allow`→已放行，`requests=blocked+observed+allowed`。新出现的 series 或计数下降（NGINX/容器重启导致计数归零）按当前值计入下一分钟桶，避免丢失重启后的新请求；
+- **持久化与有界保留**：按 UTC 分钟桶累加到 `control.db` 的 `traffic_buckets`（`requests/blocked/observed/allowed/samples`），`samples` 记录贡献到该桶的成功增量采样次数；采样状态（首次/最近成功、最近尝试、脱敏错误、连续失败数）保存在 `traffic_sampler_state` 单例；保留约 32 天并周期性清理，查询窗口最长 31 天；
+- **失败与缺口**：抓取或解析失败只更新采样状态与连续失败计数（日志限频、错误脱敏），不写伪造的 0 桶；缺失采样的时间桶在查询结果中保留 `samples=0`，界面必须将其显示为“无采样”而非 0 请求；容器重启期间未覆盖的时段同样保留为缺口；
+- **接口**：`GET /api/v1/traffic/stats?from=&to=&bucket=hour|day`（默认最近 24 小时、hour 桶；参数校验同事件统计）；返回 `from/to/bucket`、`metric_source`、`notice`、`total_requests/blocked/observed/allowed/samples`、`previous`（前一个等长窗口汇总与 `samples`）、`sampler`（`status=ok|degraded|starting`、采样间隔/保留时间、首次/最近采样时间、脱敏 `last_error`、连续失败数）与 `buckets[]`（UTC 桶、请求/动作计数、`samples`）；
+- **权限与边界**：接口只读、遵循控制面认证策略（默认管理员会话），不写审计；采样不依赖外部网络、不增加用户可配地址，不收集路径/Query/客户端 IP/规则 ID 等高基数或敏感标签；与已记录攻击事件统计相互独立，界面不得将采样请求数等同于攻击事件数。
+
+### 10.3 事件 schema v1 字段
 
 事件信封关键字段：
 
@@ -495,7 +505,7 @@ waf {
 
 主要页面：
 
-- **总览**：站点、事件、规则与系统摘要；
+- **总览**：真实请求流量与拦截趋势（环回指标采样）、已记录攻击事件趋势、攻击类型/阶段/高频规则、站点防护态势、证书/封禁/规则/日志外发资源与待处理风险；
 - **防护站点**：基础配置、防护策略、拦截页面、高级配置、历史版本；
 - **监听器**：创建/修改/删除监听器与 HTTP/2 选项；
 - **防护策略**：全局默认策略与全局自定义规则库；

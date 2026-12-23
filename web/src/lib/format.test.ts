@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDateTime } from './format';
+import { formatClockTime, formatDateTime, formatShortDateTime } from './format';
 
 function pad(value: number): string {
   return String(value).padStart(2, '0');
@@ -21,5 +21,21 @@ describe('formatDateTime', () => {
 
   it('returns invalid values unchanged', () => {
     expect(formatDateTime('not-a-timestamp')).toBe('not-a-timestamp');
+  });
+});
+
+describe('short local time helpers', () => {
+  it('formats month/day hour:minute and clock time in local timezone', () => {
+    const iso = '2026-12-15T10:03:04Z';
+    const date = new Date(iso);
+    expect(formatShortDateTime(iso)).toBe(
+      `${pad(date.getMonth() + 1)}/${pad(date.getDate())} `
+      + `${pad(date.getHours())}:${pad(date.getMinutes())}`,
+    );
+    expect(formatClockTime(iso)).toBe(
+      `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`,
+    );
+    expect(formatShortDateTime('bad')).toBe('bad');
+    expect(formatClockTime('bad')).toBe('bad');
   });
 });

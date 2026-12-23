@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 E2E_SCRIPTS = [
     "scripts/e2e-phase0.py",
     "scripts/e2e-events.py",
+    "scripts/e2e-overview.py",
     "scripts/e2e-ban.py",
     "scripts/e2e-block-page.py",
     "scripts/e2e-render-deploy.py",

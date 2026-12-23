@@ -84,6 +84,7 @@ const EVENT_SPECIFIC_FAMILY_LABELS: Record<string, string> = {
   vuln: '漏洞防护规则',
   literal: '自定义规则',
   exception: '例外规则',
+  ban: '封禁命中',
 };
 
 function hasCjk(value: string | undefined): boolean {
@@ -118,6 +119,7 @@ const EVENT_STAGE_LABELS: Record<string, string> = {
   cc: '频率限制',
   body: '请求体检测',
   exception: '例外放行',
+  ban: '封禁检查',
   none: '无',
 };
 

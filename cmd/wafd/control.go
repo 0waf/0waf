@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/0waf/0waf/internal/securityheaders"
 	"github.com/0waf/0waf/internal/store"
 	"github.com/0waf/0waf/internal/syslogfwd"
+	"github.com/0waf/0waf/internal/traffic"
 	"github.com/0waf/0waf/internal/trustproxy"
 	"github.com/0waf/0waf/internal/webui"
 	"github.com/0waf/0waf/pkg/banadmin"
@@ -244,6 +246,20 @@ func runControl(args []string, stderr io.Writer) error {
 		return fmt.Errorf("control: configure ban sync: %w", err)
 	}
 
+	trafficSampler, trafficErr := traffic.NewSampler(traffic.SamplerOptions{
+		MetricsURL: buildTrafficMetricsURL(cfg),
+		Store:      st,
+		Interval:   traffic.DefaultSampleInterval,
+		Retention:  traffic.DefaultRetention,
+		Logger:     logger,
+	})
+	if trafficErr != nil {
+		logger.Warn(
+			"traffic metrics sampler is unavailable; request traffic charts will have no samples",
+			"error", trafficErr,
+		)
+	}
+
 	apiService := api.NewAPIWithOptions(st, logger, api.Options{
 		WAFEvalPath: cfg.Control.WAFEval,
 		Apply: api.ApplyOptions{
@@ -277,6 +293,10 @@ func runControl(args []string, stderr io.Writer) error {
 		EventRetention: api.EventRetentionOptions{
 			Baseline: eventRetentionBaseline,
 			Admin:    syslogAdmin,
+		},
+		Traffic: api.TrafficOptions{
+			SampleInterval: traffic.DefaultSampleInterval,
+			Retention:      traffic.DefaultRetention,
 		},
 		TrustedProxies:         cfg.Control.TrustedProxies,
 		RequireSecureTransport: cfg.Control.RequiresSecureTransport(),
@@ -338,6 +358,8 @@ func runControl(args []string, stderr io.Writer) error {
 		"rule_feed_allow_insecure", ruleFeedOptions.AllowInsecure,
 		"waf_eval", cfg.Control.WAFEval,
 		"waf_eval_ready", wafEvalErr == nil,
+		"traffic_sampler_configured", trafficSampler != nil,
+		"traffic_sampler_interval", traffic.DefaultSampleInterval.String(),
 		"ui_dir", opts.uiDir,
 		"ui_available", uiAvailable,
 	)
@@ -345,6 +367,7 @@ func runControl(args []string, stderr io.Writer) error {
 	errCh := make(chan error, 1)
 	feedDone := make(chan struct{})
 	auditDone := make(chan struct{})
+	trafficDone := make(chan struct{})
 	go banService.Run(ctx)
 	go func() {
 		apiService.RunAuditMaintenance(ctx)
@@ -354,6 +377,14 @@ func runControl(args []string, stderr io.Writer) error {
 		apiService.RunRuleFeed(ctx)
 		close(feedDone)
 	}()
+	if trafficSampler != nil {
+		go func() {
+			trafficSampler.Run(ctx)
+			close(trafficDone)
+		}()
+	} else {
+		close(trafficDone)
+	}
 	go func() {
 		errCh <- server.ListenAndServe()
 	}()
@@ -365,6 +396,11 @@ func runControl(args []string, stderr io.Writer) error {
 		case <-auditDone:
 		case <-time.After(2 * time.Second):
 			logger.Warn("audit maintenance did not stop before shutdown timeout")
+		}
+		select {
+		case <-trafficDone:
+		case <-time.After(2 * time.Second):
+			logger.Warn("traffic sampler did not stop before shutdown timeout")
 		}
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
@@ -397,6 +433,11 @@ func runControl(args []string, stderr io.Writer) error {
 		case <-shutdownCtx.Done():
 			logger.Warn("audit maintenance did not stop before shutdown timeout")
 		}
+		select {
+		case <-trafficDone:
+		case <-shutdownCtx.Done():
+			logger.Warn("traffic sampler did not stop before shutdown timeout")
+		}
 		err := <-errCh
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("control: serve: %w", err)
@@ -404,6 +445,18 @@ func runControl(args []string, stderr io.Writer) error {
 		logger.Info("control stopped")
 		return nil
 	}
+}
+
+func buildTrafficMetricsURL(cfg config.Config) string {
+	listen := cfg.Nginx.StatusListen
+	if listen == "" {
+		listen = nginxconf.DefaultStatusListen
+	}
+	return (&url.URL{
+		Scheme: "http",
+		Host:   listen,
+		Path:   nginxconf.DefaultMetricsPath,
+	}).String()
 }
 
 // buildCertificateOptions loads the optional certificate master key. An

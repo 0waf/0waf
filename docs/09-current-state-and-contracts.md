@@ -29,15 +29,15 @@
 
 ### 2.1 当前快照已具备
 
-- **控制面**：监听器、完整站点配置、不可变版本/整站回滚、上游池、可配置上游请求头、独立 `client_max_body_size`（`0` 表示不限制）、HTTP/HTTPS 回源、PEM 证书导入/加密存储/轮换/重新物化/外部 API Key 更新（相同证书幂等返回 200）、全局默认策略、全局自定义规则与 `waf-eval` 校验、全局/站点拦截页面、手动/自动封禁、审计日志、事件查询/导出/统计、事件库与归档保留天数控制台配置、`JSONL.zst` 归档分页列表/下载、系统状态与漂移检查。
+- **控制面**：监听器、完整站点配置、不可变版本/整站回滚、上游池、可配置上游请求头、独立 `client_max_body_size`（`0` 表示不限制）、HTTP/HTTPS 回源、PEM 证书导入/加密存储/轮换/重新物化/外部 API Key 更新（相同证书幂等返回 200）、全局默认策略、全局自定义规则与 `waf-eval` 校验、全局/站点拦截页面、手动/自动封禁、审计日志、事件查询/导出/统计、真实请求流量采样（回环 `waf_requests_total` → `control.db` 分钟桶）、事件库与归档保留天数控制台配置、`JSONL.zst` 归档分页列表/下载、系统状态与漂移检查。
 - **认证**：单管理员 Argon2id、服务端会话、Cookie、CSRF、登录限速/锁定、有界 KDF 并发与原子失败预算预占、离线会话维护命令；容器入口启用认证并生成 root-only 初始密码文件（首次登录后删除）。
 - **数据面**：固定版本 NGINX + 检测模块、Pack v2 编译与加载、通用检测、漏洞规则（外部导入）、自定义规则、白名单、例外、GeoIP、HTTP 限制、CC、封禁、拦截页面、Body `header_only`/`stream`/`buffer`、事件与 Prometheus 指标。
 - **规则基础**：空规则目录启动（无内置漏洞规则）、`runtime_rule_catalog` 单例、`GET/PUT/POST /api/v1/rule-catalog` 显式导入最小全量规则包或签名 feed 规则包，并触发 Pack 重组与失败回滚。
 - **规则更新**：已实现签名在线 feed 客户端（Ed25519 验签、`key_id`、`sequence` 防回滚、免费/订阅快照合并与离线规则保留）、首次空规则自动检查、默认 24h（可设 `off`）定时检查、手动检查、token 一次性引导与主密钥派生密钥 AES-256-GCM 加密存储、最近 5 版历史与手动回滚 API；离线 `/api/v1/rule-catalog` 导入接受最小全量规则包或签名 feed 规则包（签名包校验 Ed25519、`key_id`、`sequence` 防回滚，并在回滚时重新验签），接入同一校验/生效/审计与历史链路。`compose.yaml` 已透传全部 7 个 `WAF_RULE_FEED_*` 变量（默认空值）。
 - **GeoIP**：镜像构建阶段下载 DB-IP Lite `dbip-country.mmdb`、按固定 SHA-256 校验、安装到默认路径并附带归属声明；`WAF_GEOIP_DB` 支持覆盖路径或 `off`。
 - **日志外发（Syslog）**：`wafd logd` 汇聚 WAF 安全事件、审计日志（提交后回调）与运维日志（`wafd` 进程 `slog`、入口脚本、NGINX 错误日志），经 UDP/TCP/TLS 以 RFC 5424 + JSON envelope 外发；三类来源独立开关（启用后默认仅 WAF 安全事件开启）；TLS 默认校验并支持自定义 CA/mTLS，显式 `insecure_skip_verify` 默认关闭且开启时 UI/日志告警；Web `/syslog` 页面与 `/api/v1/syslog` 提供配置、状态/计数、测试发送、保存实时应用与恢复基线（UI 覆盖持久化于 `control.db`）。
-- **观测与运维**：`logd` 事件校验/脱敏/SQLite/`JSONL.zst` 归档/保留与 syslog 汇聚外发；事件库/归档保留天数由控制台覆盖并热应用到 `logd`；`/__waf/status` 与 `/__waf/metrics` 仅回环；备份恢复脚本、运维演练脚本、公开边界检查脚本。
-- **Web 控制台**：总览、站点、监听器、防护策略、拦截页面、证书（含接口导入说明与外部 API Key 面板）、攻击日志（事件列表、归档文件分页/下载、保留设置）、封禁、审计、系统状态、登录页、规则更新页（`/rule-feed`）与日志外发页（`/syslog`：连接/TLS/来源/高级参数、状态与各来源计数、测试发送、保存实时应用与恢复配置文件默认）；生产构建只连真实 API。
+- **观测与运维**：`logd` 事件校验/脱敏/SQLite/`JSONL.zst` 归档/保留与 syslog 汇聚外发；事件库/归档保留天数由控制台覆盖并热应用到 `logd`；控制面采样回环 `/__waf/metrics` 的真实请求计数并按 UTC 分钟桶持久化（约 32 天，缺口以 `samples=0` 标记）；`/__waf/status` 与 `/__waf/metrics` 仅回环；备份恢复脚本、运维演练脚本、公开边界检查脚本。
+- **Web 控制台**：总览（真实请求与拦截趋势、攻击事件趋势/类型/阶段/规则、站点防护态势、证书/封禁/规则/日志外发资源与待处理风险）、站点、监听器、防护策略、拦截页面、证书（含接口导入说明与外部 API Key 面板）、攻击日志（事件列表、归档文件分页/下载、保留设置）、封禁、审计、系统状态、登录页、规则更新页（`/rule-feed`）与日志外发页（`/syslog`：连接/TLS/来源/高级参数、状态与各来源计数、测试发送、保存实时应用与恢复配置文件默认）；生产构建只连真实 API。
 - **镜像契约与 digest 锁定**：`libwaf.lock.json` 固定 `0waf/libwaf` 与 `0waf/libwaf-tools` 的 `v0.1.3` OCI index digest、`linux/amd64` 平台与 `contract.json` 哈希；`docker/Dockerfile` 默认使用锁定 digest，`scripts/check-libwaf-lock.py` 在 CI 校验；发布构建通过 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY` 注入官方公钥。
 
 ### 2.2 v0.1.8 发布契约中仍需完成集成/后续交付
@@ -109,6 +109,7 @@
 - 审计日志默认保留 90 天并限制 200,000 行，后台清理时告警；未认证登录/无会话登出噪声按类别聚合限速，已认证管理员操作完整记录；
 - `request` 证据只包含安全 Header 白名单、脱敏 Query、可选 `body_excerpt`（硬上限 2 KiB）与命中摘要；不保存完整 Body/Cookie/Authorization；
 - `observe` 在事件中表示为 `action=allow` + `would_block=true`；
+- 真实流量采样：`wafd control` 每 15 秒读取回环 `/__waf/metrics` 的 `waf_requests_total`，按 UTC 分钟桶累计 `requests/blocked/observed/allowed/samples` 并持久化到 `control.db`（约 32 天），通过 `GET /api/v1/traffic/stats` 提供 24h/7d/30d 聚合、上一周期与采样状态；采样失败/未覆盖时段只记录为缺口（`samples=0`），不伪造 0 请求，不影响 WAF 判定；
 - `/__waf/status` 与 `/__waf/metrics` 仅回环；Prometheus 标签白名单见 [03-nginx-module.md](03-nginx-module.md)，禁止规则 ID、路径、Query、客户端 IP 等高基数标签；
 - 事件/指标失败不改变请求 verdict。
 - Syslog 外发：默认全局关闭；启用后来源默认 `events=true`、`audit=false`、`ops.enabled=false`；三类来源独立有界队列（默认各 2048 条/8 MiB）与公平单发送器；RFC 5424 + JSON envelope（`waf-event`/`audit-event`/`ops-log`/`syslog-test`）；TLS 默认验证证书/主机名，`insecure_skip_verify` 默认 `false` 且开启时告警；故障/队列满/超长只计数与限频告警，不影响本地事件/审计/判定，无持久化 spool/历史回补；UI 覆盖保存于 `control.db` 的 `syslog_config` 并优先于 `waf.yaml`/`WAF_SYSLOG_*` 基线。

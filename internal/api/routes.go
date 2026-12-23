@@ -174,6 +174,11 @@ var apiRoutes = []routeSpec{
 		handler: (*API).handleEventsStats,
 	},
 	{
+		pattern: "/api/v1/traffic/stats",
+		methods: []string{http.MethodGet},
+		handler: (*API).handleTrafficStats,
+	},
+	{
 		pattern: "/api/v1/events/archives",
 		methods: []string{http.MethodGet},
 		handler: (*API).handleEventArchives,

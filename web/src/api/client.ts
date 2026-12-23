@@ -10,6 +10,7 @@ import type { RuleEndpoints } from './endpoints/rules';
 import type { SiteEndpoints } from './endpoints/sites';
 import type { SyslogEndpoints } from './endpoints/syslog';
 import type { SystemEndpoints } from './endpoints/system';
+import type { TrafficEndpoints } from './endpoints/traffic';
 import { createAuditEndpoints } from './endpoints/audit';
 import { createAuthEndpoints } from './endpoints/auth';
 import { createBanEndpoints } from './endpoints/bans';
@@ -22,6 +23,7 @@ import { createRuleEndpoints } from './endpoints/rules';
 import { createSiteEndpoints } from './endpoints/sites';
 import { createSyslogEndpoints } from './endpoints/syslog';
 import { createSystemEndpoints } from './endpoints/system';
+import { createTrafficEndpoints } from './endpoints/traffic';
 import { createTransport, type HttpClientOptions } from './transport';
 
 export { ApiError, parseRetryAfter, toProblem } from './transport';
@@ -40,7 +42,8 @@ export interface ApiClient
     AuditEndpoints,
     BanEndpoints,
     BlockPageEndpoints,
-    SyslogEndpoints {}
+    SyslogEndpoints,
+    TrafficEndpoints {}
 
 export function createHttpClient(options: HttpClientOptions = {}): ApiClient {
   const transport = createTransport(options);
@@ -57,5 +60,6 @@ export function createHttpClient(options: HttpClientOptions = {}): ApiClient {
     ...createBanEndpoints(transport),
     ...createBlockPageEndpoints(transport),
     ...createSyslogEndpoints(transport),
+    ...createTrafficEndpoints(transport),
   };
 }

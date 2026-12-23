@@ -198,6 +198,27 @@ export interface EventStatsBucket {
   would_block: number;
 }
 
+/** Per-site aggregate in `GET /api/v1/events/stats` (top 10 by event count). */
+export interface EventSiteStatsCount {
+  key: string;
+  total: number;
+  blocked: number;
+  observed: number;
+  allowed: number;
+  would_block: number;
+}
+
+/** Totals for the equal-length window immediately before an event stats query. */
+export interface EventStatsPrevious {
+  from: string;
+  to: string;
+  total_events: number;
+  blocked: number;
+  observed: number;
+  allowed: number;
+  would_block: number;
+}
+
 /**
  * Event-based summary derived from stored WAF events, not total NGINX
  * traffic. `metric_source` and `notice` make that scope explicit.
@@ -217,6 +238,10 @@ export interface EventStats {
   by_family: EventStatsCount[];
   top_rules: EventStatsCount[];
   buckets: EventStatsBucket[];
+  /** Present on current backends; optional for backward-compatible fixtures. */
+  previous?: EventStatsPrevious;
+  /** Top 10 sites by recorded events; present on current backends. */
+  by_site?: EventSiteStatsCount[];
 }
 
 /** One persisted per-site/per-UTC-day JSONL.zst attack-log archive. */
