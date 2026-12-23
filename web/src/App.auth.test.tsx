@@ -7,6 +7,7 @@ import { ApiProvider } from './api/context';
 import { AuthProvider } from './auth/AuthContext';
 import { ToastProvider } from './state/ToastContext';
 import { defaultPolicyDocument } from './lib/policy';
+import { formatDateTime } from './lib/format';
 import {
   jsonResponse as json,
   problemResponse as sharedProblemResponse,
@@ -215,7 +216,7 @@ describe('login flow', () => {
     expect(await screen.findByRole('heading', { name: '防护站点' })).toBeInTheDocument();
     expect(screen.getByTitle('当前登录管理员：admin')).toHaveTextContent('admin');
     const expiry = screen.getByText(/登录有效期至/);
-    expect(expiry).toHaveTextContent(/2026.*12:00:00/);
+    expect(expiry).toHaveTextContent(formatDateTime('2026-12-15T12:00:00Z'));
     expect(screen.getByRole('button', { name: /退出登录/ })).toBeInTheDocument();
 
     const loginCall = fetchMock.mock.calls.find(([input]) => String(input) === '/api/v1/auth/login');

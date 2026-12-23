@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { EventPage, WafEvent } from '../api/types';
+import { formatDateTime } from '../lib/format';
 import { jsonResponse as json, problemResponse } from '../test/http';
 import {
   expectOnlySafeListButtons,
@@ -111,7 +112,8 @@ describe('attack log list page', () => {
     );
     expect(summary).toHaveTextContent('联合查询注入');
     expect(summary).toHaveTextContent('SQL 注入');
-    expect(summary).toHaveTextContent('2026-12-14T10:03:00Z');
+    expect(summary).toHaveTextContent(formatDateTime(newest.ts));
+    expect(summary.querySelector('time')).toHaveAttribute('dateTime', newest.ts);
 
     const requestPanel = screen.getByRole('heading', { name: '请求详情' })
       .closest('section') as HTMLElement;

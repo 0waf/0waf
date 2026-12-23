@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { createHttpClient } from '../api/client';
 import { ApiProvider } from '../api/context';
 import { OverviewPage } from './OverviewPage';
+import { formatDateTime } from '../lib/format';
 import {
   jsonResponse as json,
   problemResponse,
@@ -391,8 +392,8 @@ describe('OverviewPage event summary', () => {
     const trend = within(panel).getByRole('region', { name: '事件趋势表格' });
     const rows = within(trend).getAllByRole('row');
     expect(rows).toHaveLength(3);
-    expect(trend).toHaveTextContent('10:00:00 UTC');
-    expect(trend).toHaveTextContent('11:00:00 UTC');
+    expect(trend).toHaveTextContent(formatDateTime('2026-12-15T10:00:00Z'));
+    expect(trend).toHaveTextContent(formatDateTime('2026-12-15T11:00:00Z'));
     expect(rows[1]).toHaveTextContent('20');
     expect(rows[2]).toHaveTextContent('22');
 
