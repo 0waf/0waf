@@ -14,6 +14,7 @@ type validateSummary struct {
 	Control  validateControlSummary  `json:"control"`
 	Deployer validateDeployerSummary `json:"deployer"`
 	Logd     validateLogdSummary     `json:"logd"`
+	Syslog   validateSyslogSummary   `json:"syslog"`
 }
 
 type validateControlSummary struct {
@@ -31,10 +32,35 @@ type validateDeployerSummary struct {
 }
 
 type validateLogdSummary struct {
-	Socket        string `json:"socket"`
-	EventDatabase string `json:"event_database"`
-	ArchiveDir    string `json:"archive_dir"`
-	RetentionDays int    `json:"retention_days"`
+	Socket               string `json:"socket"`
+	ForwardSocket        string `json:"forward_socket"`
+	ControlSocket        string `json:"control_socket"`
+	EventDatabase        string `json:"event_database"`
+	ArchiveDir           string `json:"archive_dir"`
+	RetentionDays        int    `json:"retention_days"`
+	ArchiveRetentionDays int    `json:"archive_retention_days"`
+	MaxDatabaseBytes     int64  `json:"max_database_bytes"`
+	MaxEventRows         int64  `json:"max_event_rows"`
+}
+
+type validateSyslogSummary struct {
+	Enabled               bool   `json:"enabled"`
+	Transport             string `json:"transport"`
+	Address               string `json:"address"`
+	Facility              string `json:"facility"`
+	Hostname              string `json:"hostname"`
+	EventsEnabled         bool   `json:"sources_events"`
+	AuditEnabled          bool   `json:"sources_audit"`
+	OpsEnabled            bool   `json:"sources_ops"`
+	OpsMinLevel           string `json:"ops_min_level"`
+	OpsWAFD               bool   `json:"ops_wafd"`
+	OpsNginx              bool   `json:"ops_nginx"`
+	OpsEntrypoint         bool   `json:"ops_entrypoint"`
+	MaxMessageBytes       int    `json:"max_message_bytes"`
+	QueueCapacity         int    `json:"queue_capacity"`
+	QueueMaxBytes         int64  `json:"queue_max_bytes"`
+	TLSConfigured         bool   `json:"tls_configured"`
+	TLSInsecureSkipVerify bool   `json:"tls_insecure_skip_verify"`
 }
 
 // runValidate performs a read-only config preflight. It never opens databases
@@ -77,10 +103,34 @@ func runValidate(args []string, stdout, stderr io.Writer) error {
 			AllowedGIDs:   append([]uint32{}, cfg.Deployer.AllowedGIDs...),
 		},
 		Logd: validateLogdSummary{
-			Socket:        cfg.Logd.Socket,
-			EventDatabase: cfg.Logd.EventDatabase,
-			ArchiveDir:    cfg.Logd.ArchiveDir,
-			RetentionDays: cfg.Logd.RetentionDays,
+			Socket:               cfg.Logd.Socket,
+			ForwardSocket:        cfg.Logd.ForwardSocket,
+			ControlSocket:        cfg.Logd.ControlSocket,
+			EventDatabase:        cfg.Logd.EventDatabase,
+			ArchiveDir:           cfg.Logd.ArchiveDir,
+			RetentionDays:        cfg.Logd.RetentionDays,
+			ArchiveRetentionDays: cfg.Logd.ArchiveRetentionDays,
+			MaxDatabaseBytes:     cfg.Logd.MaxDatabaseBytes,
+			MaxEventRows:         cfg.Logd.MaxEventRows,
+		},
+		Syslog: validateSyslogSummary{
+			Enabled:               cfg.Syslog.Enabled,
+			Transport:             cfg.Syslog.Transport,
+			Address:               cfg.Syslog.Address,
+			Facility:              cfg.Syslog.Facility,
+			Hostname:              cfg.Syslog.Hostname,
+			EventsEnabled:         cfg.Syslog.Sources.Events,
+			AuditEnabled:          cfg.Syslog.Sources.Audit,
+			OpsEnabled:            cfg.Syslog.Sources.Ops.Enabled,
+			OpsMinLevel:           cfg.Syslog.Sources.Ops.MinLevel,
+			OpsWAFD:               cfg.Syslog.Sources.Ops.WAFD,
+			OpsNginx:              cfg.Syslog.Sources.Ops.Nginx,
+			OpsEntrypoint:         cfg.Syslog.Sources.Ops.Entrypoint,
+			MaxMessageBytes:       cfg.Syslog.MaxMessageBytes,
+			QueueCapacity:         cfg.Syslog.QueueCapacity,
+			QueueMaxBytes:         cfg.Syslog.QueueMaxBytes,
+			TLSConfigured:         cfg.Syslog.TLS != (config.SyslogTLSConfig{}),
+			TLSInsecureSkipVerify: cfg.Syslog.TLS.InsecureSkipVerify,
 		},
 	}
 

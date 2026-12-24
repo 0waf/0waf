@@ -31,8 +31,11 @@ const (
 // ExecRunnerOptions configures the production runner. Unit tests use a fake
 // runner and never execute these commands.
 type ExecRunnerOptions struct {
-	NginxBinary     string
-	NginxRoot       string
+	NginxBinary string
+	NginxRoot   string
+	// TempRoot is the directory holding worker-writable temp paths rendered
+	// into the persistent NGINX wrapper. Empty defaults to NginxRoot.
+	TempRoot        string
 	InstallRoot     string
 	ModulePath      string
 	MainConfigPath  string
@@ -46,6 +49,7 @@ type ExecRunnerOptions struct {
 type ExecRunner struct {
 	nginxBinary       string
 	nginxRoot         string
+	tempRoot          string
 	installRoot       string
 	activeConfigPath  string
 	siteConfigDir     string
@@ -76,6 +80,13 @@ func NewExecRunner(opts ExecRunnerOptions) (*ExecRunner, error) {
 		return nil, err
 	}
 	opts.NginxRoot = filepath.Clean(opts.NginxRoot)
+	if opts.TempRoot == "" {
+		opts.TempRoot = opts.NginxRoot
+	}
+	if err := validateWrapperPath("nginx temp root", opts.TempRoot); err != nil {
+		return nil, err
+	}
+	opts.TempRoot = filepath.Clean(opts.TempRoot)
 
 	mainConfigPath := opts.MainConfigPath
 	if mainConfigPath == "" {
@@ -113,6 +124,7 @@ func NewExecRunner(opts ExecRunnerOptions) (*ExecRunner, error) {
 	return &ExecRunner{
 		nginxBinary:       opts.NginxBinary,
 		nginxRoot:         opts.NginxRoot,
+		tempRoot:          opts.TempRoot,
 		installRoot:       opts.InstallRoot,
 		activeConfigPath:  filepath.Join(opts.InstallRoot, "nginx", "active.conf"),
 		siteConfigDir:     filepath.Join(opts.InstallRoot, "nginx", "sites"),
@@ -233,7 +245,7 @@ func (r *ExecRunner) Reload(ctx context.Context) error {
 	if err := ensureRealDir("nginx root", r.nginxRoot, nginxWrapperDirMode); err != nil {
 		return err
 	}
-	if err := ensureWrapperTempDirs("nginx root", r.nginxRoot); err != nil {
+	if err := ensureWrapperTempDirs("nginx temp root", r.tempRoot); err != nil {
 		return err
 	}
 	if err := ensureRealDir(
@@ -253,7 +265,7 @@ func (r *ExecRunner) Reload(ctx context.Context) error {
 		r.activeConfigPath,
 		filepath.Join(r.nginxRoot, "nginx.pid"),
 		filepath.Join(r.nginxRoot, "error.log"),
-		r.nginxRoot,
+		r.tempRoot,
 		r.workerProcesses,
 		r.workerConnections,
 		siteConfigDirIfPresent(r.siteConfigDir, hasSiteConfigs),

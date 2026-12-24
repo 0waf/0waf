@@ -63,6 +63,26 @@ func (a *API) replaceCertificate(
 		a.writeProblem(w, r, http.StatusBadRequest, "name 必须与现有证书名称一致")
 		return
 	}
+	// A retrying webhook (for example Certimate) may push the currently
+	// active certificate again. Treat an identical certificate chain as an
+	// idempotent success without rewriting storage, materialized files, or
+	// triggering a site reload.
+	if opts.RequireNewerNotAfter && validated.CertSHA256 == current.CertSHA256 {
+		setAuditHashes(r, current.CertSHA256, current.CertSHA256)
+		setAuditDetailField(r, "unchanged", true)
+		response, err := certificateResponseFrom(current, now)
+		if err != nil {
+			a.logger.Error(
+				"encode certificate metadata",
+				"error", err,
+				"certificate_id", current.ID,
+			)
+			a.writeProblem(w, r, http.StatusInternalServerError, "无法编码证书元数据")
+			return
+		}
+		a.writeCertificateJSON(w, r, http.StatusOK, response, current)
+		return
+	}
 	if opts.RequireNewerNotAfter {
 		oldNotAfter, err := time.Parse(time.RFC3339, current.NotAfter)
 		if err != nil {

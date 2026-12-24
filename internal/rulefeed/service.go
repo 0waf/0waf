@@ -374,6 +374,67 @@ func (s *Service) decryptStoredToken(
 	return token, true, nil
 }
 
+// ReencryptStoredTokenForMasterKeyRotation decrypts and validates the stored
+// rule-feed subscription token with the old master key's derived token key,
+// then re-encrypts it with the new master key's derived token key. It returns
+// nil, false, nil when no token is stored. Inconsistent partial metadata, a
+// fingerprint mismatch, decryption failure, or an invalid token fails closed so
+// the surrounding offline transaction rolls back.
+func ReencryptStoredTokenForMasterKeyRotation(
+	oldMasterKey, newMasterKey *certificate.MasterKey,
+	config store.RuleFeedConfig,
+) (*store.RuleFeedTokenRotation, bool, error) {
+	if len(config.TokenCiphertext) == 0 {
+		if len(config.TokenNonce) != 0 || config.TokenMasked != "" ||
+			config.TokenKeyFingerprint != "" || config.TokenKeyVersion != "" {
+			return nil, false, errors.New("stored rule feed token metadata is inconsistent")
+		}
+		return nil, false, nil
+	}
+	if oldMasterKey == nil || newMasterKey == nil {
+		return nil, false, fmt.Errorf("%w: 证书主密钥未配置", ErrTokenKeyUnavailable)
+	}
+	oldTokenKey, err := oldMasterKey.DeriveKey(tokenKeyLabel)
+	if err != nil {
+		return nil, false, fmt.Errorf("derive old rule feed token key: %w", err)
+	}
+	if config.TokenKeyFingerprint != oldTokenKey.Fingerprint() {
+		return nil, false, errors.New(
+			"stored rule feed token does not match the configured old master key",
+		)
+	}
+	plaintext, err := oldTokenKey.Decrypt(config.TokenCiphertext, config.TokenNonce)
+	if err != nil {
+		return nil, false, errors.New("decrypt stored rule feed token failed")
+	}
+	token := string(plaintext)
+	clear(plaintext)
+	if err := validateTokenString(token); err != nil {
+		return nil, false, fmt.Errorf("stored rule feed token is invalid: %v", err)
+	}
+
+	newTokenKey, err := newMasterKey.DeriveKey(tokenKeyLabel)
+	if err != nil {
+		return nil, false, fmt.Errorf("derive new rule feed token key: %w", err)
+	}
+	ciphertext, nonce, err := newTokenKey.Encrypt([]byte(token))
+	if err != nil {
+		return nil, false, fmt.Errorf("encrypt rule feed token with new key: %w", err)
+	}
+	verified, err := newTokenKey.Decrypt(ciphertext, nonce)
+	if err != nil || string(verified) != token {
+		clear(verified)
+		return nil, false, errors.New("verify re-encrypted rule feed token failed")
+	}
+	clear(verified)
+	return &store.RuleFeedTokenRotation{
+		Ciphertext:     ciphertext,
+		Nonce:          nonce,
+		KeyFingerprint: newTokenKey.Fingerprint(),
+		KeyVersion:     newTokenKey.Version(),
+	}, true, nil
+}
+
 // Status returns the non-secret feed configuration, state, and retained
 // history summary.
 func (s *Service) Status(ctx context.Context) (Status, error) {
@@ -396,9 +457,15 @@ func (s *Service) statusLocked(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	_, tokenAvailable, tokenErr := s.decryptStoredToken(config)
+	lastError := ""
+	if state.LastError != "" {
+		// Re-sanitize on read so rows written by older builds also cannot
+		// expose URL query secrets through the API or UI.
+		lastError = sanitizeErrorDetail(errors.New(state.LastError))
+	}
 	status := Status{
-		URL:                    s.effectiveURL(config),
-		URLOverride:            config.URLOverride,
+		URL:                    textutil.RedactURLSecrets(s.effectiveURL(config)),
+		URLOverride:            textutil.RedactURLSecrets(config.URLOverride),
 		Configured:             s.effectiveURL(config) != "",
 		HasToken:               len(config.TokenCiphertext) > 0,
 		TokenMasked:            config.TokenMasked,
@@ -409,7 +476,7 @@ func (s *Service) statusLocked(ctx context.Context) (Status, error) {
 		AllowInsecure:          s.allowInsecure,
 		LastCheckAt:            state.LastCheckAt,
 		LastStatus:             state.LastCheckStatus,
-		LastError:              state.LastError,
+		LastError:              lastError,
 		LastErrorAt:            state.LastErrorAt,
 		CurrentSequence:        state.AcceptedSequence,
 		ActiveSequence:         state.ActiveSequence,
@@ -790,7 +857,14 @@ func sanitizeErrorDetail(err error) string {
 	}, message)
 	message = strings.Join(strings.Fields(message), " ")
 	message = bearerValuePattern.ReplaceAllString(message, "Bearer [REDACTED]")
+	message = textutil.RedactURLSecrets(message)
 	return textutil.TruncateUTF8(message, maxStoredError)
+}
+
+// SanitizeErrorDetail returns a bounded single-line error message with bearer
+// tokens and URL userinfo/query/fragment secrets redacted.
+func SanitizeErrorDetail(err error) string {
+	return sanitizeErrorDetail(err)
 }
 
 // ImportOffline records an offline /api/v1/rule-catalog import through the

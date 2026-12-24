@@ -8,33 +8,38 @@ usage() {
 WAF dependency and security check
 
 Usage:
-  scripts/check-dependencies.sh [--help]
+  scripts/check-dependencies.sh [--require-govulncheck] [--allow-missing-govulncheck] [--help]
 
 Runs the dependency and vulnerability checks for this repository from the
 repository root:
   1. effective Go version selected by the module toolchain directive
   2. go mod verify
   3. go list -m all, printed as a sorted module summary
-  4. govulncheck ./... when govulncheck is installed or WAF_GOVULNCHECK points
-     to an executable
+  4. govulncheck ./... using WAF_GOVULNCHECK or govulncheck from PATH
 
 The script never writes repository artifacts; temporary files live in a
 private temporary directory that is removed on exit. The script does not
-install govulncheck or other tools. Go commands honor the module toolchain
-directive with GOTOOLCHAIN=auto and disable module downloads with GOPROXY=off.
+install govulncheck or other tools; CI and release jobs install a pinned
+govulncheck before calling it. A missing tool fails the check by default so
+release gates cannot silently skip scanning. Go commands honor the module toolchain
+directive with GOTOOLCHAIN=auto and run standalone with GOFLAGS=-mod=readonly
+so a clean CI checkout can resolve missing modules through the configured Go
+proxy before verification.
 
 Environment:
-  WAF_GOVULNCHECK  Optional path to a govulncheck executable. Used when it
-                   points to an executable file; otherwise govulncheck is
-                   resolved from PATH.
+  WAF_GOVULNCHECK  Optional explicit path to a govulncheck executable. When
+                   set to a non-executable path the script fails; when unset
+                   govulncheck is resolved from PATH.
   TMPDIR           Optional directory used for temporary files.
 
-If govulncheck is unavailable, the script prints:
-  SKIP: govulncheck not installed
-and exits 0. It does not claim that a vulnerability scan passed.
+If govulncheck is unavailable, the script prints a failure and exits non-zero.
+Local development can explicitly opt out with --allow-missing-govulncheck;
+CI and release jobs must not use that flag.
 
 Options:
-  -h, --help  Show this help and exit
+  --require-govulncheck        Explicit CI/release gate (also the default)
+  --allow-missing-govulncheck  Explicit local opt-out when the tool is absent
+  -h, --help                   Show this help and exit
 EOF
 }
 
@@ -48,16 +53,24 @@ usage_error() {
     exit 2
 }
 
+allow_missing_govulncheck=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         -h|--help)
             usage
             exit 0
             ;;
+        --allow-missing-govulncheck)
+            allow_missing_govulncheck=1
+            ;;
+        --require-govulncheck)
+            allow_missing_govulncheck=0
+            ;;
         *)
             usage_error "unknown argument: $1 (try --help)"
             ;;
     esac
+    shift
 done
 
 command -v go >/dev/null 2>&1 || die "go toolchain is required"
@@ -79,7 +92,7 @@ tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/waf-deps.XXXXXX")" \
 run_go() {
     (
         cd "$repo_root" &&
-            env GOWORK=off GOTOOLCHAIN=auto GOPROXY=off GOFLAGS=-mod=readonly \
+            env GOWORK=off GOTOOLCHAIN=auto GOFLAGS=-mod=readonly \
                 go "$@"
     )
 }
@@ -89,7 +102,7 @@ run_go_tool() {
     shift
     (
         cd "$repo_root" &&
-            env GOWORK=off GOTOOLCHAIN=auto GOPROXY=off "$tool" "$@"
+            env GOWORK=off GOTOOLCHAIN=auto "$tool" "$@"
     )
 }
 
@@ -133,7 +146,10 @@ printf 'PASS: go list -m all\n'
 
 printf '== govulncheck ==\n'
 govulncheck_bin=""
-if [ -n "${WAF_GOVULNCHECK:-}" ] && [ -f "$WAF_GOVULNCHECK" ] && [ -x "$WAF_GOVULNCHECK" ]; then
+if [ -n "${WAF_GOVULNCHECK:-}" ]; then
+    if [ ! -f "$WAF_GOVULNCHECK" ] || [ ! -x "$WAF_GOVULNCHECK" ]; then
+        die "WAF_GOVULNCHECK is not an executable file: $WAF_GOVULNCHECK"
+    fi
     case "$WAF_GOVULNCHECK" in
         /*)
             govulncheck_bin="$WAF_GOVULNCHECK"
@@ -150,8 +166,14 @@ if [ -z "$govulncheck_bin" ] && command -v govulncheck >/dev/null 2>&1; then
 fi
 
 if [ -z "$govulncheck_bin" ]; then
-    printf 'SKIP: govulncheck not installed\n'
-    exit 0
+    if [ "$allow_missing_govulncheck" -eq 1 ]; then
+        printf 'SKIP: govulncheck not installed (explicit --allow-missing-govulncheck)\n'
+        exit 0
+    fi
+    printf 'FAIL: govulncheck not installed\n' >&2
+    printf 'Install it with: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0\n' >&2
+    printf 'CI and release gates must not pass --allow-missing-govulncheck.\n' >&2
+    exit 1
 fi
 
 if ! run_go_tool "$govulncheck_bin" ./...; then

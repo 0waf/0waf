@@ -54,11 +54,17 @@ type ClientOptions struct {
 	ArtifactsRoot              string
 	InstallRoot                string
 	CertificateMaterializeRoot string
-	DialTimeout                time.Duration
-	RequestTimeout             time.Duration
-	ResponseTimeout            time.Duration
-	MaxRequestBytes            int
-	MaxResponseBytes           int
+	// AllowedServerUIDs optionally restricts which server UID may answer on
+	// the local deployer socket. In the appliance the deployer runs as root.
+	AllowedServerUIDs []uint32
+	// AuthSecret, when non-empty, must be 32 bytes and enables verification of
+	// the HMAC-SHA256 server authentication attached to each response.
+	AuthSecret       []byte
+	DialTimeout      time.Duration
+	RequestTimeout   time.Duration
+	ResponseTimeout  time.Duration
+	MaxRequestBytes  int
+	MaxResponseBytes int
 }
 
 // Client speaks the local deployer JSON protocol over one Unix socket
@@ -69,6 +75,8 @@ type Client struct {
 	artifactsRoot              string
 	installRoot                string
 	certificateMaterializeRoot string
+	allowedServerUIDs          []uint32
+	authSecret                 []byte
 	dialTimeout                time.Duration
 	requestTimeout             time.Duration
 	responseTimeout            time.Duration
@@ -102,6 +110,11 @@ func NewClient(opts ClientOptions) (*Client, error) {
 	opts.ArtifactsRoot = roots.ArtifactsRoot
 	opts.InstallRoot = roots.InstallRoot
 	opts.CertificateMaterializeRoot = roots.CertificateMaterializeRoot
+	if len(opts.AuthSecret) != 0 {
+		if len(opts.AuthSecret) != AuthSecretBytes {
+			return nil, fmt.Errorf("deployer auth secret must be %d bytes", AuthSecretBytes)
+		}
+	}
 	if opts.DialTimeout <= 0 {
 		opts.DialTimeout = defaultClientDialTimeout
 	}
@@ -123,6 +136,8 @@ func NewClient(opts ClientOptions) (*Client, error) {
 		artifactsRoot:              opts.ArtifactsRoot,
 		installRoot:                opts.InstallRoot,
 		certificateMaterializeRoot: opts.CertificateMaterializeRoot,
+		allowedServerUIDs:          append([]uint32(nil), opts.AllowedServerUIDs...),
+		authSecret:                 append([]byte(nil), opts.AuthSecret...),
 		dialTimeout:                opts.DialTimeout,
 		requestTimeout:             opts.RequestTimeout,
 		responseTimeout:            opts.ResponseTimeout,
@@ -142,13 +157,6 @@ func (c *Client) SocketPath() string {
 func (c *Client) Available(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
-	}
-	info, err := os.Lstat(c.socketPath)
-	if err != nil {
-		return classifySocketPathError(c.socketPath, err)
-	}
-	if info.Mode()&os.ModeSocket == 0 {
-		return fmt.Errorf("%w: %s is not a unix socket", ErrUnavailable, c.socketPath)
 	}
 	conn, err := c.dial(ctx)
 	if err != nil {
@@ -224,6 +232,11 @@ func (c *Client) Apply(ctx context.Context, req Request) (Response, error) {
 		}
 		return Response{}, classifyClientIOError(ctx, "read response", err)
 	}
+	if len(c.authSecret) > 0 {
+		if err := verifyResponseAuth(resp, c.authSecret); err != nil {
+			return Response{}, fmt.Errorf("%w: %v", ErrProtocol, err)
+		}
+	}
 	if resp.Status == string(StateRejected) && resp.ErrorCode == ErrorCodePeerUnauthorized {
 		return Response{}, fmt.Errorf(
 			"%w: deployer rejected control peer credentials: %s",
@@ -235,12 +248,125 @@ func (c *Client) Apply(ctx context.Context, req Request) (Response, error) {
 }
 
 func (c *Client) dial(ctx context.Context) (net.Conn, error) {
+	before, err := inspectDeployerSocketPath(c.socketPath)
+	if err != nil {
+		return nil, err
+	}
 	dialer := &net.Dialer{Timeout: c.dialTimeout}
 	conn, err := dialer.DialContext(ctx, "unix", c.socketPath)
 	if err != nil {
 		return nil, classifyDialError(c.socketPath, err)
 	}
+	if err := verifyDeployerServerConn(conn, c.socketPath, before, c.allowedServerUIDs); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
 	return conn, nil
+}
+
+func inspectDeployerSocketPath(socket string) (os.FileInfo, error) {
+	info, err := os.Lstat(socket)
+	if err != nil {
+		return nil, classifySocketPathError(socket, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf(
+			"%w: deployer socket %s must not be a symbolic link",
+			ErrUnavailable,
+			socket,
+		)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return nil, fmt.Errorf("%w: %s is not a unix socket", ErrUnavailable, socket)
+	}
+	if perm := info.Mode().Perm(); perm&0o007 != 0 {
+		return nil, fmt.Errorf(
+			"%w: deployer socket %s has unsafe permissions %04o",
+			ErrUnavailable,
+			socket,
+			perm,
+		)
+	}
+	parent := filepath.Dir(socket)
+	parentInfo, err := os.Lstat(parent)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"%w: inspect deployer socket directory %s: %v",
+			ErrUnavailable,
+			parent,
+			err,
+		)
+	}
+	if parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() {
+		return nil, fmt.Errorf(
+			"%w: deployer socket directory %s must be a real directory",
+			ErrUnavailable,
+			parent,
+		)
+	}
+	if parentInfo.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf(
+			"%w: deployer socket directory %s must not be group/world writable",
+			ErrUnavailable,
+			parent,
+		)
+	}
+	return info, nil
+}
+
+func verifyDeployerServerConn(
+	conn net.Conn,
+	socket string,
+	before os.FileInfo,
+	allowedUIDs []uint32,
+) error {
+	after, err := os.Lstat(socket)
+	if err != nil {
+		return fmt.Errorf("%w: re-inspect deployer socket %s: %v", ErrUnavailable, socket, err)
+	}
+	if !os.SameFile(before, after) {
+		return fmt.Errorf(
+			"%w: deployer socket %s changed during connect",
+			ErrUnavailable,
+			socket,
+		)
+	}
+	if after.Mode()&os.ModeSymlink != 0 || after.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("%w: deployer socket %s is not a unix socket", ErrUnavailable, socket)
+	}
+
+	unixConn, ok := conn.(*net.UnixConn)
+	if !ok {
+		return fmt.Errorf("%w: deployer connection is not a Unix socket", ErrUnavailable)
+	}
+	ownerUID, hasOwner := socketFileOwnerUID(after)
+	if len(allowedUIDs) == 0 && !hasOwner {
+		return nil
+	}
+	credential, err := peerCredentials(unixConn)
+	if err != nil {
+		return fmt.Errorf(
+			"%w: deployer server identity unavailable: %v",
+			ErrUnavailable,
+			err,
+		)
+	}
+	if hasOwner && credential.UID != ownerUID {
+		return fmt.Errorf(
+			"%w: deployer server uid %d does not match socket owner uid %d",
+			ErrUnavailable,
+			credential.UID,
+			ownerUID,
+		)
+	}
+	if len(allowedUIDs) > 0 && !containsUint32(allowedUIDs, credential.UID) {
+		return fmt.Errorf(
+			"%w: deployer server uid %d is not allowed",
+			ErrUnavailable,
+			credential.UID,
+		)
+	}
+	return nil
 }
 
 func readClientResponse(r io.Reader, maxBytes int) (Response, error) {

@@ -290,12 +290,14 @@ func TestDeployerApplyTimeoutDuringObserveReportsObservedMismatch(t *testing.T) 
 	}
 	runner := &fakeRunner{statusOverride: &wrongObserved}
 	srv, err := Listen(Options{
-		SocketPath:      socket,
-		ArtifactsRoot:   root,
-		InstallRoot:     installRoot,
-		Runner:          runner,
-		ApplyTimeout:    time.Second,
-		ObserveTimeout:  5 * time.Second,
+		SocketPath:    socket,
+		ArtifactsRoot: root,
+		InstallRoot:   installRoot,
+		Runner:        runner,
+		// Leave enough headroom for staging and reload under -race so this
+		// timeout reliably fires during observation instead of racing reload.
+		ApplyTimeout:    2 * time.Second,
+		ObserveTimeout:  10 * time.Second,
 		ObserveInterval: 5 * time.Millisecond,
 		RollbackTimeout: time.Second,
 	})

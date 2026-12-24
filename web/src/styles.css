@@ -2,6 +2,7 @@
 @import './styles/policy.css';
 @import './styles/pages.css';
 @import './styles/ruleFeed.css';
+@import './styles/overview.css';
 
 :root {
   --bg: #eef1f4;
@@ -29,6 +30,12 @@
   --shadow: 0 10px 30px rgba(28, 43, 51, 0.08);
   --sidebar: 232px;
   --radius: 8px;
+  --chart-blocked: #b8323a;
+  --chart-observed: #a9660e;
+  --chart-allowed: #647b88;
+  --chart-track: #edf1f3;
+  --chart-grid: #e2e8eb;
+  --chart-neutral: #9aa8b2;
   --font-sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
 }

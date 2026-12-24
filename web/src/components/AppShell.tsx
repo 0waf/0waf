@@ -11,6 +11,7 @@ import {
   Network,
   RefreshCw,
   ScrollText,
+  Send,
   Settings2,
   ShieldAlert,
   ShieldCheck,
@@ -43,6 +44,7 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/events', label: '攻击日志', icon: ShieldAlert, section: '运营' },
   { to: '/bans', label: '封禁', icon: Ban, section: '运营' },
   { to: '/audit', label: '审计日志', icon: ScrollText, section: '系统' },
+  { to: '/syslog', label: '日志外发', icon: Send, section: '系统' },
   { to: '/system', label: '系统状态', icon: Settings2, section: '系统' },
 ];
 

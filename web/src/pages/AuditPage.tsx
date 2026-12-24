@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   RefreshCw,
@@ -146,16 +146,43 @@ function AuditDetailPanel({
   const actionLabel = auditActionLabel(entry.action);
   const resourceLabel = auditResourceTypeLabel(entry.resource_type);
   const resultLabel = auditResultLabel(entry.result);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [onClose]);
+
   return (
-    <Panel
-      title="审计记录详情"
-      subtitle={`${actionLabel} · ${formatDateTime(entry.ts)}`}
-      action={(
-        <button type="button" className="button small" onClick={onClose}>
-          关闭详情
-        </button>
-      )}
-    >
+    <>
+      <div
+        className="drawer-backdrop audit-detail-backdrop"
+        aria-hidden="true"
+        onClick={onClose}
+      />
+      <aside
+        className="audit-detail-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="审计记录详情"
+      >
+        <Panel
+          title="审计记录详情"
+          subtitle={`${actionLabel} · ${formatDateTime(entry.ts)}`}
+          action={(
+            <button type="button" className="button small" onClick={onClose}>
+              关闭详情
+            </button>
+          )}
+        >
       <div className="panel-body stack gap-14">
         <dl className="kv">
           <KvRow label="时间">
@@ -196,8 +223,10 @@ function AuditDetailPanel({
             </pre>
           </div>
         </AdvancedDetails>
-      </div>
-    </Panel>
+          </div>
+        </Panel>
+      </aside>
+    </>
   );
 }
 

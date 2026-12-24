@@ -5,6 +5,7 @@ import {
   channelLabel,
   checkStatusPresentation,
   isRuleHistoryActive,
+  redactURLSecrets,
   ruleImportFailureMessage,
   sanitizeRuleFeedError,
   sourceLabel,
@@ -48,6 +49,20 @@ describe('rule feed presentation helpers', () => {
     );
     expect(sanitizeRuleFeedError('line one\nline two')).toBe('line one line two');
     expect(sanitizeRuleFeedError('')).toBe('操作未完成，请稍后重试。');
+  });
+
+  it('redacts URL userinfo, query values, and fragments from errors and displays', () => {
+    const raw = 'Get "https://user:pass@rules.example.com/feed?token=QUERY_SECRET&channel=x#frag": dial failed';
+    expect(redactURLSecrets(raw)).toBe(
+      'Get "https://rules.example.com/feed?[REDACTED]": dial failed',
+    );
+    const message = sanitizeRuleFeedError(raw);
+    expect(message).toContain('[REDACTED]');
+    expect(message).not.toContain('QUERY_SECRET');
+    expect(message).not.toContain('user:pass');
+    expect(message).not.toContain('#frag');
+    expect(redactURLSecrets('/feed?token=REL_SECRET&next=1'))
+      .toBe('/feed?token=[REDACTED]&next=[REDACTED]');
   });
 
   it('returns status-based safe copy for offline import failures', () => {

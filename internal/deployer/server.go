@@ -40,9 +40,13 @@ type Options struct {
 	CertificateMaterializeRoot string
 	AllowedUIDs                []uint32
 	AllowedGIDs                []uint32
-	MaxRequestBytes            int
-	MaxConfigBytes             int64
-	MaxPackBytes               int64
+	// AuthSecret, when non-empty, must be 32 bytes and signs every deployer
+	// response with HMAC-SHA256 so the control-plane client can verify that it
+	// is talking to the configured deployer server rather than a forged socket.
+	AuthSecret      []byte
+	MaxRequestBytes int
+	MaxConfigBytes  int64
+	MaxPackBytes    int64
 	// ObserveTimeout bounds polling /__waf/status after reload. Zero or
 	// negative values use DefaultObserveTimeout.
 	ObserveTimeout  time.Duration
@@ -116,6 +120,14 @@ func Listen(opts Options) (*Server, error) {
 	}
 	if len(opts.AllowedUIDs) == 0 {
 		opts.AllowedUIDs = []uint32{uint32(os.Geteuid())}
+	}
+	if len(opts.AuthSecret) != 0 {
+		if len(opts.AuthSecret) != AuthSecretBytes {
+			return nil, fmt.Errorf(
+				"deployer auth secret must be %d bytes", AuthSecretBytes,
+			)
+		}
+		opts.AuthSecret = append([]byte(nil), opts.AuthSecret...)
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -226,19 +238,20 @@ func (s *Server) Close() error {
 func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 	defer conn.Close()
 
-	uid, gid, err := peerCredentials(conn)
+	credential, err := peerCredentials(conn)
 	if err != nil {
 		s.logger.Warn("reject deployer peer: peer credentials unavailable", "error", err)
-		_ = writeResponse(conn, Response{
+		_ = s.writeResponse(conn, Response{
 			Status:    "rejected",
 			ErrorCode: ErrorCodePeerUnauthorized,
 			Error:     "peer credentials unavailable",
 		})
 		return
 	}
+	uid, gid := credential.UID, credential.GID
 	if !s.peerAllowed(uid, gid) {
 		s.logger.Warn("reject deployer peer", "uid", uid, "gid", gid)
-		_ = writeResponse(conn, Response{
+		_ = s.writeResponse(conn, Response{
 			Status:    "rejected",
 			ErrorCode: ErrorCodePeerUnauthorized,
 			Error:     "peer uid/gid is not allowed",
@@ -255,7 +268,7 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 			return
 		}
 		s.logger.Warn("reject deployer request", "error", err, "uid", uid, "gid", gid)
-		_ = writeResponse(conn, Response{Status: "rejected", Error: err.Error()})
+		_ = s.writeResponse(conn, Response{Status: "rejected", Error: err.Error()})
 		return
 	}
 	s.logger.Info("deployer applying",
@@ -292,9 +305,20 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 
 	resp := result.toResponse(req, applyErr)
 	_ = conn.SetWriteDeadline(time.Now().Add(requestDeadline))
-	if err := writeResponse(conn, resp); err != nil {
+	if err := s.writeResponse(conn, resp); err != nil {
 		s.logger.Warn("write deployer response", "error", err, "apply_id", req.ApplyID)
 	}
+}
+
+func (s *Server) writeResponse(w io.Writer, response Response) error {
+	if len(s.opts.AuthSecret) > 0 {
+		signed, err := signResponse(response, s.opts.AuthSecret)
+		if err != nil {
+			return err
+		}
+		response = signed
+	}
+	return writeResponse(w, response)
 }
 
 func (s *Server) peerAllowed(uid, gid uint32) bool {

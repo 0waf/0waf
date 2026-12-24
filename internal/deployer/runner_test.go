@@ -173,6 +173,7 @@ func TestExecRunnerWrapperTestAndReload(t *testing.T) {
 		`fastcgi_temp_path "` + filepath.Join(prefix, "fastcgi_temp") + `";`,
 		`uwsgi_temp_path "` + filepath.Join(prefix, "uwsgi_temp") + `";`,
 		`scgi_temp_path "` + filepath.Join(prefix, "scgi_temp") + `";`,
+		"client_body_buffer_size 1m;",
 		"events {",
 		"worker_connections 128;",
 		"http {",
@@ -220,6 +221,7 @@ func TestExecRunnerWrapperTestAndReload(t *testing.T) {
 		`error_log "` + filepath.Join(nginxRoot, "error.log") + `" info;`,
 		`client_body_temp_path "` + filepath.Join(nginxRoot, "client_body_temp") + `";`,
 		`proxy_temp_path "` + filepath.Join(nginxRoot, "proxy_temp") + `";`,
+		"client_body_buffer_size 1m;",
 		`waf_config_file "` + activePath + `";`,
 		`include "` + activePath + `";`,
 	} {
@@ -277,6 +279,48 @@ func TestExecRunnerCustomMainConfigAndWorkers(t *testing.T) {
 	}
 	if info, err := os.Lstat(mainConfig); err != nil || info.Mode().Perm() != 0o640 {
 		t.Fatalf("custom main config = %v, err = %v", info, err)
+	}
+}
+
+func TestExecRunnerCustomTempRoot(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	installRoot := filepath.Join(base, "install")
+	nginxRoot := filepath.Join(installRoot, "nginx")
+	tempRoot := filepath.Join(base, "run", "waf-nginx")
+	modulePath := filepath.Join(base, "ngx_http_waf_module.so")
+	writeRunnerTestFile(t, modulePath, "fake module\n", 0o644)
+	activePath := filepath.Join(nginxRoot, "active.conf")
+	writeRunnerTestFile(t, activePath, "waf_pack /tmp/active.pack;\n", 0o640)
+
+	fake := newFakeNginx(t, 0)
+	runner := newTestExecRunner(t, ExecRunnerOptions{
+		NginxBinary: fake.binary,
+		NginxRoot:   nginxRoot,
+		TempRoot:    tempRoot,
+		InstallRoot: installRoot,
+		ModulePath:  modulePath,
+	})
+	if err := runner.Reload(context.Background()); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	text := fake.seenConfig(t)
+	wantPath := `client_body_temp_path "` + filepath.Join(tempRoot, "client_body_temp") + `";`
+	if !strings.Contains(text, wantPath) {
+		t.Fatalf("wrapper does not use configured nginx temp root:\n%s", text)
+	}
+	for _, dir := range []string{
+		"client_body_temp",
+		"proxy_temp",
+		"fastcgi_temp",
+		"uwsgi_temp",
+		"scgi_temp",
+	} {
+		info, err := os.Stat(filepath.Join(tempRoot, dir))
+		if err != nil || !info.IsDir() {
+			t.Fatalf("configured temp dir %s missing: %v", dir, err)
+		}
 	}
 }
 

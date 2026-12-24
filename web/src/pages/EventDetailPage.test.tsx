@@ -12,6 +12,8 @@ import {
   requestedUrls,
 } from './EventDetailPage.testUtils';
 
+import { formatDateTime } from '../lib/format';
+
 beforeEach(() => {
   fetchMock.mockReset();
 });
@@ -28,14 +30,15 @@ describe('event detail evidence view', () => {
     });
 
     const pageHead = screen.getByRole('heading', { name: '事件详情' }).closest('.page-head');
-    expect(pageHead).toHaveTextContent('2026/12/15 10:03:00 UTC');
+    expect(pageHead).toHaveTextContent(formatDateTime(event.ts));
     expect(pageHead).toHaveTextContent('阻断');
     expect(pageHead).toHaveTextContent('shop.example');
     expect(pageHead).toHaveTextContent('联合查询注入');
 
     const summary = screen.getByRole('heading', { name: '事件摘要' })
       .closest('section') as HTMLElement;
-    expect(summary).toHaveTextContent('2026-12-15T10:03:00Z');
+    expect(summary).toHaveTextContent(formatDateTime(event.ts));
+    expect(summary.querySelector('time')).toHaveAttribute('dateTime', event.ts);
     expect(summary).toHaveTextContent('阻断');
     expect(summary).toHaveTextContent('状态码 403');
     expect(summary).toHaveTextContent('shop.example');

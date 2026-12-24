@@ -57,6 +57,16 @@ export function SiteConfigOverview({
             <KvRow label="上游服务器">
               <span>{form.upstream.servers.length} 台</span>
             </KvRow>
+            <KvRow label="上游请求头">
+              <span>{form.request_headers.length} 个</span>
+            </KvRow>
+            <KvRow label="客户端请求体上限">
+              <span>
+                {form.client_max_body_size.trim() === '0'
+                  ? '不限制'
+                  : form.client_max_body_size.trim() || '未填写'}
+              </span>
+            </KvRow>
             <KvRow label="TLS 证书">
               <span>{form.certificate_id ? '已配置' : '未配置'}</span>
             </KvRow>

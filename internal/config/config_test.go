@@ -6,16 +6,11 @@ import (
 
 	"github.com/0waf/0waf/internal/auth"
 	"github.com/0waf/0waf/internal/domain"
-	"github.com/0waf/0waf/internal/logd"
 )
 
 func TestSharedLogdLimits(t *testing.T) {
 	t.Parallel()
 
-	if logd.MaxRequestSampleBytes != domain.MaxLogdRequestSampleBytes {
-		t.Fatalf("logd sample ceiling %d, domain ceiling %d",
-			logd.MaxRequestSampleBytes, domain.MaxLogdRequestSampleBytes)
-	}
 	cfg := Default()
 	cfg.Logd.QueueCapacity = domain.MaxLogdQueueCapacity
 	cfg.Logd.MaxRequestSampleBytes = domain.MaxLogdRequestSampleBytes
@@ -314,6 +309,18 @@ func TestValidateRejectsInvalidLogdSettings(t *testing.T) {
 			},
 		},
 		{
+			name: "oversized retention",
+			mutate: func(cfg *Config) {
+				cfg.Logd.RetentionDays = domain.MaxLogdRetentionDays + 1
+			},
+		},
+		{
+			name: "oversized archive retention",
+			mutate: func(cfg *Config) {
+				cfg.Logd.ArchiveRetentionDays = domain.MaxLogdRetentionDays + 1
+			},
+		},
+		{
 			name: "watermark too low",
 			mutate: func(cfg *Config) {
 				cfg.Logd.DiskWatermarkPercent = 0
@@ -443,6 +450,164 @@ control:
 	}
 	if authCfg.LockoutSeconds != 300 {
 		t.Fatalf("lockout_seconds default = %d", authCfg.LockoutSeconds)
+	}
+}
+
+func TestSecureControlExposureDefaults(t *testing.T) {
+	t.Setenv(AdminPasswordEnv, "")
+
+	cfg := Default()
+	if cfg.Control.Listen != "127.0.0.1:8443" {
+		t.Fatalf("control.listen default = %q, want loopback", cfg.Control.Listen)
+	}
+	if !cfg.Control.Auth.CookieSecure {
+		t.Fatal("control.auth.cookie_secure must default to true")
+	}
+	if cfg.Control.Audit.RetentionDays != domain.DefaultAuditRetentionDays ||
+		cfg.Control.Audit.MaxRows != domain.DefaultAuditMaxRows {
+		t.Fatalf("default audit limits = %+v", cfg.Control.Audit)
+	}
+	if cfg.Logd.MaxDatabaseBytes != domain.DefaultLogdMaxDatabaseBytes ||
+		cfg.Logd.MaxEventRows != domain.DefaultLogdMaxEventRows {
+		t.Fatalf("default logd quotas = %d/%d", cfg.Logd.MaxDatabaseBytes, cfg.Logd.MaxEventRows)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("default config is invalid: %v", err)
+	}
+
+	// Plain HTTP on loopback remains useful for local testing.
+	cfg.Control.Auth.Enabled = false
+	cfg.Control.Auth.CookieSecure = false
+	cfg.Control.Listen = "127.0.0.1:18443"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("loopback plaintext local config rejected: %v", err)
+	}
+
+	// A remotely reachable listener requires auth, Secure cookies, and an
+	// explicit trusted reverse proxy list.
+	cfg = Default()
+	cfg.Control.Listen = "0.0.0.0:8443"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "auth.enabled") {
+		t.Fatalf("non-loopback listen without auth error = %v", err)
+	}
+
+	cfg.Control.Auth.Enabled = true
+	cfg.Control.Auth.PasswordHash = fastPasswordHash(t, "exposed-admin-password")
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "trusted_proxies") {
+		t.Fatalf("non-loopback listen without trusted proxy error = %v", err)
+	}
+
+	cfg.Control.TrustedProxies = []string{"10.0.0.0/8"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid externally exposed config rejected: %v", err)
+	}
+
+	cfg.Control.Auth.CookieSecure = false
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "cookie_secure") {
+		t.Fatalf("non-loopback cookie_secure=false error = %v", err)
+	}
+
+	cfg.Control.TrustedProxies = []string{"10.0.0.1/8"}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "control.trusted_proxies") {
+		t.Fatalf("non-canonical trusted proxy CIDR error = %v", err)
+	}
+}
+
+func TestControlAllowInsecureRemote(t *testing.T) {
+	t.Setenv(AdminPasswordEnv, "")
+
+	// The escape hatch is off by default and the secure baseline is unchanged.
+	cfg := Default()
+	if cfg.Control.AllowInsecure {
+		t.Fatal("control.allow_insecure must default to false")
+	}
+	cfg.Control.Listen = "0.0.0.0:8443"
+	cfg.Control.Auth.Enabled = true
+	cfg.Control.Auth.PasswordHash = fastPasswordHash(t, "exposed-admin-password")
+	cfg.Control.Auth.CookieSecure = false
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "cookie_secure") {
+		t.Fatalf("allow_insecure=false must still reject non-loopback plaintext: %v", err)
+	}
+
+	// Opting in waives cookie_secure and trusted_proxies for non-loopback listen.
+	cfg.Control.AllowInsecure = true
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("allow_insecure=true should accept non-loopback plaintext: %v", err)
+	}
+
+	// Authentication is never waived by the transport escape hatch.
+	cfg.Control.Auth.Enabled = false
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "auth.enabled") {
+		t.Fatalf("allow_insecure must not waive authentication: %v", err)
+	}
+}
+
+func TestValidateRejectsInvalidAuditAndLogdQuotas(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		mutate func(*Config)
+	}{
+		{
+			name: "audit retention too small",
+			mutate: func(cfg *Config) {
+				cfg.Control.Audit.RetentionDays = 0
+			},
+		},
+		{
+			name: "audit retention too large",
+			mutate: func(cfg *Config) {
+				cfg.Control.Audit.RetentionDays = domain.MaxAuditRetentionDays + 1
+			},
+		},
+		{
+			name: "audit max rows too small",
+			mutate: func(cfg *Config) {
+				cfg.Control.Audit.MaxRows = 0
+			},
+		},
+		{
+			name: "audit max rows too large",
+			mutate: func(cfg *Config) {
+				cfg.Control.Audit.MaxRows = domain.MaxAuditMaxRows + 1
+			},
+		},
+		{
+			name: "logd max database bytes below minimum",
+			mutate: func(cfg *Config) {
+				cfg.Logd.MaxDatabaseBytes = domain.MinLogdMaxDatabaseBytes - 1
+			},
+		},
+		{
+			name: "logd max database bytes above maximum",
+			mutate: func(cfg *Config) {
+				cfg.Logd.MaxDatabaseBytes = domain.MaxLogdMaxDatabaseBytes + 1
+			},
+		},
+		{
+			name: "logd max event rows below minimum",
+			mutate: func(cfg *Config) {
+				cfg.Logd.MaxEventRows = domain.MinLogdMaxEventRows - 1
+			},
+		},
+		{
+			name: "logd max event rows above maximum",
+			mutate: func(cfg *Config) {
+				cfg.Logd.MaxEventRows = domain.MaxLogdMaxEventRows + 1
+			},
+		},
+	}
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := Default()
+			test.mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("Validate accepted invalid quotas: %+v", cfg)
+			}
+		})
 	}
 }
 
@@ -655,5 +820,62 @@ func TestValidateRejectsInvalidAuthSettings(t *testing.T) {
 				t.Fatal("Validate accepted invalid auth settings")
 			}
 		})
+	}
+}
+
+func TestSecurityPathFieldsRequireAbsoluteCleanPaths(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		mutate func(*Config)
+	}{
+		{
+			name: "initial password file relative",
+			mutate: func(cfg *Config) {
+				cfg.Control.Auth.InitialPasswordFile = "initial-admin-password"
+			},
+		},
+		{
+			name: "nginx temp root relative",
+			mutate: func(cfg *Config) {
+				cfg.Deployer.NginxTempRoot = "run/waf-nginx"
+			},
+		},
+		{
+			name: "deployer auth secret file unclean",
+			mutate: func(cfg *Config) {
+				cfg.Deployer.AuthSecretFile = "/run/../run/waf/deployer.secret"
+			},
+		},
+		{
+			name: "ban master pid file root",
+			mutate: func(cfg *Config) {
+				cfg.Nginx.BanMasterPIDFile = "/"
+			},
+		},
+	}
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := Default()
+			test.mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatal("Validate accepted unsafe security path")
+			}
+		})
+	}
+}
+
+func TestDefaultEventSocketIsIsolated(t *testing.T) {
+	t.Parallel()
+
+	cfg := Default()
+	if cfg.Logd.Socket != "/run/waf-events/events.sock" {
+		t.Fatalf("logd.socket default = %q, want /run/waf-events/events.sock", cfg.Logd.Socket)
+	}
+	if cfg.Deployer.Socket != "/run/waf/deployer.sock" {
+		t.Fatalf("deployer.socket default = %q, want /run/waf/deployer.sock", cfg.Deployer.Socket)
 	}
 }

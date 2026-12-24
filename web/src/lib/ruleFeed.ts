@@ -70,9 +70,52 @@ function scrubSecrets(value: string, secrets: string[]): string {
   return output;
 }
 
+const ABSOLUTE_URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`]+/gi;
+const QUERY_PARAM_PATTERN = /([?&][A-Za-z0-9_.~%:-]+=)([^&#\s"'<>]+)/g;
+
+/**
+ * Removes URL userinfo, query values, and fragments from diagnostics and
+ * operator-facing URL displays. Query parameters are replaced with a marker so
+ * secrets never reach the UI or copied error text.
+ */
+export function redactURLSecrets(value: string): string {
+  if (!value) return value;
+  const redacted = value.replace(ABSOLUTE_URL_PATTERN, (match) => {
+    let candidate = match;
+    let trailing = '';
+    while (candidate.length > 0 && /[.,;:)\]}]+$/.test(candidate)) {
+      trailing = candidate.slice(-1) + trailing;
+      candidate = candidate.slice(0, -1);
+    }
+    try {
+      const parsed = new URL(candidate);
+      const hadQuery = parsed.search.length > 0 || candidate.includes('?');
+      parsed.username = '';
+      parsed.password = '';
+      parsed.search = '';
+      parsed.hash = '';
+      return `${parsed.toString()}${hadQuery ? '?[REDACTED]' : ''}${trailing}`;
+    } catch {
+      let fallback = candidate;
+      const scheme = fallback.indexOf('://');
+      const at = fallback.lastIndexOf('@');
+      if (scheme >= 0 && at > scheme + 3) {
+        fallback = `${fallback.slice(0, scheme + 3)}${fallback.slice(at + 1)}`;
+      }
+      const query = fallback.indexOf('?');
+      if (query >= 0) fallback = `${fallback.slice(0, query)}?[REDACTED]`;
+      const fragment = fallback.indexOf('#');
+      if (fragment >= 0) fallback = fallback.slice(0, fragment);
+      return `${fallback}${trailing}`;
+    }
+  });
+  return redacted.replace(QUERY_PARAM_PATTERN, '$1[REDACTED]');
+}
+
 /**
  * Returns a single-line operator-facing error message. Any supplied secrets
- * and Bearer values are redacted before display.
+ * and Bearer values are redacted, and URL userinfo/query/fragment secrets are
+ * removed before display.
  */
 export function sanitizeRuleFeedError(
   error: unknown,
@@ -82,7 +125,7 @@ export function sanitizeRuleFeedError(
   const raw = typeof error === 'string'
     ? error
     : problem.detail?.trim() || problem.title || '';
-  const sanitized = scrubSecrets(raw, secrets)
+  const sanitized = redactURLSecrets(scrubSecrets(raw, secrets))
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()

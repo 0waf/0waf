@@ -8,7 +8,9 @@
 #   and client source IPs are preserved without Docker bridge port mapping or
 #   remote_ip/trusted-proxy workarounds.
 #   WAF_CONTROL_LISTEN controls the web console/API listen address (default
-#   0.0.0.0:8443). WAF_STATUS_PORT controls the persistent loopback-only
+#   127.0.0.1:8443). Remote access requires an explicit non-loopback listen,
+#   authentication, Secure cookies, and WAF_CONTROL_TRUSTED_PROXIES for the
+#   HTTPS reverse proxy. WAF_STATUS_PORT controls the persistent loopback-only
 #   diagnostics port (default 18080) used by the deployer and drift checks;
 #   public HTTP/HTTPS listeners (for example 80/443) are created directly in
 #   the console and bind the host ports immediately without recreating the
@@ -28,14 +30,25 @@ services:
       WAFD_ADMIN_PASSWORD: "${WAFD_ADMIN_PASSWORD:-}"
       WAF_CONTROL_PORT: "${WAF_CONTROL_PORT:-8443}"
       WAF_CONTROL_LISTEN: "${WAF_CONTROL_LISTEN:-}"
+      WAF_CONTROL_TRUSTED_PROXIES: "${WAF_CONTROL_TRUSTED_PROXIES:-}"
+      # Opt-in escape hatch for plain HTTP control access on a non-loopback
+      # listener (trusted networks only). OFF by default; authentication is
+      # still required. Set WAF_COOKIE_SECURE=false for plaintext sessions.
+      WAF_CONTROL_ALLOW_INSECURE: "${WAF_CONTROL_ALLOW_INSECURE:-false}"
       WAF_STATUS_PORT: "${WAF_STATUS_PORT:-18080}"
-      WAF_COOKIE_SECURE: "${WAF_COOKIE_SECURE:-false}"
+      WAF_COOKIE_SECURE: "${WAF_COOKIE_SECURE:-true}"
+      WAF_AUDIT_RETENTION_DAYS: "${WAF_AUDIT_RETENTION_DAYS:-90}"
+      WAF_AUDIT_MAX_ROWS: "${WAF_AUDIT_MAX_ROWS:-200000}"
       WAF_LOG_REQUEST_SAMPLES: "${WAF_LOG_REQUEST_SAMPLES:-true}"
+      WAF_EVENT_DATABASE: "${WAF_EVENT_DATABASE:-}"
+      WAF_LOG_MAX_DB_BYTES: "${WAF_LOG_MAX_DB_BYTES:-268435456}"
+      WAF_LOG_MAX_EVENT_ROWS: "${WAF_LOG_MAX_EVENT_ROWS:-200000}"
       WAF_NGINX_STATUS_URL: "${WAF_NGINX_STATUS_URL:-}"
       WAF_GEOIP_DB: "${WAF_GEOIP_DB:-}"
       WAF_TRUSTED_PROXIES: "${WAF_TRUSTED_PROXIES:-}"
       # Signed rule feed defaults. All values stay empty unless supplied by the
-      # deployer; no URL, token, or public key is hardcoded here. wafd control
+      # deployer; no token or public key is hardcoded here. When WAF_RULE_FEED_URL
+      # is empty, wafd falls back to the built-in public feed endpoint. wafd control
       # reads these variables directly (they are not written into waf.yaml).
       # WAF_RULE_FEED_TOKEN is encrypted into SQLite once when no stored token
       # exists and is never written to disk in plaintext or logged.
@@ -49,6 +62,31 @@ services:
       WAF_RULE_FEED_KEY_ID: "${WAF_RULE_FEED_KEY_ID:-}"
       WAF_RULE_FEED_INTERVAL: "${WAF_RULE_FEED_INTERVAL:-}"
       WAF_RULE_FEED_ALLOW_INSECURE: "${WAF_RULE_FEED_ALLOW_INSECURE:-}"
+      # Optional remote syslog forwarding. Disabled by default. When enabled,
+      # only WAF security events are forwarded until audit/ops sources are
+      # explicitly enabled. TLS verification is on by default; set
+      # WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY=true only when explicitly accepted.
+      WAF_SYSLOG_ENABLED: "${WAF_SYSLOG_ENABLED:-false}"
+      WAF_SYSLOG_TRANSPORT: "${WAF_SYSLOG_TRANSPORT:-}"
+      WAF_SYSLOG_ADDRESS: "${WAF_SYSLOG_ADDRESS:-}"
+      WAF_SYSLOG_FACILITY: "${WAF_SYSLOG_FACILITY:-local0}"
+      WAF_SYSLOG_HOSTNAME: "${WAF_SYSLOG_HOSTNAME:-}"
+      WAF_SYSLOG_MAX_MESSAGE_BYTES: "${WAF_SYSLOG_MAX_MESSAGE_BYTES:-33792}"
+      WAF_SYSLOG_TIMEOUT: "${WAF_SYSLOG_TIMEOUT:-5s}"
+      WAF_SYSLOG_QUEUE_CAPACITY: "${WAF_SYSLOG_QUEUE_CAPACITY:-2048}"
+      WAF_SYSLOG_QUEUE_MAX_BYTES: "${WAF_SYSLOG_QUEUE_MAX_BYTES:-8388608}"
+      WAF_SYSLOG_SOURCE_EVENTS: "${WAF_SYSLOG_SOURCE_EVENTS:-true}"
+      WAF_SYSLOG_SOURCE_AUDIT: "${WAF_SYSLOG_SOURCE_AUDIT:-false}"
+      WAF_SYSLOG_SOURCE_OPS: "${WAF_SYSLOG_SOURCE_OPS:-false}"
+      WAF_SYSLOG_OPS_MIN_LEVEL: "${WAF_SYSLOG_OPS_MIN_LEVEL:-info}"
+      WAF_SYSLOG_OPS_WAFD: "${WAF_SYSLOG_OPS_WAFD:-true}"
+      WAF_SYSLOG_OPS_NGINX: "${WAF_SYSLOG_OPS_NGINX:-true}"
+      WAF_SYSLOG_OPS_ENTRYPOINT: "${WAF_SYSLOG_OPS_ENTRYPOINT:-true}"
+      WAF_SYSLOG_TLS_SERVER_NAME: "${WAF_SYSLOG_TLS_SERVER_NAME:-}"
+      WAF_SYSLOG_TLS_CA_FILE: "${WAF_SYSLOG_TLS_CA_FILE:-}"
+      WAF_SYSLOG_TLS_CLIENT_CERT_FILE: "${WAF_SYSLOG_TLS_CLIENT_CERT_FILE:-}"
+      WAF_SYSLOG_TLS_CLIENT_KEY_FILE: "${WAF_SYSLOG_TLS_CLIENT_KEY_FILE:-}"
+      WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY: "${WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY:-false}"
     volumes:
       - waf-etc:/etc/waf
       - waf-lib:/var/lib/waf

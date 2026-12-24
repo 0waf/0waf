@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useApiClient } from '../api/context';
 import type { EventExportFormat } from '../api/types';
@@ -31,6 +32,8 @@ import {
   Panel,
 } from '../components/ui';
 import { EventProblemNote } from '../components/EventDetails';
+import { EventArchivesPanel } from '../components/EventArchivesPanel';
+import { EventRetentionPanel } from '../components/EventRetentionPanel';
 import type { ExportFailureNoteCopy } from '../components/ExportFailureNote';
 import { ListExportPanel } from '../components/ListExportPanel';
 import { CursorPaginationBar } from '../components/CursorPaginationBar';
@@ -66,8 +69,19 @@ const EVENT_EXPORT_FAILURE_COPY: ExportFailureNoteCopy = {
   },
 };
 
+type EventsTab = 'events' | 'archives' | 'retention';
+
+const EVENT_TABS: ReadonlyArray<{ id: EventsTab; label: string }> = [
+  { id: 'events', label: '事件列表' },
+  { id: 'archives', label: '归档文件' },
+  { id: 'retention', label: '保留设置' },
+];
+
 export function EventsPage() {
   const client = useApiClient();
+  const [tab, setTab] = useState<EventsTab>('events');
+  const [archiveRefreshToken, setArchiveRefreshToken] = useState(0);
+  const [retentionRefreshToken, setRetentionRefreshToken] = useState(0);
   const cursor = useCursorHistory();
   const filters = useListFilterQuery<EventFilterValues>({
     readFilters: readEventFilters,
@@ -167,130 +181,182 @@ export function EventsPage() {
       <div className="page-head">
         <div>
           <h1 className="page-title">攻击日志</h1>
-          <p className="page-subtitle">查看请求详情、命中规则与处置结果。</p>
+          <p className="page-subtitle">
+            查看请求详情、命中规则与处置结果，管理归档文件与保留设置。
+          </p>
         </div>
         <div className="actions">
           <button
             type="button"
             className="button"
             onClick={() => {
-              sitesQuery.reload();
-              rulesQuery.reload();
-              eventsQuery.reload();
+              if (tab === 'events') {
+                sitesQuery.reload();
+                rulesQuery.reload();
+                eventsQuery.reload();
+              } else if (tab === 'archives') {
+                setArchiveRefreshToken((current) => current + 1);
+              } else {
+                setRetentionRefreshToken((current) => current + 1);
+              }
             }}
-            disabled={eventsQuery.loading}
+            disabled={tab === 'events' && eventsQuery.loading}
           >
             <RefreshCw size={15} /> 刷新
           </button>
         </div>
       </div>
 
-      <div className="stack gap-14">
-        <EventFiltersPanel
-          draft={draft}
-          timePreset={timePreset}
-          sites={sites}
-          sitesLoading={sitesQuery.loading}
-          sitesError={sitesQuery.error}
-          familyOptions={familyOptions}
-          missing={{
-            site: missingSiteOption,
-            action: missingActionOption,
-            eventType: missingEventType,
-            stage: missingStage,
-            family: missingFamily,
-          }}
-          appliedFilterCount={appliedFilterCount}
-          advancedAppliedCount={advancedAppliedCount}
-          onUpdate={updateDraft}
-          onTimePresetChange={changeTimePreset}
-          onApply={applyFilters}
-          onClear={clearFilters}
-          onReloadSites={sitesQuery.reload}
-        />
-
-        <ListExportPanel
-          title="导出攻击日志"
-          inputId="event-export-limit"
-          limitHint={`${EVENT_EXPORT_LIMIT_MIN}–${EVENT_EXPORT_LIMIT_MAX}，留空默认 ${EVENT_EXPORT_DEFAULT_LIMIT} 条；按当前筛选条件导出`}
-          monoInput
-          note="按当前筛选条件导出"
-          formats={[
-            { value: 'csv', label: 'CSV' },
-            { value: 'jsonl', label: 'JSONL' },
-          ]}
-          exportLimit={exportLimit}
-          onLimitChange={updateExportLimit}
-          exportLimitError={exportLimitError}
-          exportBusy={exportBusy}
-          onExport={(format) => void runExport(format)}
-          exportResult={exportResult}
-          exportFailure={exportFailure}
-          failureCopy={EVENT_EXPORT_FAILURE_COPY}
-        />
-
-        <Panel
-          title="攻击记录"
-          action={(
-            <span className="toolbar-meta">
-              {eventsQuery.data ? `${events.length} 条记录` : ''}
-            </span>
-          )}
-        >
-          {eventsQuery.loading && <LoadingBlock rows={7} label="正在加载攻击日志" />}
-          {Boolean(eventsQuery.error) && (
-            <div className="panel-body">
-              <EventProblemNote
-                error={eventsQuery.error}
-                context="list"
-                onReload={eventsQuery.reload}
-              />
-            </div>
-          )}
-          {eventsQuery.data && events.length === 0 && (
-            appliedFilterCount > 0 ? (
-              <EmptyState
-                title="没有符合条件的记录"
-                description="请调整筛选条件，或清空筛选查看最新记录。"
-                action={(
-                  <button type="button" className="button" onClick={clearFilters}>
-                    清空筛选
-                  </button>
-                )}
-              />
-            ) : (
-              <EmptyState
-                title="还没有攻击记录"
-                description="当有请求命中规则或触发防护策略时，记录会显示在这里。"
-              />
-            )
-          )}
-          {eventsQuery.data && events.length > 0 && (
-            <>
-              <EventTable
-                events={events}
-                detailSearch={appliedKey}
-                sites={sites}
-                catalogIndex={catalogIndex}
-              />
-              {(eventsQuery.data.has_more || currentCursor || cursorHistory.length > 0) && (
-                <CursorPaginationBar
-                  ariaLabel="攻击日志分页"
-                  hasMore={eventsQuery.data.has_more}
-                  nextCursor={eventsQuery.data.next_cursor}
-                  currentCursor={currentCursor}
-                  historyLength={cursorHistory.length}
-                  onPrevious={goPrevious}
-                  onNext={() => goNext(eventsQuery.data)}
-                  onReturnToLatest={returnToLatest}
-                  moreLabel="还有更多记录"
-                  lastLabel="已到最后一页"
-                />
-              )}
-            </>
-          )}
-        </Panel>
+      <div className="tab-bar" role="tablist" aria-label="攻击日志分区">
+        {EVENT_TABS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            id={`events-tab-${item.id}`}
+            aria-selected={tab === item.id}
+            aria-controls={`events-panel-${item.id}`}
+            className={`tab ${tab === item.id ? 'active' : ''}`}
+            onClick={() => setTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
+
+      {tab === 'events' && (
+        <div
+          role="tabpanel"
+          id="events-panel-events"
+          aria-labelledby="events-tab-events"
+          className="stack gap-14"
+        >
+          <EventFiltersPanel
+            draft={draft}
+            timePreset={timePreset}
+            sites={sites}
+            sitesLoading={sitesQuery.loading}
+            sitesError={sitesQuery.error}
+            familyOptions={familyOptions}
+            missing={{
+              site: missingSiteOption,
+              action: missingActionOption,
+              eventType: missingEventType,
+              stage: missingStage,
+              family: missingFamily,
+            }}
+            appliedFilterCount={appliedFilterCount}
+            advancedAppliedCount={advancedAppliedCount}
+            onUpdate={updateDraft}
+            onTimePresetChange={changeTimePreset}
+            onApply={applyFilters}
+            onClear={clearFilters}
+            onReloadSites={sitesQuery.reload}
+          />
+
+          <ListExportPanel
+            title="导出攻击日志"
+            inputId="event-export-limit"
+            limitHint={`${EVENT_EXPORT_LIMIT_MIN}–${EVENT_EXPORT_LIMIT_MAX}，留空默认 ${EVENT_EXPORT_DEFAULT_LIMIT} 条；按当前筛选条件导出`}
+            monoInput
+            note="按当前筛选条件导出"
+            formats={[
+              { value: 'csv', label: 'CSV' },
+              { value: 'jsonl', label: 'JSONL' },
+            ]}
+            exportLimit={exportLimit}
+            onLimitChange={updateExportLimit}
+            exportLimitError={exportLimitError}
+            exportBusy={exportBusy}
+            onExport={(format) => void runExport(format)}
+            exportResult={exportResult}
+            exportFailure={exportFailure}
+            failureCopy={EVENT_EXPORT_FAILURE_COPY}
+          />
+
+          <Panel
+            title="攻击记录"
+            action={(
+              <span className="toolbar-meta">
+                {eventsQuery.data ? `${events.length} 条记录` : ''}
+              </span>
+            )}
+          >
+            {eventsQuery.loading && <LoadingBlock rows={7} label="正在加载攻击日志" />}
+            {Boolean(eventsQuery.error) && (
+              <div className="panel-body">
+                <EventProblemNote
+                  error={eventsQuery.error}
+                  context="list"
+                  onReload={eventsQuery.reload}
+                />
+              </div>
+            )}
+            {eventsQuery.data && events.length === 0 && (
+              appliedFilterCount > 0 ? (
+                <EmptyState
+                  title="没有符合条件的记录"
+                  description="请调整筛选条件，或清空筛选查看最新记录。"
+                  action={(
+                    <button type="button" className="button" onClick={clearFilters}>
+                      清空筛选
+                    </button>
+                  )}
+                />
+              ) : (
+                <EmptyState
+                  title="还没有攻击记录"
+                  description="当有请求命中规则或触发防护策略时，记录会显示在这里。"
+                />
+              )
+            )}
+            {eventsQuery.data && events.length > 0 && (
+              <>
+                <EventTable
+                  events={events}
+                  detailSearch={appliedKey}
+                  sites={sites}
+                  catalogIndex={catalogIndex}
+                />
+                {(eventsQuery.data.has_more || currentCursor || cursorHistory.length > 0) && (
+                  <CursorPaginationBar
+                    ariaLabel="攻击日志分页"
+                    hasMore={eventsQuery.data.has_more}
+                    nextCursor={eventsQuery.data.next_cursor}
+                    currentCursor={currentCursor}
+                    historyLength={cursorHistory.length}
+                    onPrevious={goPrevious}
+                    onNext={() => goNext(eventsQuery.data)}
+                    onReturnToLatest={returnToLatest}
+                    moreLabel="还有更多记录"
+                    lastLabel="已到最后一页"
+                  />
+                )}
+              </>
+            )}
+          </Panel>
+        </div>
+      )}
+
+      {tab === 'archives' && (
+        <div
+          role="tabpanel"
+          id="events-panel-archives"
+          aria-labelledby="events-tab-archives"
+        >
+          <EventArchivesPanel sites={sites} refreshToken={archiveRefreshToken} />
+        </div>
+      )}
+
+      {tab === 'retention' && (
+        <div
+          role="tabpanel"
+          id="events-panel-retention"
+          aria-labelledby="events-tab-retention"
+        >
+          <EventRetentionPanel refreshToken={retentionRefreshToken} />
+        </div>
+      )}
     </div>
   );
 }

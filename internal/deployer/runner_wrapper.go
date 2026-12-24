@@ -72,6 +72,7 @@ func renderNginxWrapper(
 			filepath.Join(tempRoot, temp.name),
 		)
 	}
+	builder.WriteString("    client_body_buffer_size 1m;\n")
 	builder.WriteString("    access_log off;\n")
 	fmt.Fprintf(&builder, "    waf_config_file \"%s\";\n", configPath)
 	if siteConfigDir != "" {

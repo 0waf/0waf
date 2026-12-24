@@ -63,11 +63,16 @@
 
 ## 部署加固提示
 
-- 将控制面置于可信网络，使用防火墙/VPN 限制来源；对外暴露时在前端终止 HTTPS 并设置 `WAF_COOKIE_SECURE=true`。
+- 控制面默认仅监听 `127.0.0.1:8443`。对外暴露时必须显式设置非回环监听，启用管理员认证与 `Secure` Cookie（默认开启），并通过 `control.trusted_proxies` / `WAF_CONTROL_TRUSTED_PROXIES` 只信任实际终止 HTTPS 的反向代理；不要在未受信网络直接暴露明文 HTTP 控制面。控制面反向代理应设置 `X-Forwarded-Proto: https`，且不要与业务侧 `nginx.trusted_proxies` 混用。若确需在受信任网络中使用明文 HTTP，可显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（**默认关闭**）；该开关仅放宽传输层要求、不会关闭认证，并会在启动时打印显著 WARN。
+- 登录限流、锁定与审计客户端 IP 仅在来源属于受信代理时解析 `X-Forwarded-For` / `Forwarded`；直连请求的转发头会被忽略。回环直连保留为独立本地恢复路径，锁定会自动过期。
+- 审计日志默认保留 90 天并限制 200,000 行，未认证失败与无会话登出会按类别聚合/限速，避免日志放大；成功管理员操作与成功登录/登出保持完整记录。事件库默认限制 256 MiB / 200,000 行，并在写入前执行磁盘水位与配额检查。
+- 外部证书 API Key 必须为 32–256 个可见 ASCII 字符（至少 8 种不同字符，建议使用控制台生成的 256 位随机值）；连续失败会触发临时锁定和告警，只保存 SHA-256 哈希。
+- 控制面与 Web 控制台默认发送 `Content-Security-Policy`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`，HTTPS 场景发送 HSTS。规则 feed 错误、状态与界面会脱敏 URL userinfo 与查询参数；不要把秘密放在 URL 查询串中，仍应使用 `Authorization: Bearer` 传递订阅 token。
 - 固定镜像版本 tag 或 digest，核验发布产物后再部署；不要使用可变 `latest` 固定生产环境。
+- 日志外发默认关闭；启用后默认只发送 WAF 安全事件，审计与运维日志需显式开启。TLS 默认校验服务端证书与主机名，仅在明确接受风险时启用 `insecure_skip_verify`（界面与日志会告警）；TLS 私钥只允许以 `waf` 可读的受保护路径挂载，不要把私钥内容写入配置、日志或仓库。`/run/waf-log` 仅 `waf`/root 可访问，NGINX worker 不能写入审计/运维日志入口。
 - 不要把 `/etc/waf/cert-master.key` 与普通备份混放；主密钥泄露会使已加密的证书私钥失效于安全边界。
 - 保持规则签名、哈希与防回滚校验启用，不要绕过失败保护；订阅 token 按最小权限管理并定期轮换。
-- 定期更新基础镜像、NGINX、系统运行库与 Go/前端依赖，并检查 `/__waf/status`、`/__waf/metrics` 与容器日志。
+- 定期更新基础镜像、NGINX、系统运行库与 Go/前端依赖，并检查 `/__waf/status`、`/__waf/metrics` 与容器日志。CI 与发布门禁会安装固定版本 `govulncheck` 并执行依赖扫描；Docker 基础镜像与 GitHub Actions 均固定 digest/commit SHA，升级时需显式更新。
 - 完整运维、备份、恢复与安全基线见 [deploy/README.md](deploy/README.md) 和 [docs/09-current-state-and-contracts.md](docs/09-current-state-and-contracts.md)。
 
 本文档不构成法律意见，也不替代随发布物或服务提供的许可与安全声明。

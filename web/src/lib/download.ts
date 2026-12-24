@@ -1,5 +1,5 @@
 export interface BlobDownload {
-  content: string;
+  content: string | Blob;
   contentType: string;
   filename: string;
 }
@@ -32,7 +32,9 @@ export function triggerBlobDownload({ content, contentType, filename }: BlobDown
   const unsupported = browserDownloadUnavailableReason();
   if (unsupported) throw new Error(unsupported);
 
-  const blob = new Blob([content], { type: contentType });
+  const blob = typeof content === 'string'
+    ? new Blob([content], { type: contentType })
+    : content;
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   try {

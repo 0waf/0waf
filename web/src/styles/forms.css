@@ -10,6 +10,19 @@
   background: #fbfcfd;
   transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
 }
+.input-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.input-action-row > .input {
+  flex: 1 1 240px;
+  width: auto;
+  min-width: 0;
+}
+.input-action-row > .button { flex: 0 0 auto; }
 .input:focus, .select:focus, .textarea:focus {
   border-color: #6fa9a1;
   background: #fff;

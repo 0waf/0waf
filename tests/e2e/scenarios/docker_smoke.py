@@ -118,8 +118,11 @@ def _run_checks(
 ) -> None:
     password = appliance.read_initial_password()
     reporter.pass_("initial admin password file exists")
-    mode = appliance.stat_mode_owner("/var/lib/waf/initial-admin-password")
-    reporter.require_eq(mode, "600 waf:waf", "initial admin password mode")
+    reporter.require_eq(
+        appliance.stat_mode_owner("/var/lib/waf/initial-admin-password"),
+        "600 root:root",
+        "initial admin password mode",
+    )
     reporter.require_eq(
         appliance.stat_mode_owner("/etc/waf/cert-master.key"),
         "400 waf:waf",
@@ -127,13 +130,90 @@ def _run_checks(
     )
     reporter.require_eq(
         appliance.stat_mode_owner("/var/lib/waf/admin-password.phc"),
-        "600 waf:waf",
+        "600 root:root",
         "admin password hash mode",
+    )
+    worker_groups = appliance.exec("id", "-nG", "www-data").stdout.split()
+    reporter.require(
+        "waf" not in worker_groups,
+        "www-data is still a member of control-plane group waf",
+    )
+    reporter.require(
+        "waf-events" in worker_groups,
+        "www-data is missing the isolated event group waf-events",
+    )
+
+    def worker_test(flag: str, path: str) -> bool:
+        result = appliance.exec(
+            "setpriv",
+            "--reuid=www-data",
+            "--regid=www-data",
+            "--init-groups",
+            "test",
+            flag,
+            path,
+            check=False,
+        )
+        return result.returncode == 0
+
+    for path in (
+        "/var/lib/waf/initial-admin-password",
+        "/var/lib/waf/admin-password.phc",
+        "/etc/waf/waf.yaml",
+        "/var/lib/waf/control.db",
+        "/var/lib/waf/events.db",
+    ):
+        reporter.require(
+            not worker_test("-r", path),
+            f"www-data can read control-plane file {path}",
+        )
+    waf_initial_password = appliance.exec(
+        "setpriv",
+        "--reuid=waf",
+        "--regid=waf",
+        "--init-groups",
+        "test",
+        "-r",
+        "/var/lib/waf/initial-admin-password",
+        check=False,
+    )
+    reporter.require(
+        waf_initial_password.returncode != 0,
+        "control user waf can read the root-only initial admin password file",
+    )
+    reporter.require(
+        not worker_test("-x", "/run/waf") and not worker_test("-w", "/run/waf"),
+        "www-data can access /run/waf control socket directory",
+    )
+    reporter.require(
+        not worker_test("-x", "/run/waf-ban") and not worker_test("-w", "/run/waf-ban"),
+        "www-data can access /run/waf-ban control socket directory",
+    )
+    for path in (
+        "/run/waf/deployer.sock",
+        "/run/waf/deployer.secret",
+        "/run/waf/nginx-master.pid",
+    ):
+        reporter.require(
+            not worker_test("-e", path),
+            f"www-data can access control-plane path {path}",
+        )
+    reporter.require(
+        worker_test("-w", "/run/waf-events/events.sock"),
+        "www-data cannot write the isolated event socket",
+    )
+    reporter.require(
+        not worker_test("-w", "/run/waf-events"),
+        "www-data can modify the event socket directory",
     )
     appliance.exec("test", "-f", "/etc/waf/nginx/active.conf")
     appliance.exec("test", "-f", "/etc/waf/nginx/nginx.conf")
     reporter.pass_(
         "initial admin password, certificate master key, and bootstrap NGINX files exist"
+    )
+    reporter.pass_(
+        "www-data is isolated from control-plane config, databases, sockets, and secrets "
+        "while retaining event socket write access"
     )
 
     client = harness.ControlClient(
@@ -149,6 +229,17 @@ def _run_checks(
     reporter.require_eq(unauth.status, 401, "unauthenticated sites status")
     client.login(password)
     reporter.pass_("admin login succeeded with the first-run password")
+    removed = appliance.exec_shell(
+        "test ! -e /var/lib/waf/initial-admin-password",
+        check=False,
+    )
+    reporter.require(
+        removed.returncode == 0,
+        "initial admin password file was not removed after the first login",
+    )
+    reporter.pass_(
+        "initial admin password file is removed after the first successful login"
+    )
     reporter.pass_("control API rejects unauthenticated requests")
 
     custom_rule = {
@@ -328,15 +419,27 @@ def _run_checks(
 
     expected_modes = {
         "/etc/waf": "750 root:waf",
+        "/etc/waf/waf.yaml": "440 root:waf",
         "/etc/waf/nginx": "750 root:waf",
         "/etc/waf/nginx/active.conf": "640 root:waf",
         "/etc/waf/nginx/nginx.conf": "640 root:waf",
         "/etc/waf/cert-master.key": "400 waf:waf",
         "/var/lib/waf": "750 waf:waf",
         "/var/lib/waf/artifacts": "750 waf:waf",
-        "/var/lib/waf/initial-admin-password": "600 waf:waf",
+        "/var/lib/waf/control.db": "600 waf:waf",
+        "/var/lib/waf/events.db": "600 waf:waf",
+        "/var/lib/waf/ban-state.bin": "600 waf:waf",
         "/var/log/waf/events": "750 waf:waf",
-        "/run/waf": "770 waf:waf",
+        "/run/waf": "750 root:waf",
+        "/run/waf/deployer.sock": "660 root:waf",
+        "/run/waf/deployer.secret": "640 root:waf",
+        "/run/waf/nginx-master.pid": "640 root:waf",
+        "/run/waf-events": "2750 waf:waf-events",
+        "/run/waf-events/events.sock": "660 waf:waf-events",
+        "/run/waf-ban": "750 root:waf",
+        "/run/waf-ban/ban.sock": "660 root:waf",
+        "/run/waf-nginx": "710 root:www-data",
+        "/run/waf-nginx/client_body_temp": "700 www-data:www-data",
     }
     for path, want in expected_modes.items():
         reporter.require_eq(
@@ -344,8 +447,18 @@ def _run_checks(
             want,
             f"{path} mode/owner",
         )
+    for stale_path in ("/run/waf/events.sock", "/run/waf/ban.sock"):
+        stale = appliance.exec_shell(
+            f"test ! -e {stale_path}",
+            check=False,
+        )
+        reporter.require(
+            stale.returncode == 0,
+            f"legacy control socket path still exists: {stale_path}",
+        )
     reporter.pass_(
-        "runtime directories and NGINX config files have expected ownership and modes"
+        "runtime directories, isolated sockets, databases, and NGINX config files "
+        "have expected ownership and modes"
     )
 
     system_status = client.get("/api/v1/system/status").json()
@@ -435,9 +548,6 @@ def _run_checks(
     reporter.require_eq(detail.get("action"), "block", "event detail action")
     reporter.pass_(f"blocked event {event_id} is persisted and detail is queryable")
 
-    pw_sha_before = hashlib.sha256(
-        appliance.read_text("/var/lib/waf/initial-admin-password").encode()
-    ).hexdigest()
     key_sha_before = _sha256_file_from_container(
         appliance, "/etc/waf/cert-master.key"
     )
@@ -447,15 +557,19 @@ def _run_checks(
     reporter.require_eq(session.get("authenticated"), True, "session after restart")
     reporter.require_eq(session.get("actor"), "admin", "session actor after restart")
     reporter.pass_("admin session persisted across container restart")
-    pw_sha_after = hashlib.sha256(
-        appliance.read_text("/var/lib/waf/initial-admin-password").encode()
-    ).hexdigest()
+    removed_after_restart = appliance.exec_shell(
+        "test ! -e /var/lib/waf/initial-admin-password",
+        check=False,
+    )
+    reporter.require(
+        removed_after_restart.returncode == 0,
+        "initial admin password file reappeared after restart",
+    )
     key_sha_after = _sha256_file_from_container(
         appliance, "/etc/waf/cert-master.key"
     )
-    reporter.require_eq(pw_sha_after, pw_sha_before, "password file after restart")
     reporter.require_eq(key_sha_after, key_sha_before, "master key after restart")
-    client.login(appliance.read_initial_password())
+    client.login(password)
     reporter.pass_("admin login still succeeds after restart")
 
     sites_after = client.get("/api/v1/sites").json()

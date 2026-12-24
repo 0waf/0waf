@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -18,8 +17,10 @@ const (
 var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 type requestMeta struct {
-	RequestID string
-	ClientIP  string
+	RequestID   string
+	ClientIP    string
+	Secure      bool
+	TrustedPeer bool
 }
 
 type requestMetaKey struct{}
@@ -45,18 +46,6 @@ func (a *API) newRequestID(r *http.Request) string {
 		return "req_unavailable"
 	}
 	return generated
-}
-
-func requestClientIP(r *http.Request) string {
-	remote := strings.TrimSpace(r.RemoteAddr)
-	if remote == "" {
-		return ""
-	}
-	host, _, err := net.SplitHostPort(remote)
-	if err == nil && host != "" {
-		return host
-	}
-	return remote
 }
 
 func isStateChanging(method string) bool {

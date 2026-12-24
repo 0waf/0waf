@@ -4,6 +4,7 @@ import type {
   HealthCheck,
   Listener,
   PolicyDocument,
+  SiteRequestHeader,
   SiteDetail,
   SiteUpstream,
   SiteUpstreamPool,
@@ -42,6 +43,29 @@ import {
   type PolicyEditingValidation,
 } from './policy';
 import { normalizeCustomConfig, validateCustomConfig } from './customConfig';
+import {
+  DEFAULT_REQUEST_HEADERS,
+  MAX_CLIENT_MAX_BODY_SIZE_BYTES,
+  MAX_REQUEST_HEADERS,
+  MAX_REQUEST_HEADERS_TOTAL_BYTES,
+  MAX_REQUEST_HEADER_NAME_BYTES,
+  MAX_REQUEST_HEADER_VALUE_BYTES,
+  RESERVED_REQUEST_HEADERS,
+  cloneDefaultRequestHeaders,
+  isValidRequestHeaderName,
+  utf8ByteLength,
+} from './requestHeaders';
+
+export interface SiteRequestHeaderDraft {
+  key: string;
+  name: string;
+  value: string;
+}
+
+export interface SiteRequestHeaderRowErrors {
+  name?: string;
+  value?: string;
+}
 
 export interface SiteServerDraft {
   key: string;
@@ -70,6 +94,8 @@ export interface SiteConfigForm {
   upstream_host: string;
   certificate_id: string;
   custom_config: string;
+  request_headers: SiteRequestHeaderDraft[];
+  client_max_body_size: string;
   block_page: BlockPageOverrideDraft;
   upstream: SiteUpstreamDraft;
   policy: PolicyDocument;
@@ -94,6 +120,9 @@ export interface SiteConfigValidation {
   upstreamHostError?: string;
   certificateError?: string;
   customConfigError?: string;
+  requestHeadersError?: string;
+  requestHeaderErrors: Record<string, SiteRequestHeaderRowErrors>;
+  clientMaxBodySizeError?: string;
   upstreamErrors: SiteUpstreamValidation;
   serverErrors: Record<string, Record<string, string>>;
   policy: PolicyEditingValidation;
@@ -119,6 +148,20 @@ export function emptyServerDraft(seed: Partial<SiteServerDraft> = {}): SiteServe
   };
 }
 
+export function emptyRequestHeaderDraft(
+  seed: Partial<SiteRequestHeader> = {},
+): SiteRequestHeaderDraft {
+  return {
+    key: nextDraftKey('header'),
+    name: seed.name ?? '',
+    value: seed.value ?? '',
+  };
+}
+
+export function defaultRequestHeaderDrafts(): SiteRequestHeaderDraft[] {
+  return cloneDefaultRequestHeaders().map((header) => emptyRequestHeaderDraft(header));
+}
+
 export function emptyUpstreamDraft(): SiteUpstreamDraft {
   return {
     algorithm: 'round_robin',
@@ -138,6 +181,9 @@ export function defaultSiteConfigForm(
   listeners: Listener[] = [],
   defaultPolicy?: unknown,
 ): SiteConfigForm {
+  const policy = defaultPolicy === undefined
+    ? defaultPolicyDocument()
+    : normalizePolicyDocument(defaultPolicy);
   return {
     name: '',
     listener_ids: listeners.length > 0 ? [listeners[0].id] : [],
@@ -145,16 +191,17 @@ export function defaultSiteConfigForm(
     upstream_host: '',
     certificate_id: '',
     custom_config: '',
+    request_headers: defaultRequestHeaderDrafts(),
+    client_max_body_size: String(policy.waf.body.stream_limit),
     block_page: emptyBlockPageOverrideDraft(),
     upstream: emptyUpstreamDraft(),
-    policy: defaultPolicy === undefined
-      ? defaultPolicyDocument()
-      : normalizePolicyDocument(defaultPolicy),
+    policy,
   };
 }
 
 export function siteConfigFormFromDetail(detail: SiteDetail): SiteConfigForm {
   const upstream = detail.upstream;
+  const headers = detail.request_headers ?? DEFAULT_REQUEST_HEADERS;
   return {
     name: detail.name,
     listener_ids: [...detail.listener_ids],
@@ -162,6 +209,10 @@ export function siteConfigFormFromDetail(detail: SiteDetail): SiteConfigForm {
     upstream_host: detail.upstream_host ?? '',
     certificate_id: detail.certificate_id ?? '',
     custom_config: detail.custom_config ?? '',
+    request_headers: headers.map((header) => emptyRequestHeaderDraft(header)),
+    client_max_body_size: String(
+      detail.client_max_body_size ?? detail.policy.waf.body.stream_limit,
+    ),
     block_page: blockPageOverrideDraftFrom(detail.block_page),
     upstream: {
       algorithm: upstream?.algorithm ?? 'round_robin',
@@ -193,6 +244,8 @@ export function siteWriteInputFromDetail(
     | 'upstream_host'
     | 'certificate_id'
     | 'custom_config'
+    | 'request_headers'
+    | 'client_max_body_size'
     | 'block_page'
     | 'upstream'
     | 'policy'
@@ -208,6 +261,12 @@ export function siteWriteInputFromDetail(
       : {}),
     ...(detail.custom_config
       ? { custom_config: detail.custom_config }
+      : {}),
+    ...(detail.request_headers !== undefined
+      ? { request_headers: detail.request_headers }
+      : {}),
+    ...(detail.client_max_body_size !== undefined
+      ? { client_max_body_size: detail.client_max_body_size }
       : {}),
     ...(detail.block_page
       ? {
@@ -371,6 +430,11 @@ export function siteConfigFormFingerprint(
     upstream_host: form.upstream_host.trim().toLowerCase(),
     certificate_id: form.certificate_id.trim(),
     custom_config: normalizeCustomConfig(form.custom_config),
+    request_headers: form.request_headers.map((header) => ({
+      name: header.name.trim(),
+      value: header.value.trim(),
+    })),
+    client_max_body_size: form.client_max_body_size.trim(),
     block_page: blockPageOverrideFingerprint(form.block_page),
     upstream: {
       algorithm: form.upstream.algorithm,
@@ -388,6 +452,81 @@ export function siteConfigFormFingerprint(
   });
 }
 
+function validateRequestHeaderRows(
+  rows: SiteRequestHeaderDraft[],
+): {
+  error?: string;
+  rowErrors: Record<string, SiteRequestHeaderRowErrors>;
+} {
+  const rowErrors: Record<string, SiteRequestHeaderRowErrors> = {};
+  const seenNames = new Map<string, string[]>();
+  let totalBytes = 0;
+  for (const row of rows) {
+    const errors: SiteRequestHeaderRowErrors = {};
+    const name = row.name.trim();
+    const value = row.value.trim();
+    if (!name) {
+      errors.name = '请求头名称不能为空。';
+    } else if (utf8ByteLength(name) > MAX_REQUEST_HEADER_NAME_BYTES) {
+      errors.name = `请求头名称不能超过 ${MAX_REQUEST_HEADER_NAME_BYTES} 字节。`;
+    } else if (!isValidRequestHeaderName(name)) {
+      errors.name = '请求头名称包含非法字符。';
+    } else if (RESERVED_REQUEST_HEADERS.has(name.toLowerCase())) {
+      errors.name = '该请求头为系统保留，不能覆盖。';
+    } else {
+      const lower = name.toLowerCase();
+      const keys = seenNames.get(lower) ?? [];
+      keys.push(row.key);
+      seenNames.set(lower, keys);
+    }
+    if (utf8ByteLength(value) > MAX_REQUEST_HEADER_VALUE_BYTES) {
+      errors.value = `请求头值不能超过 ${MAX_REQUEST_HEADER_VALUE_BYTES} 字节。`;
+    } else {
+      for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (code < 0x20 || code === 0x7f) {
+          errors.value = '请求头值不能包含控制字符。';
+          break;
+        }
+      }
+    }
+    totalBytes += utf8ByteLength(name) + utf8ByteLength(value);
+    if (Object.keys(errors).length > 0) {
+      rowErrors[row.key] = errors;
+    }
+  }
+  for (const keys of seenNames.values()) {
+    if (keys.length <= 1) continue;
+    for (const key of keys) {
+      rowErrors[key] = { ...rowErrors[key], name: '请求头名称不能重复。' };
+    }
+  }
+  let error: string | undefined;
+  if (rows.length > MAX_REQUEST_HEADERS) {
+    error = `最多配置 ${MAX_REQUEST_HEADERS} 个请求头。`;
+  } else if (totalBytes > MAX_REQUEST_HEADERS_TOTAL_BYTES) {
+    error = `请求头名称与值总大小不能超过 ${MAX_REQUEST_HEADERS_TOTAL_BYTES} 字节。`;
+  }
+  return { error, rowErrors };
+}
+
+function parseClientMaxBodySize(raw: string): {
+  value?: number;
+  error?: string;
+} {
+  const candidate = raw.trim();
+  if (!/^\d+$/.test(candidate)) {
+    return { error: '客户端请求体上限必须为非负整数（0 表示不限制）。' };
+  }
+  const value = Number(candidate);
+  if (!Number.isSafeInteger(value) || value > MAX_CLIENT_MAX_BODY_SIZE_BYTES) {
+    return {
+      error: `客户端请求体上限必须为 0 或不超过 ${MAX_CLIENT_MAX_BODY_SIZE_BYTES} 字节。`,
+    };
+  }
+  return { value };
+}
+
 export function validateSiteConfigForm(
   form: SiteConfigForm,
   listeners: Listener[],
@@ -402,6 +541,13 @@ export function validateSiteConfigForm(
   let certificateError: string | undefined;
   const customConfigError = validateCustomConfig(form.custom_config) ?? undefined;
   const normalizedCustomConfig = normalizeCustomConfig(form.custom_config);
+  const requestHeadersValidation = validateRequestHeaderRows(form.request_headers);
+  const requestHeadersError = requestHeadersValidation.error;
+  const requestHeaderErrors = requestHeadersValidation.rowErrors;
+  const clientMaxBodySizeValidation = parseClientMaxBodySize(
+    form.client_max_body_size,
+  );
+  const clientMaxBodySizeError = clientMaxBodySizeValidation.error;
 
   const name = form.name.trim();
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(name)) {
@@ -477,6 +623,9 @@ export function validateSiteConfigForm(
     && upstreamHostError === undefined
     && certificateError === undefined
     && customConfigError === undefined
+    && requestHeadersError === undefined
+    && Object.keys(requestHeaderErrors).length === 0
+    && clientMaxBodySizeError === undefined
     && Object.keys(upstreamErrors).length === 0
     && Object.keys(serverErrors).length === 0
     && policyValidation.valid
@@ -490,6 +639,9 @@ export function validateSiteConfigForm(
     upstreamHostError,
     certificateError,
     customConfigError,
+    requestHeadersError,
+    requestHeaderErrors,
+    clientMaxBodySizeError,
     upstreamErrors,
     serverErrors,
     policy: policyValidation,
@@ -503,6 +655,13 @@ export function validateSiteConfigForm(
           ...(upstreamHost ? { upstream_host: upstreamHost } : {}),
           ...(hasHTTPSListener ? { certificate_id: certificateID } : {}),
           ...(normalizedCustomConfig ? { custom_config: normalizedCustomConfig } : {}),
+          request_headers: form.request_headers.map((header) => ({
+            name: header.name.trim(),
+            value: header.value.trim(),
+          })),
+          ...(clientMaxBodySizeValidation.value !== undefined
+            ? { client_max_body_size: clientMaxBodySizeValidation.value }
+            : {}),
           block_page: blockPageValidation.value,
           upstream: normalizedUpstream,
           policy: policyForWrite(form.policy),

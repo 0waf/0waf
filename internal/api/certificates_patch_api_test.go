@@ -120,6 +120,103 @@ func TestCertificatePatchViaAPIKey(t *testing.T) {
 		bytes.Equal(stored.PrivateKeyCiphertext, oldRecord.PrivateKeyCiphertext) {
 		t.Fatalf("stored certificate was not replaced: %+v", stored)
 	}
+	_, _, certInfoBefore, keyInfoBefore := snapshotCertificateDisk(t, patched)
+
+	// Reposting the exact active certificate and key from a retrying webhook
+	// is idempotent success: no DB mutation, no materialization rewrite, and
+	// no deployer apply.
+	env.clock.Advance(time.Minute)
+	resp, body = doAPIRequest(
+		t,
+		http.MethodPatch,
+		itemURL,
+		externalCertificatePatchJSON(t, newMaterial),
+		nil,
+		"",
+		apiKeyHeader(testCertificateAPIKey),
+	)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("idempotent PATCH status = %d, body = %s", resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("ETag"); got != newETag {
+		t.Fatalf("idempotent PATCH ETag = %q, want %q", got, newETag)
+	}
+	assertBytesDoNotContain(
+		t,
+		"idempotent PATCH response",
+		body,
+		newMaterial.certPEM,
+		newMaterial.keyPEM,
+	)
+	idempotent := decodeCertificateResponse(t, resp.StatusCode, body)
+	if idempotent.ID != patched.ID ||
+		idempotent.Name != patched.Name ||
+		idempotent.CertSHA256 != patched.CertSHA256 ||
+		idempotent.FingerprintSHA256 != patched.FingerprintSHA256 ||
+		idempotent.NotAfter != patched.NotAfter ||
+		idempotent.UpdatedAt != patched.UpdatedAt {
+		t.Fatalf("idempotent PATCH response changed certificate: %+v", idempotent)
+	}
+	assertCertificateRecordUnchanged(t, env, stored)
+	assertCertificateDiskBytes(t, patched, diskCert, diskKey)
+	_, _, certInfoAfter, keyInfoAfter := snapshotCertificateDisk(t, patched)
+	if !certInfoAfter.ModTime().Equal(certInfoBefore.ModTime()) ||
+		!keyInfoAfter.ModTime().Equal(keyInfoBefore.ModTime()) {
+		t.Fatal("idempotent PATCH rewrote materialized certificate files")
+	}
+	if env.deployer.requestCount() != 0 {
+		t.Fatalf(
+			"idempotent PATCH triggered deployer: %d",
+			env.deployer.requestCount(),
+		)
+	}
+
+	idempotentAudits := queryCertificateAuditLogs(t, env.st, "certificate.update")
+	foundIdempotent := false
+	for _, entry := range idempotentAudits {
+		if entry.Actor == "api-key" &&
+			entry.Result == store.AuditResultSuccess &&
+			entry.BeforeHash == stored.CertSHA256 &&
+			entry.AfterHash == stored.CertSHA256 {
+			if !strings.Contains(string(entry.Detail), `"unchanged":true`) {
+				t.Fatalf("idempotent PATCH audit missing unchanged flag: %s", entry.Detail)
+			}
+			assertAuditNoPEM(
+				t,
+				"idempotent PATCH audit",
+				entry,
+				oldMaterial.certPEM,
+				oldMaterial.keyPEM,
+				newMaterial.certPEM,
+				newMaterial.keyPEM,
+			)
+			foundIdempotent = true
+		}
+	}
+	if !foundIdempotent {
+		t.Fatalf("missing idempotent PATCH success audit: %+v", idempotentAudits)
+	}
+
+	wrongNamePayload, err := json.Marshal(map[string]string{
+		"name":    "wrong-name",
+		"cert":    newMaterial.certPEM,
+		"privkey": newMaterial.keyPEM,
+	})
+	if err != nil {
+		t.Fatalf("marshal wrong-name patch: %v", err)
+	}
+	resp, body = doAPIRequest(
+		t,
+		http.MethodPatch,
+		itemURL,
+		string(wrongNamePayload),
+		nil,
+		"",
+		apiKeyHeader(testCertificateAPIKey),
+	)
+	assertAPIProblem(t, resp, body, http.StatusBadRequest)
+	assertCertificateRecordUnchanged(t, env, stored)
+	assertCertificateDiskBytes(t, patched, diskCert, diskKey)
 
 	entries := queryCertificateAuditLogs(t, env.st, "certificate.update")
 	foundSuccess := false
@@ -129,11 +226,11 @@ func TestCertificatePatchViaAPIKey(t *testing.T) {
 			strings.Contains(detail, auth.HashAPIToken(testCertificateAPIKey)) {
 			t.Fatalf("PATCH audit leaked API key: %+v", entry)
 		}
-		if entry.Actor == "api-key" && entry.Result == store.AuditResultSuccess {
+		if entry.Actor == "api-key" &&
+			entry.Result == store.AuditResultSuccess &&
+			entry.BeforeHash == oldRecord.CertSHA256 &&
+			entry.AfterHash == patched.CertSHA256 {
 			foundSuccess = true
-			if entry.BeforeHash != oldRecord.CertSHA256 || entry.AfterHash != patched.CertSHA256 {
-				t.Fatalf("PATCH audit hashes = %+v", entry)
-			}
 			assertAuditNoPEM(
 				t,
 				"PATCH audit",

@@ -282,6 +282,90 @@ func queryAllRotationAudits(t *testing.T, st *Store) []AuditEntry {
 	return page.AuditLogs
 }
 
+func TestRotateMasterKeysRollsBackOnRuleFeedTokenUpdateFailure(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "control.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	oldKey, newKey, _, _ := rotationTestKeys(t)
+	seedRotationTestCertificates(t, st, oldKey, 2)
+	bi := make([]byte, 12)
+	for index := range bi {
+		bi[index] = byte(index + 1)
+	}
+	if _, err := st.UpdateRuleFeedConfig(ctx, RuleFeedConfigPatch{
+		URLOverride: ptrStringStore("https://rules.example.com/feed"),
+		Token: &RuleFeedTokenPatch{
+			Ciphertext:     []byte("old-ciphertext"),
+			Nonce:          bi,
+			Masked:         "****1234",
+			KeyFingerprint: oldKey.Fingerprint(),
+			KeyVersion:     oldKey.Version(),
+		},
+		UpdatedAt: "2026-12-15T12:00:00Z",
+	}); err != nil {
+		t.Fatalf("seed rule feed config: %v", err)
+	}
+	certificates, err := st.ListCertificates(ctx)
+	if err != nil {
+		t.Fatalf("ListCertificates: %v", err)
+	}
+	updates := buildRotationTestUpdates(t, certificates, oldKey, newKey)
+	if _, err := st.db.ExecContext(ctx, `
+		CREATE TRIGGER reject_rule_feed_token_rotation
+		BEFORE UPDATE ON rule_feed_config
+		BEGIN
+			SELECT RAISE(ABORT, 'injected rule feed token rotation failure');
+		END
+	`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+
+	_, err = st.RotateMasterKeys(
+		ctx,
+		updates,
+		&RuleFeedTokenRotation{
+			Ciphertext:     []byte("new-ciphertext"),
+			Nonce:          bi,
+			KeyFingerprint: newKey.Fingerprint(),
+			KeyVersion:     newKey.Version(),
+		},
+		"2026-12-15T13:00:00Z",
+		rotationTestAuditEntry(t, len(updates), oldKey, newKey),
+	)
+	if err == nil || !strings.Contains(err.Error(), "injected rule feed token rotation failure") {
+		t.Fatalf("RotateMasterKeys error = %v", err)
+	}
+
+	afterCerts, err := st.ListCertificates(ctx)
+	if err != nil {
+		t.Fatalf("ListCertificates after: %v", err)
+	}
+	for index := range afterCerts {
+		if !reflect.DeepEqual(afterCerts[index], certificates[index]) {
+			t.Fatalf("certificate %s changed on rollback", afterCerts[index].ID)
+		}
+	}
+	config, err := st.GetRuleFeedConfig(ctx)
+	if err != nil {
+		t.Fatalf("GetRuleFeedConfig: %v", err)
+	}
+	if string(config.TokenCiphertext) != "old-ciphertext" ||
+		config.TokenKeyFingerprint != oldKey.Fingerprint() ||
+		config.URLOverride != "https://rules.example.com/feed" ||
+		config.TokenMasked != "****1234" {
+		t.Fatalf("rule feed config changed on rollback: %+v", config)
+	}
+	if audits := queryAllRotationAudits(t, st); len(audits) != 0 {
+		t.Fatalf("rollback left audits: %+v", audits)
+	}
+}
+
 func TestRotateCertificateMasterKeysSuccessPreservesMetadata(t *testing.T) {
 	t.Parallel()
 

@@ -34,12 +34,15 @@
 #   docker build --build-arg HTTP_PROXY=... --build-arg HTTPS_PROXY=... \
 #     --build-arg NO_PROXY=... -f docker/Dockerfile -t 0waf:dev .
 
-ARG LIBWAF_IMAGE=0waf/libwaf@sha256:b0acc7ef8157f6e36108a2ab0c261d88c74bea9c098aafb5671ddc0b166e5afb
-ARG LIBWAF_TOOLS_IMAGE=0waf/libwaf-tools@sha256:6b74d1aa3430e6df863e771bb89c6ebdb92a76ed43ea7fafe65180642fb728be
+ARG LIBWAF_IMAGE=0waf/libwaf@sha256:dcc0d19fee0b2fda6fd34788c53682027faa8b90e5f70320fcedea4ee75b2e71
+ARG LIBWAF_TOOLS_IMAGE=0waf/libwaf-tools@sha256:4f6a8e0fcfe0e3b860eb7fa6dae598285392c580e41fbedf62555bd58f5ccf25
 ARG GEOIP_DB_URL=https://github.com/sapics/ip-location-db/releases/download/latest/dbip-country.mmdb
 ARG GEOIP_DB_SHA256=90870db29d500078c1ae3691160f538bbeab329208c97dc9c0de8d43550ef01d
 
-FROM node:24-trixie-slim AS web-builder
+# Public base image tags resolved to verified multi-arch index digests on
+# 2026-12-21. Refresh all three deliberately when upgrading; do not replace
+# with mutable tags.
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS web-builder
 WORKDIR /src/web
 
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
@@ -49,7 +52,7 @@ RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-FROM golang:1.26.12-trixie AS go-builder
+FROM golang:1.26.12-trixie@sha256:b2c8c53becd3d01a624909c470eb30447fd04bbdd6785b24dfc6ec9842f73045 AS go-builder
 WORKDIR /src
 
 ARG WAF_RULE_FEED_DEFAULT_PUBLIC_KEY=""
@@ -84,7 +87,7 @@ RUN set -eu; \
 
 FROM ${LIBWAF_TOOLS_IMAGE} AS libwaf-tools
 
-FROM debian:trixie-slim AS geoip-builder
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS geoip-builder
 ARG GEOIP_DB_URL
 ARG GEOIP_DB_SHA256
 
@@ -114,18 +117,21 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update \
        libvectorscan5 util-linux zlib1g \
     && rm -rf /var/lib/apt/lists/*
 
-# Fixed appliance account (waf uid/gid 999). Debian's www-data (33:33) is added
-# to group waf so NGINX workers can write /run/waf/events.sock; NGINX workers
-# never run as root.
+# Fixed appliance accounts: waf (999:999) owns server-side state and www-data
+# (33:33) runs NGINX workers. Workers are never members of the control-plane
+# group waf; they join only the dedicated waf-events group so they can write to
+# the event socket while remaining unable to read /etc/waf, /var/lib/waf, or
+# control-plane sockets.
 RUN groupadd --system --gid 999 waf \
     && useradd --system --uid 999 --gid waf --home-dir /var/lib/waf \
        --no-create-home --shell /usr/sbin/nologin waf \
+    && { getent group waf-events >/dev/null || groupadd --system waf-events; } \
     && if ! getent passwd www-data >/dev/null; then \
          groupadd --system --gid 33 www-data \
          && useradd --system --uid 33 --gid www-data --home-dir /var/www \
             --no-create-home --shell /usr/sbin/nologin www-data; \
        fi \
-    && usermod -aG waf www-data \
+    && usermod -aG waf-events www-data \
     && install -d -m 0755 /usr/local/nginx/modules /usr/share/doc/0waf \
     && install -d -m 0750 -o root -g waf \
        /etc/waf /etc/waf/nginx /etc/waf/nginx/sites \
@@ -135,11 +141,15 @@ RUN groupadd --system --gid 999 waf \
     && install -d -m 0750 -o waf -g waf \
        /var/lib/waf /var/lib/waf/artifacts /var/lib/waf/backups \
        /var/log/waf /var/log/waf/events \
-    && install -d -m 0770 -o waf -g waf /run/waf \
-    && install -d -m 0770 -o root -g www-data \
-       /etc/waf/nginx/client_body_temp /etc/waf/nginx/proxy_temp \
-       /etc/waf/nginx/fastcgi_temp /etc/waf/nginx/uwsgi_temp \
-       /etc/waf/nginx/scgi_temp \
+    && install -d -m 0750 -o root -g waf /run/waf \
+    && install -d -m 2750 -o waf -g waf-events /run/waf-events \
+    && install -d -m 0750 -o waf -g waf /run/waf-log \
+    && install -d -m 0750 -o root -g waf /run/waf-ban \
+    && install -d -m 0710 -o root -g www-data /run/waf-nginx \
+    && install -d -m 0700 -o www-data -g www-data \
+       /run/waf-nginx/client_body_temp /run/waf-nginx/proxy_temp \
+       /run/waf-nginx/fastcgi_temp /run/waf-nginx/uwsgi_temp \
+       /run/waf-nginx/scgi_temp \
     && install -d -m 0755 /usr/share/waf/web
 
 COPY --from=go-builder /out/wafd /usr/local/bin/wafd
@@ -173,7 +183,9 @@ RUN set -eu; \
     /usr/local/bin/wafd help >/dev/null; \
     /usr/local/bin/waf-eval --help >/dev/null
 
-EXPOSE 8443
+# Host networking only: run with `--network host` (or `network_mode: host`).
+# Do not publish ports with `-p`; console and business listeners bind host
+# ports directly. No EXPOSE metadata is declared because ports are not mapped.
 VOLUME ["/etc/waf", "/var/lib/waf", "/var/log/waf"]
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/local/bin/waf-entrypoint"]

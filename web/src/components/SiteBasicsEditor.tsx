@@ -13,6 +13,7 @@ import {
 import { formatDateTime } from '../lib/format';
 import { Field, InlineNote, KvRow, LoadingBlock, Tag, fieldClass } from './ui';
 import { SiteUpstreamEditor } from './SiteUpstreamEditor';
+import { SiteRequestOptionsEditor } from './SiteRequestOptionsEditor';
 
 export function SiteBasicsEditor({
   form,
@@ -231,6 +232,13 @@ export function SiteBasicsEditor({
       </section>
 
       <SiteUpstreamEditor
+        form={form}
+        validation={validation}
+        onChange={onChange}
+        disabled={disabled}
+      />
+
+      <SiteRequestOptionsEditor
         form={form}
         validation={validation}
         onChange={onChange}

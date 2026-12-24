@@ -253,6 +253,8 @@ describe('audit log page with injected fetch', () => {
       .getByRole('heading', { name: '审计记录详情' })
       .closest('section') as HTMLElement;
     expect(detailSection).toBeTruthy();
+    const drawer = screen.getByRole('dialog', { name: '审计记录详情' });
+    expect(drawer).toContainElement(detailSection);
     expect(within(detailSection).getByText('admin')).toBeInTheDocument();
     expect(within(detailSection).getByText('创建站点')).toBeInTheDocument();
     expect(within(detailSection).getByText('站点')).toBeInTheDocument();
@@ -304,6 +306,7 @@ describe('audit log page with injected fetch', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '关闭详情' }));
     expect(screen.queryByRole('heading', { name: '审计记录详情' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '审计记录详情' })).not.toBeInTheDocument();
   });
 
   it('applies all filters and clears back to the unfiltered query', async () => {

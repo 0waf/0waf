@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,6 +30,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/0waf/0waf/internal/certificate"
+	"github.com/0waf/0waf/internal/rulefeed"
 	"github.com/0waf/0waf/internal/store"
 )
 
@@ -571,7 +574,8 @@ func assertRotateMasterKeyCLIOutput(
 ) {
 	t.Helper()
 	wantSummary := fmt.Sprintf(
-		"{\"rotated\":%d,\"old_key_fingerprint\":%q,\"new_key_fingerprint\":%q,"+
+		"{\"rotated\":%d,\"rule_feed_token_rotated\":false,"+
+			"\"old_key_fingerprint\":%q,\"new_key_fingerprint\":%q,"+
 			"\"old_key_version\":%q,\"new_key_version\":%q}\n",
 		len(fx.original),
 		fx.oldKeyFile.key.Fingerprint(),
@@ -710,8 +714,9 @@ func assertRotateMasterKeyAuditEntry(
 	if err := json.Unmarshal(audit.Detail, &detail); err != nil {
 		t.Fatalf("decode audit detail: %v", err)
 	}
-	if len(detail) != 5 ||
+	if len(detail) != 6 ||
 		detail["rotated"] != float64(len(fx.original)) ||
+		detail["rule_feed_token_rotated"] != false ||
 		detail["old_key_fingerprint"] != fx.oldKeyFile.key.Fingerprint() ||
 		detail["new_key_fingerprint"] != newKeyFile.key.Fingerprint() ||
 		detail["old_key_version"] != fx.oldKeyFile.key.Version() ||
@@ -779,6 +784,237 @@ func TestRotateMasterKeyCLISuccess(t *testing.T) {
 	assertRotateMasterKeyStorageRedacted(t, fx, newRaw)
 	assertRotateMasterKeyFileUnchanged(t, fx.oldKeyFile)
 	assertRotateMasterKeyFileUnchanged(t, newKeyFile)
+}
+
+func seedRotateMasterKeyRuleFeedToken(
+	t *testing.T,
+	dbPath string,
+	key *certificate.MasterKey,
+	token string,
+) store.RuleFeedConfig {
+	t.Helper()
+	st, err := store.Open(t.Context(), dbPath)
+	if err != nil {
+		t.Fatalf("store.Open for rule feed token: %v", err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Fatalf("close store: %v", err)
+		}
+	}()
+	service, err := rulefeed.New(rulefeed.Options{
+		Store:     st,
+		MasterKey: key,
+	})
+	if err != nil {
+		t.Fatalf("rulefeed.New: %v", err)
+	}
+	if _, err := service.Configure(t.Context(), rulefeed.ConfigureInput{
+		Token: &token,
+	}); err != nil {
+		t.Fatalf("Configure token: %v", err)
+	}
+	config, err := st.GetRuleFeedConfig(t.Context())
+	if err != nil {
+		t.Fatalf("GetRuleFeedConfig: %v", err)
+	}
+	return config
+}
+
+func TestRotateMasterKeyCLIRotatesRuleFeedToken(t *testing.T) {
+	t.Parallel()
+
+	fx := newRotateMasterKeyFixture(t, defaultRotateMasterKeySpecs(2))
+	const token = "wrm_live_rotate_cli_secret_token_9876"
+	before := seedRotateMasterKeyRuleFeedToken(t, fx.dbPath, fx.oldKeyFile.key, token)
+	newRaw := rotateMasterKeyTestRaw(0x62)
+	newKeyFile := writeRotateMasterKeyKey(t, fx.dir, "new.key", newRaw, 0o600, "hex")
+
+	var stdout, stderr bytes.Buffer
+	if err := executeRotateMasterKeyCLI(
+		[]string{
+			"rotate-master-key",
+			"--config", fx.configPath,
+			"--new-master-key-file", newKeyFile.path,
+		},
+		&stdout,
+		&stderr,
+	); err != nil {
+		t.Fatalf("rotate-master-key: %v\nstderr: %s", err, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("stderr = %q, want empty", stderr.String())
+	}
+	if strings.Contains(stdout.String(), token) {
+		t.Fatal("stdout leaked rule feed token")
+	}
+	var summary rotateMasterKeySummary
+	if err := json.Unmarshal(stdout.Bytes(), &summary); err != nil {
+		t.Fatalf("decode summary: %v (%s)", err, stdout.String())
+	}
+	if summary.Rotated != len(fx.original) || !summary.RuleFeedTokenRotated {
+		t.Fatalf("summary = %+v", summary)
+	}
+
+	_, audits := inspectRotateMasterKeyDB(t, fx.dbPath)
+	if len(audits) != 1 {
+		t.Fatalf("audit count = %d, want 1", len(audits))
+	}
+	var auditDetail map[string]any
+	if err := json.Unmarshal(audits[0].Detail, &auditDetail); err != nil {
+		t.Fatalf("decode audit detail: %v", err)
+	}
+	if auditDetail["rule_feed_token_rotated"] != true {
+		t.Fatalf("audit detail = %v", auditDetail)
+	}
+
+	matches, err := filepath.Glob(fx.dbPath + "*")
+	if err != nil {
+		t.Fatalf("glob database files: %v", err)
+	}
+	for _, match := range matches {
+		data, err := os.ReadFile(match)
+		if err != nil {
+			t.Fatalf("read %s: %v", match, err)
+		}
+		if bytes.Contains(data, []byte(token)) {
+			t.Fatalf("database file %s contains plaintext rule feed token", match)
+		}
+	}
+
+	authHeader := make(chan string, 1)
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authHeader <- r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer feed.Close()
+
+	st, err := store.Open(t.Context(), fx.dbPath)
+	if err != nil {
+		t.Fatalf("store.Open after rotation: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	after, err := st.GetRuleFeedConfig(t.Context())
+	if err != nil {
+		t.Fatalf("GetRuleFeedConfig after rotation: %v", err)
+	}
+	if bytes.Equal(after.TokenCiphertext, before.TokenCiphertext) ||
+		bytes.Equal(after.TokenNonce, before.TokenNonce) ||
+		after.TokenKeyFingerprint == before.TokenKeyFingerprint ||
+		after.TokenKeyVersion != newKeyFile.key.Version() ||
+		after.TokenMasked != before.TokenMasked ||
+		after.URLOverride != before.URLOverride {
+		t.Fatalf("rotated rule feed config = %+v; before = %+v", after, before)
+	}
+
+	newService, err := rulefeed.New(rulefeed.Options{
+		Store:         st,
+		MasterKey:     newKeyFile.key,
+		DefaultURL:    feed.URL,
+		AllowInsecure: true,
+	})
+	if err != nil {
+		t.Fatalf("rulefeed.New new key: %v", err)
+	}
+	_, _ = newService.Check(t.Context())
+	select {
+	case got := <-authHeader:
+		if got != "Bearer "+token {
+			t.Fatalf("feed Authorization = %q, want rotated token", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("rotated token was not sent to the feed")
+	}
+
+	oldService, err := rulefeed.New(rulefeed.Options{
+		Store:         st,
+		MasterKey:     fx.oldKeyFile.key,
+		DefaultURL:    feed.URL,
+		AllowInsecure: true,
+	})
+	if err != nil {
+		t.Fatalf("rulefeed.New old key: %v", err)
+	}
+	oldStatus, err := oldService.Status(t.Context())
+	if err != nil {
+		t.Fatalf("old key Status: %v", err)
+	}
+	if !oldStatus.HasToken || oldStatus.TokenAvailable {
+		t.Fatalf("old key still decrypts rotated token: %+v", oldStatus)
+	}
+}
+
+func TestRotateMasterKeyCLIInvalidRuleFeedTokenRollsBack(t *testing.T) {
+	t.Parallel()
+
+	fx := newRotateMasterKeyFixture(t, defaultRotateMasterKeySpecs(2))
+	seedRotateMasterKeyRuleFeedToken(t, fx.dbPath, fx.oldKeyFile.key, "wrm_live_invalid_rotation_token")
+	rawDB := openRotateMasterKeyRawDB(t, fx.dbPath)
+	if _, err := rawDB.ExecContext(
+		t.Context(),
+		"UPDATE rule_feed_config SET token_ciphertext = X'00' WHERE id = 1",
+	); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("corrupt rule feed token: %v", err)
+	}
+	if err := rawDB.Close(); err != nil {
+		t.Fatalf("close raw db: %v", err)
+	}
+	st, err := store.Open(t.Context(), fx.dbPath)
+	if err != nil {
+		t.Fatalf("store.Open before rotation: %v", err)
+	}
+	corrupted, err := st.GetRuleFeedConfig(t.Context())
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("GetRuleFeedConfig corrupted: %v", err)
+	}
+	_ = st.Close()
+
+	newKeyFile := writeRotateMasterKeyKey(
+		t,
+		fx.dir,
+		"new.key",
+		rotateMasterKeyTestRaw(0x62),
+		0o600,
+		"hex",
+	)
+	var stdout, stderr bytes.Buffer
+	err = executeRotateMasterKeyCLI(
+		[]string{
+			"rotate-master-key",
+			"--config", fx.configPath,
+			"--new-master-key-file", newKeyFile.path,
+		},
+		&stdout,
+		&stderr,
+	)
+	if err == nil || !strings.Contains(err.Error(), "rule feed token") {
+		t.Fatalf("error = %v, want rule feed token failure", err)
+	}
+	if stdout.Len() != 0 || stderr.Len() == 0 {
+		t.Fatalf("stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+
+	afterCerts, audits := inspectRotateMasterKeyDB(t, fx.dbPath)
+	if !reflect.DeepEqual(afterCerts, fx.original) {
+		t.Fatal("failed token rotation modified certificate rows")
+	}
+	if len(audits) != 0 {
+		t.Fatalf("failed token rotation left audits: %+v", audits)
+	}
+	st, err = store.Open(t.Context(), fx.dbPath)
+	if err != nil {
+		t.Fatalf("store.Open after failure: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	after, err := st.GetRuleFeedConfig(t.Context())
+	if err != nil {
+		t.Fatalf("GetRuleFeedConfig after failure: %v", err)
+	}
+	if !reflect.DeepEqual(after, corrupted) {
+		t.Fatalf("failed rotation changed rule feed config:\nafter  = %+v\nbefore = %+v", after, corrupted)
+	}
 }
 
 func TestRotateMasterKeyCLIRerunWithOldKeyRejected(t *testing.T) {
@@ -849,7 +1085,8 @@ func TestRotateMasterKeyCLIEmptyDatabase(t *testing.T) {
 		t.Fatalf("stderr = %q, want empty", stderr.String())
 	}
 	wantSummary := fmt.Sprintf(
-		"{\"rotated\":0,\"old_key_fingerprint\":%q,\"new_key_fingerprint\":%q,"+
+		"{\"rotated\":0,\"rule_feed_token_rotated\":false,"+
+			"\"old_key_fingerprint\":%q,\"new_key_fingerprint\":%q,"+
 			"\"old_key_version\":%q,\"new_key_version\":%q}\n",
 		fx.oldKeyFile.key.Fingerprint(),
 		newKeyFile.key.Fingerprint(),

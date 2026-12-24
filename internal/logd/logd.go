@@ -10,6 +10,7 @@ package logd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,7 +23,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/0waf/0waf/internal/config"
 	"github.com/0waf/0waf/internal/domain"
+	"github.com/0waf/0waf/internal/syslogfwd"
 	"github.com/0waf/0waf/internal/unixsock"
 )
 
@@ -34,6 +37,7 @@ const (
 	retentionInterval       = time.Hour
 	archiveFailureBackoff   = 5 * time.Second
 	diskUsageCheckInterval  = 2 * time.Second
+	statsLogInterval        = 5 * time.Minute
 	dropLogInterval         = time.Second
 	sinkErrorLogInterval    = 5 * time.Second
 )
@@ -43,6 +47,12 @@ const (
 // config.
 type Options struct {
 	SocketPath string
+	// ForwardSocket is the internal audit/ops ingestion datagram socket.
+	// Empty disables internal ingest.
+	ForwardSocket string
+	// ControlSocket is the local status/apply control socket. Empty disables
+	// runtime control.
+	ControlSocket string
 
 	// MaxDatagramLen is the maximum accepted event size. Values above
 	// MaxEventBytes or below 1 fall back to MaxEventBytes.
@@ -51,6 +61,16 @@ type Options struct {
 	SocketReadBuffer int
 
 	Logger *slog.Logger
+	// ForwardLogger receives syslog forwarding subsystem errors. It must not
+	// be teed back into syslog forwarding; defaults to Logger when nil.
+	ForwardLogger *slog.Logger
+
+	// Syslog is the effective initial syslog configuration. The zero value
+	// selects the shared disabled default.
+	Syslog config.SyslogConfig
+	// SyslogInitError records a persisted-override load failure; when set,
+	// forwarding starts disabled and exposes the error in status.
+	SyslogInitError string
 
 	EventDBPath   string
 	ArchiveDir    string
@@ -61,6 +81,8 @@ type Options struct {
 	RetentionDays         int
 	ArchiveRetentionDays  int
 	DiskWatermarkPercent  int
+	MaxDatabaseBytes      int64
+	MaxEventRows          int64
 
 	now       func() time.Time
 	diskUsage func(string) (float64, error)
@@ -80,9 +102,15 @@ type Stats struct {
 	QueueDepth       int    `json:"queue_depth"`
 	QueueCapacity    int    `json:"queue_capacity"`
 
-	Persisted  uint64 `json:"persisted"`
-	Duplicates uint64 `json:"duplicates"`
-	DBErrors   uint64 `json:"db_errors"`
+	Persisted     uint64 `json:"persisted"`
+	Duplicates    uint64 `json:"duplicates"`
+	DBErrors      uint64 `json:"db_errors"`
+	DatabaseBytes int64  `json:"database_bytes"`
+	DatabaseRows  int64  `json:"database_rows"`
+
+	DBWatermarkDropped uint64 `json:"db_watermark_dropped"`
+	DBQuotaDropped     uint64 `json:"db_quota_dropped"`
+	DBCapacityEvicted  uint64 `json:"db_capacity_evicted"`
 
 	Archived                uint64 `json:"archived"`
 	ArchiveErrors           uint64 `json:"archive_errors"`
@@ -90,6 +118,9 @@ type Stats struct {
 	ArchiveSkippedBackoff   uint64 `json:"archive_skipped_backoff"`
 
 	RetentionDeleted uint64 `json:"retention_deleted"`
+
+	// Syslog reports forwarding runtime status and per-source counters.
+	Syslog *syslogfwd.RuntimeStatus `json:"syslog,omitempty"`
 }
 
 // Server is the local event sink.
@@ -100,6 +131,17 @@ type Server struct {
 	queue   *eventQueue
 	store   *eventStore
 	archive *jsonlArchive
+
+	retentionDays        atomic.Int64
+	archiveRetentionDays atomic.Int64
+	retentionWake        chan struct{}
+
+	forwardConn     *net.UnixConn
+	controlListener net.Listener
+	syslogManager   *syslogfwd.Manager
+	nginxTailer     *nginxTailer
+	auxCtx          context.Context
+	auxCancel       context.CancelFunc
 
 	done           chan struct{}
 	shutdownCtx    context.Context
@@ -118,9 +160,12 @@ type Server struct {
 	oversizedDropped atomic.Uint64
 	queueFullDropped atomic.Uint64
 
-	persisted  atomic.Uint64
-	duplicates atomic.Uint64
-	dbErrors   atomic.Uint64
+	persisted          atomic.Uint64
+	duplicates         atomic.Uint64
+	dbErrors           atomic.Uint64
+	dbWatermarkDropped atomic.Uint64
+	dbQuotaDropped     atomic.Uint64
+	dbCapacityEvicted  atomic.Uint64
 
 	archived                atomic.Uint64
 	archiveErrors           atomic.Uint64
@@ -131,11 +176,15 @@ type Server struct {
 	lastMalformedLog atomic.Int64
 	lastDBLog        atomic.Int64
 	lastArchiveLog   atomic.Int64
+	lastSyslogLog    atomic.Int64
+	lastIngestLog    atomic.Int64
 
 	// The queue worker is the only writer of the disk cache fields.
 	diskCheckedAt      time.Time
 	diskBlocked        bool
 	archiveBlockedTill time.Time
+	dbDiskCheckedAt    time.Time
+	dbDiskBlocked      bool
 }
 
 // Listen opens persistence, creates the local Unix datagram socket with mode
@@ -195,18 +244,69 @@ func Listen(opts Options) (*Server, error) {
 		opts.Logger.Warn("set logd socket receive buffer", "error", err)
 	}
 
-	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
-	server := &Server{
-		opts:           opts,
-		conn:           conn,
-		logger:         opts.Logger,
-		queue:          newEventQueue(opts.QueueCapacity),
-		store:          store,
-		archive:        archive,
-		done:           make(chan struct{}),
-		shutdownCtx:    shutdownCtx,
-		shutdownCancel: shutdownCancel,
+	manager, err := syslogfwd.NewManager(
+		opts.ForwardLogger,
+		opts.Syslog,
+		opts.SyslogInitError,
+	)
+	if err != nil {
+		_ = conn.Close()
+		_ = os.Remove(opts.SocketPath)
+		closeSinks()
+		return nil, fmt.Errorf("configure syslog forwarding: %w", err)
 	}
+	forwardConn, err := openForwardIngestSocket(opts.ForwardSocket)
+	if err != nil {
+		manager.Close(0)
+		_ = conn.Close()
+		_ = os.Remove(opts.SocketPath)
+		closeSinks()
+		return nil, err
+	}
+	controlListener, err := openSyslogControlSocket(opts.ControlSocket)
+	if err != nil {
+		if forwardConn != nil {
+			_ = forwardConn.Close()
+			_ = os.Remove(opts.ForwardSocket)
+		}
+		manager.Close(0)
+		_ = conn.Close()
+		_ = os.Remove(opts.SocketPath)
+		closeSinks()
+		return nil, err
+	}
+	var tailer *nginxTailer
+	if opts.ForwardSocket != "" {
+		tailer = newNginxTailer(
+			opts.ForwardLogger,
+			manager,
+			opts.Syslog.Sources.Ops.NginxLogFile,
+			opts.now,
+		)
+	}
+
+	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+	auxCtx, auxCancel := context.WithCancel(context.Background())
+	server := &Server{
+		opts:            opts,
+		conn:            conn,
+		logger:          opts.Logger,
+		queue:           newEventQueue(opts.QueueCapacity),
+		store:           store,
+		archive:         archive,
+		forwardConn:     forwardConn,
+		controlListener: controlListener,
+		syslogManager:   manager,
+		nginxTailer:     tailer,
+		auxCtx:          auxCtx,
+		auxCancel:       auxCancel,
+		done:            make(chan struct{}),
+		shutdownCtx:     shutdownCtx,
+		shutdownCancel:  shutdownCancel,
+		retentionWake:   make(chan struct{}, 1),
+	}
+	server.retentionDays.Store(int64(opts.RetentionDays))
+	server.archiveRetentionDays.Store(int64(opts.ArchiveRetentionDays))
 	return server, nil
 }
 
@@ -242,11 +342,21 @@ func normalizeOptions(opts *Options) error {
 			opts.MaxRequestSampleBytes, domain.MaxLogdRequestSampleBytes,
 		)
 	}
-	if opts.RetentionDays < domain.MinLogdRetentionDays {
-		return errors.New("logd retention days must not be negative")
+	if opts.RetentionDays < domain.MinLogdRetentionDays ||
+		opts.RetentionDays > domain.MaxLogdRetentionDays {
+		return fmt.Errorf(
+			"logd retention days must be between %d and %d",
+			domain.MinLogdRetentionDays,
+			domain.MaxLogdRetentionDays,
+		)
 	}
-	if opts.ArchiveRetentionDays < domain.MinLogdRetentionDays {
-		return errors.New("logd archive retention days must not be negative")
+	if opts.ArchiveRetentionDays < domain.MinLogdRetentionDays ||
+		opts.ArchiveRetentionDays > domain.MaxLogdRetentionDays {
+		return fmt.Errorf(
+			"logd archive retention days must be between %d and %d",
+			domain.MinLogdRetentionDays,
+			domain.MaxLogdRetentionDays,
+		)
 	}
 	// A zero percent means "unset"; negative values remain invalid.
 	if opts.DiskWatermarkPercent == 0 {
@@ -260,8 +370,34 @@ func normalizeOptions(opts *Options) error {
 			domain.MaxLogdDiskWatermarkPercent,
 		)
 	}
+	if opts.MaxDatabaseBytes <= 0 {
+		opts.MaxDatabaseBytes = domain.DefaultLogdMaxDatabaseBytes
+	}
+	if opts.MaxDatabaseBytes > domain.MaxLogdMaxDatabaseBytes {
+		return fmt.Errorf(
+			"logd max database bytes %d exceeds %d",
+			opts.MaxDatabaseBytes,
+			domain.MaxLogdMaxDatabaseBytes,
+		)
+	}
+	if opts.MaxEventRows <= 0 {
+		opts.MaxEventRows = domain.DefaultLogdMaxEventRows
+	}
+	if opts.MaxEventRows > domain.MaxLogdMaxEventRows {
+		return fmt.Errorf(
+			"logd max event rows %d exceeds %d",
+			opts.MaxEventRows,
+			domain.MaxLogdMaxEventRows,
+		)
+	}
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if opts.ForwardLogger == nil {
+		opts.ForwardLogger = opts.Logger
+	}
+	if opts.Syslog == (config.SyslogConfig{}) {
+		opts.Syslog = config.DefaultSyslogConfig()
 	}
 	if opts.now == nil {
 		opts.now = time.Now
@@ -280,7 +416,13 @@ func (s *Server) SocketPath() string {
 // Stats returns a race-safe snapshot of sink counters.
 func (s *Server) Stats() Stats {
 	depth, capacity := s.queue.snapshot()
-	return Stats{
+	var databaseBytes, databaseRows int64
+	if s.store != nil {
+		_ = s.store.refreshDiskStats()
+		databaseBytes = s.store.bytes.Load()
+		databaseRows = s.store.rows.Load()
+	}
+	stats := Stats{
 		Datagrams:               s.datagrams.Load(),
 		Bytes:                   s.bytesReceived.Load(),
 		Accepted:                s.accepted.Load(),
@@ -293,12 +435,22 @@ func (s *Server) Stats() Stats {
 		Persisted:               s.persisted.Load(),
 		Duplicates:              s.duplicates.Load(),
 		DBErrors:                s.dbErrors.Load(),
+		DatabaseBytes:           databaseBytes,
+		DatabaseRows:            databaseRows,
+		DBWatermarkDropped:      s.dbWatermarkDropped.Load(),
+		DBQuotaDropped:          s.dbQuotaDropped.Load(),
+		DBCapacityEvicted:       s.dbCapacityEvicted.Load(),
 		Archived:                s.archived.Load(),
 		ArchiveErrors:           s.archiveErrors.Load(),
 		ArchiveSkippedWatermark: s.archiveSkippedWatermark.Load(),
 		ArchiveSkippedBackoff:   s.archiveSkippedBackoff.Load(),
 		RetentionDeleted:        s.retentionDeleted.Load(),
 	}
+	if s.syslogManager != nil {
+		status := s.syslogManager.Status()
+		stats.Syslog = &status
+	}
+	return stats
 }
 
 // Serve reads event datagrams until ctx is canceled or Close is called. It
@@ -320,6 +472,37 @@ func (s *Server) Serve(ctx context.Context) error {
 			defer s.workers.Done()
 			s.maintenanceWorker()
 		}()
+		if s.forwardConn != nil {
+			s.workers.Add(1)
+			go func() {
+				defer s.workers.Done()
+				if err := s.forwardIngressLoop(s.auxCtx); err != nil {
+					s.opts.ForwardLogger.Error(
+						"internal log ingress stopped",
+						"error", syslogfwd.SanitizeText(err.Error(), 256),
+					)
+				}
+			}()
+		}
+		if s.controlListener != nil {
+			s.workers.Add(1)
+			go func() {
+				defer s.workers.Done()
+				if err := s.syslogAdminLoop(s.auxCtx); err != nil {
+					s.opts.ForwardLogger.Error(
+						"syslog control socket stopped",
+						"error", syslogfwd.SanitizeText(err.Error(), 256),
+					)
+				}
+			}()
+		}
+		if s.nginxTailer != nil {
+			s.workers.Add(1)
+			go func() {
+				defer s.workers.Done()
+				s.nginxTailer.run(s.auxCtx)
+			}()
+		}
 	})
 	if !started {
 		return errors.New("logd server is already serving")
@@ -381,6 +564,7 @@ func (s *Server) readLoop(ctx context.Context) error {
 		}
 
 		s.accepted.Add(1)
+		s.forwardWAFEvent(event)
 		if s.queue.push(event) {
 			s.queueFullDropped.Add(1)
 		}
@@ -402,17 +586,59 @@ func (s *Server) processEvent(event Event) {
 	defer cancel()
 
 	if s.store != nil {
-		inserted, err := s.store.insert(ctx, event)
-		if err != nil {
-			s.dbErrors.Add(1)
-			s.logSinkError(&s.lastDBLog, "persist event", err)
-		} else if !inserted {
-			// The event ID is already present; do not append a second
-			// archive line for a replay.
-			s.duplicates.Add(1)
-			return
+		if !s.databaseDiskAllowed() {
+			s.dbWatermarkDropped.Add(1)
+			s.throttledWarn(
+				&s.lastDBLog,
+				sinkErrorLogInterval,
+				"event database write skipped at disk watermark",
+				"event_database", s.opts.EventDBPath,
+				"disk_watermark_percent", s.opts.DiskWatermarkPercent,
+			)
 		} else {
-			s.persisted.Add(1)
+			payload, marshalErr := json.Marshal(event)
+			if marshalErr != nil {
+				s.dbErrors.Add(1)
+				s.logSinkError(&s.lastDBLog, "marshal event", marshalErr)
+			} else {
+				incomingBytes := int64(len(payload)) + 512
+				evicted, allowed, quotaErr := s.store.enforceQuota(
+					ctx,
+					s.opts.MaxEventRows,
+					s.opts.MaxDatabaseBytes,
+					incomingBytes,
+				)
+				if evicted > 0 {
+					s.dbCapacityEvicted.Add(uint64(evicted))
+				}
+				switch {
+				case quotaErr != nil:
+					s.dbErrors.Add(1)
+					s.logSinkError(&s.lastDBLog, "enforce event database quota", quotaErr)
+				case !allowed:
+					s.dbQuotaDropped.Add(1)
+					s.throttledWarn(
+						&s.lastDBLog,
+						sinkErrorLogInterval,
+						"event database quota exceeded; event persisted to archive only",
+						"max_database_bytes", s.opts.MaxDatabaseBytes,
+						"max_event_rows", s.opts.MaxEventRows,
+					)
+				default:
+					inserted, err := s.store.insertEncoded(ctx, event, payload)
+					if err != nil {
+						s.dbErrors.Add(1)
+						s.logSinkError(&s.lastDBLog, "persist event", err)
+					} else if !inserted {
+						// The event ID is already present; do not append a
+						// second archive line for a replay.
+						s.duplicates.Add(1)
+						return
+					} else {
+						s.persisted.Add(1)
+					}
+				}
+			}
 		}
 	}
 
@@ -429,6 +655,25 @@ func (s *Server) processEvent(event Event) {
 		return
 	}
 	s.archived.Add(1)
+}
+
+func (s *Server) databaseDiskAllowed() bool {
+	if isMemoryDatabasePath(s.opts.EventDBPath) {
+		return true
+	}
+	now := s.opts.now()
+	if now.Sub(s.dbDiskCheckedAt) >= diskUsageCheckInterval {
+		s.dbDiskCheckedAt = now
+		usage, err := s.opts.diskUsage(filepath.Dir(s.opts.EventDBPath))
+		if err != nil {
+			// A stat failure must not stop SQLite persistence or crash logd.
+			s.dbDiskBlocked = false
+			s.logSinkError(&s.lastDBLog, "inspect event database disk", err)
+		} else {
+			s.dbDiskBlocked = diskWatermarkExceeded(usage, s.opts.DiskWatermarkPercent)
+		}
+	}
+	return !s.dbDiskBlocked
 }
 
 func (s *Server) archiveAllowed(ctx context.Context) bool {
@@ -463,32 +708,65 @@ func (s *Server) maintenanceWorker() {
 	s.runRetention()
 	ticker := time.NewTicker(retentionInterval)
 	defer ticker.Stop()
+	statsTicker := time.NewTicker(statsLogInterval)
+	defer statsTicker.Stop()
 	for {
 		select {
 		case <-s.done:
 			return
 		case <-ticker.C:
 			s.runRetention()
+		case <-s.retentionWake:
+			s.runRetention()
+		case <-statsTicker.C:
+			s.logger.Info("logd stats", "stats", s.Stats())
 		}
 	}
 }
 
 func (s *Server) runRetention() {
 	now := s.opts.now()
+	retentionDays := int(s.retentionDays.Load())
+	archiveRetentionDays := int(s.archiveRetentionDays.Load())
 	ctx, cancel := context.WithTimeout(s.shutdownCtx, operationTimeout)
 	defer cancel()
 
-	if s.store != nil && s.opts.RetentionDays > 0 {
-		cutoff := now.AddDate(0, 0, -s.opts.RetentionDays)
-		removed, err := s.store.deleteOlderThan(ctx, cutoff)
+	if s.store != nil {
+		if retentionDays > 0 {
+			cutoff := now.AddDate(0, 0, -retentionDays)
+			removed, err := s.store.deleteOlderThan(ctx, cutoff)
+			if err != nil {
+				s.logSinkError(&s.lastDBLog, "prune event database", err)
+			} else {
+				s.retentionDeleted.Add(uint64(removed))
+			}
+		}
+		evicted, allowed, err := s.store.enforceQuota(
+			ctx,
+			s.opts.MaxEventRows,
+			s.opts.MaxDatabaseBytes,
+			0,
+		)
+		if evicted > 0 {
+			s.dbCapacityEvicted.Add(uint64(evicted))
+		}
 		if err != nil {
-			s.logSinkError(&s.lastDBLog, "prune event database", err)
-		} else {
-			s.retentionDeleted.Add(uint64(removed))
+			s.logSinkError(&s.lastDBLog, "enforce event database quota", err)
+		} else if !allowed {
+			s.throttledWarn(
+				&s.lastDBLog,
+				sinkErrorLogInterval,
+				"event database remains above configured quota",
+				"max_database_bytes", s.opts.MaxDatabaseBytes,
+				"max_event_rows", s.opts.MaxEventRows,
+			)
+		}
+		if err := s.store.refreshDiskStats(); err != nil {
+			s.logSinkError(&s.lastDBLog, "inspect event database files", err)
 		}
 	}
-	if s.archive != nil && s.opts.ArchiveRetentionDays > 0 {
-		cutoff := now.AddDate(0, 0, -s.opts.ArchiveRetentionDays)
+	if s.archive != nil && archiveRetentionDays > 0 {
+		cutoff := now.AddDate(0, 0, -archiveRetentionDays)
 		removed, err := s.archive.pruneBefore(cutoff)
 		if err != nil {
 			s.logSinkError(&s.lastArchiveLog, "prune archive", err)
@@ -506,6 +784,9 @@ func (s *Server) Close() error {
 		s.closed.Store(true)
 		var errs []error
 
+		if s.auxCancel != nil {
+			s.auxCancel()
+		}
 		if s.conn != nil {
 			if err := s.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 				errs = append(errs, fmt.Errorf("close logd socket: %w", err))
@@ -513,6 +794,26 @@ func (s *Server) Close() error {
 		}
 		if err := os.Remove(s.opts.SocketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("remove logd socket: %w", err))
+		}
+		if s.forwardConn != nil {
+			if err := s.forwardConn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				errs = append(errs, fmt.Errorf("close log forward socket: %w", err))
+			}
+			if s.opts.ForwardSocket != "" {
+				if err := os.Remove(s.opts.ForwardSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
+					errs = append(errs, fmt.Errorf("remove log forward socket: %w", err))
+				}
+			}
+		}
+		if s.controlListener != nil {
+			if err := s.controlListener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				errs = append(errs, fmt.Errorf("close syslog control listener: %w", err))
+			}
+			if s.opts.ControlSocket != "" {
+				if err := os.Remove(s.opts.ControlSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
+					errs = append(errs, fmt.Errorf("remove syslog control socket: %w", err))
+				}
+			}
 		}
 		if s.queue != nil {
 			s.queue.close()
@@ -526,8 +827,14 @@ func (s *Server) Close() error {
 		}()
 		select {
 		case <-waitDone:
+			if s.syslogManager != nil {
+				s.syslogManager.Close(time.Second)
+			}
 		case <-time.After(shutdownGrace):
 			s.shutdownCancel()
+			if s.syslogManager != nil {
+				s.syslogManager.Close(0)
+			}
 			select {
 			case <-waitDone:
 			case <-time.After(operationTimeout):
@@ -536,6 +843,9 @@ func (s *Server) Close() error {
 		}
 		s.shutdownCancel()
 
+		if s.store != nil {
+			_ = s.store.refreshDiskStats()
+		}
 		if err := s.store.close(); err != nil {
 			errs = append(errs, fmt.Errorf("close event database: %w", err))
 		}

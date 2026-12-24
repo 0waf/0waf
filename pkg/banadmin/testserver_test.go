@@ -53,6 +53,11 @@ func startFakeModule(t *testing.T) *fakeModule {
 		_ = os.RemoveAll(dir)
 		t.Fatalf("listen unix: %v", err)
 	}
+	if err := os.Chmod(socketPath, 0o660); err != nil {
+		_ = ln.Close()
+		_ = os.RemoveAll(dir)
+		t.Fatalf("chmod unix socket: %v", err)
+	}
 	m := &fakeModule{
 		path:       socketPath,
 		ln:         ln,

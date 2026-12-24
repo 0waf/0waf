@@ -63,7 +63,9 @@ export interface ActiveBanEntry {
   family: number;
   daily_ban_count: number;
   tier_index: number;
-  ban_until: string;
+  ban_started_at: string | null;
+  ban_started_unix: number;
+  ban_until: string | null;
   ban_until_unix: number;
   remaining_seconds: number;
   active: boolean;

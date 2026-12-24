@@ -11,6 +11,7 @@ import (
 
 	"github.com/0waf/0waf/internal/certificate"
 	"github.com/0waf/0waf/internal/config"
+	"github.com/0waf/0waf/internal/rulefeed"
 	"github.com/0waf/0waf/internal/store"
 )
 
@@ -20,11 +21,12 @@ const (
 )
 
 type rotateMasterKeySummary struct {
-	Rotated           int    `json:"rotated"`
-	OldKeyFingerprint string `json:"old_key_fingerprint"`
-	NewKeyFingerprint string `json:"new_key_fingerprint"`
-	OldKeyVersion     string `json:"old_key_version"`
-	NewKeyVersion     string `json:"new_key_version"`
+	Rotated              int    `json:"rotated"`
+	RuleFeedTokenRotated bool   `json:"rule_feed_token_rotated"`
+	OldKeyFingerprint    string `json:"old_key_fingerprint"`
+	NewKeyFingerprint    string `json:"new_key_fingerprint"`
+	OldKeyVersion        string `json:"old_key_version"`
+	NewKeyVersion        string `json:"new_key_version"`
 }
 
 // runRotateMasterKey implements the offline operator command
@@ -33,8 +35,9 @@ type rotateMasterKeySummary struct {
 // key from control.certificates.master_key_file and the replacement key from
 // --new-master-key-file without modifying either file, decrypts and validates
 // every stored certificate private key against its stored certificate chain
-// using the current key, and re-encrypts every private key with the new key in
-// one SQLite transaction together with a safe append-only audit entry.
+// using the current key, re-encrypts every private key with the new key, and
+// re-encrypts the stored rule-feed subscription token (when present) in one
+// SQLite transaction together with a safe append-only audit entry.
 //
 // Expired and not-yet-valid certificates are accepted; only corrupt or
 // mismatched key/certificate material is rejected. On any failure the
@@ -186,13 +189,26 @@ func runRotateMasterKeyWithNow(
 	if err != nil {
 		return err
 	}
+	ruleFeedConfig, err := st.GetRuleFeedConfig(ctx)
+	if err != nil {
+		return fmt.Errorf("rotate-master-key: read rule feed token configuration: %w", err)
+	}
+	tokenRotation, tokenRotated, err := rulefeed.ReencryptStoredTokenForMasterKeyRotation(
+		oldKey,
+		newKey,
+		ruleFeedConfig,
+	)
+	if err != nil {
+		return fmt.Errorf("rotate-master-key: rule feed token: %w", err)
+	}
 
 	summary := rotateMasterKeySummary{
-		Rotated:           len(rotations),
-		OldKeyFingerprint: oldKey.Fingerprint(),
-		NewKeyFingerprint: newKey.Fingerprint(),
-		OldKeyVersion:     oldKey.Version(),
-		NewKeyVersion:     newKey.Version(),
+		Rotated:              len(rotations),
+		RuleFeedTokenRotated: tokenRotated,
+		OldKeyFingerprint:    oldKey.Fingerprint(),
+		NewKeyFingerprint:    newKey.Fingerprint(),
+		OldKeyVersion:        oldKey.Version(),
+		NewKeyVersion:        newKey.Version(),
 	}
 	auditDetail, err := json.Marshal(summary)
 	if err != nil {
@@ -200,9 +216,10 @@ func runRotateMasterKeyWithNow(
 	}
 
 	updatedAt := rotationTime.Format(time.RFC3339Nano)
-	if _, err := st.RotateCertificateMasterKeys(
+	if _, err := st.RotateMasterKeys(
 		ctx,
 		rotations,
+		tokenRotation,
 		updatedAt,
 		store.AuditEntry{
 			TS:           updatedAt,
