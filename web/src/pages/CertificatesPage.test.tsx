@@ -558,17 +558,49 @@ describe('CertificatesPage tabs and API import guide', () => {
 
     fireEvent.click(within(tabs).getByRole('tab', { name: '接口导入' }));
     expect(screen.getByRole('heading', { name: '接口导入说明' })).toBeInTheDocument();
+    const origin = window.location.origin;
     const createGuide = screen.getByRole('region', { name: '创建证书接口示例' });
-    expect(createGuide.textContent).toContain('POST /api/v1/certificates');
+    expect(createGuide.textContent).toContain(`POST ${origin}/api/v1/certificates`);
     expect(createGuide.textContent).toContain('"name": "example.com-2026"');
     expect(createGuide.textContent).toContain('X-API-Key');
     const updateGuide = screen.getByRole('region', { name: '更新证书接口示例' });
-    expect(updateGuide.textContent).toContain('PATCH /api/v1/certificates/{id}');
+    expect(updateGuide.textContent).toContain(`PATCH ${origin}/api/v1/certificates/<证书ID>`);
     expect(updateGuide.textContent).toContain('X-API-Key');
     expect(updateGuide.textContent).toContain('"privkey"');
+    const targetSelect = within(updateGuide).getByLabelText('目标证书') as HTMLSelectElement;
+    await waitFor(() => {
+      expect(within(targetSelect).getByRole('option', {
+        name: /example_com_2026（cert_01jexample）/,
+      })).toBeInTheDocument();
+    });
+    fireEvent.change(targetSelect, { target: { value: 'cert_01jexample' } });
+    expect(updateGuide.textContent).toContain(
+      `PATCH ${origin}/api/v1/certificates/cert_01jexample`,
+    );
+    expect(updateGuide.textContent).not.toContain('/api/v1/certificates/<证书ID>');
     expect(screen.getByRole('heading', { name: '外部 API Key' })).toBeInTheDocument();
 
     fireEvent.click(within(tabs).getByRole('tab', { name: '证书列表' }));
     expect(await screen.findByRole('region', { name: '证书列表表格' })).toBeInTheDocument();
+  });
+
+  it('keeps the PATCH ID placeholder and disables selection when no certificates exist', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/api/v1/certificates' && method === 'GET') return json([]);
+      throw new Error(`unexpected request ${method} ${url}`);
+    });
+
+    renderPage();
+    expect(await screen.findByText('尚未导入证书')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: '接口导入' }));
+    const updateGuide = screen.getByRole('region', { name: '更新证书接口示例' });
+    const targetSelect = within(updateGuide).getByLabelText('目标证书') as HTMLSelectElement;
+    expect(targetSelect).toBeDisabled();
+    expect(within(targetSelect).getByRole('option', { name: '暂无已导入证书' })).toBeInTheDocument();
+    expect(updateGuide.textContent).toContain(
+      `${window.location.origin}/api/v1/certificates/<证书ID>`,
+    );
   });
 });

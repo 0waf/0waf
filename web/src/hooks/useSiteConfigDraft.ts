@@ -121,6 +121,9 @@ export function useSiteConfigDraft(isNew: boolean, listeners: Listener[]) {
     || validation.hostError
     || validation.upstreamHostError
     || validation.certificateError
+    || validation.requestHeadersError
+    || Object.keys(validation.requestHeaderErrors).length > 0
+    || validation.clientMaxBodySizeError
     || Object.keys(validation.upstreamErrors).length > 0
     || Object.keys(validation.serverErrors).length > 0
   ));

@@ -536,16 +536,18 @@ func (a *API) handleEventBan(w http.ResponseWriter, r *http.Request) {
 }
 
 type activeBanEntry struct {
-	Scope         ban.Scope `json:"scope"`
-	SiteID        string    `json:"site_id,omitempty"`
-	IP            string    `json:"ip"`
-	Family        uint8     `json:"family"`
-	DailyBanCount uint32    `json:"daily_ban_count"`
-	TierIndex     uint32    `json:"tier_index"`
-	BanUntil      string    `json:"ban_until"`
-	BanUntilUnix  int64     `json:"ban_until_unix"`
-	RemainingSec  int64     `json:"remaining_seconds"`
-	Active        bool      `json:"active"`
+	Scope          ban.Scope `json:"scope"`
+	SiteID         string    `json:"site_id,omitempty"`
+	IP             string    `json:"ip"`
+	Family         uint8     `json:"family"`
+	DailyBanCount  uint32    `json:"daily_ban_count"`
+	TierIndex      uint32    `json:"tier_index"`
+	BanStartedAt   *string   `json:"ban_started_at"`
+	BanStartedUnix int64     `json:"ban_started_unix"`
+	BanUntil       *string   `json:"ban_until"`
+	BanUntilUnix   int64     `json:"ban_until_unix"`
+	RemainingSec   int64     `json:"remaining_seconds"`
+	Active         bool      `json:"active"`
 }
 
 type activeBanListResponse struct {
@@ -565,6 +567,22 @@ func parseBanUint32(value string, fallback uint32) (uint32, error) {
 		return 0, err
 	}
 	return uint32(parsed), nil
+}
+
+func unixSeconds(value uint64) int64 {
+	if value == 0 || value > uint64(1<<63-1) {
+		return 0
+	}
+	return int64(value)
+}
+
+func optionalUnixRFC3339(value uint64) *string {
+	seconds := unixSeconds(value)
+	if seconds == 0 {
+		return nil
+	}
+	formatted := time.Unix(seconds, 0).UTC().Format(time.RFC3339)
+	return &formatted
 }
 
 func (a *API) handleActiveBans(w http.ResponseWriter, r *http.Request) {
@@ -673,25 +691,28 @@ func (a *API) handleActiveBans(w http.ResponseWriter, r *http.Request) {
 			if siteID != "" && resolvedSite != siteID {
 				continue
 			}
-			active := entry.BanUntilSec > uint64(now.Unix())
+			banUntil := unixSeconds(entry.BanUntilSec)
+			active := banUntil > now.Unix()
 			if status == "active" && !active {
 				continue
 			}
 			remaining := int64(0)
-			if entry.BanUntilSec > uint64(now.Unix()) {
-				remaining = int64(entry.BanUntilSec) - now.Unix()
+			if active {
+				remaining = banUntil - now.Unix()
 			}
 			response.Auto = append(response.Auto, activeBanEntry{
-				Scope:         entry.Scope,
-				SiteID:        resolvedSite,
-				IP:            entry.IP,
-				Family:        entry.Family,
-				DailyBanCount: entry.DailyBanCount,
-				TierIndex:     entry.TierIndex,
-				BanUntil:      time.Unix(int64(entry.BanUntilSec), 0).UTC().Format(time.RFC3339),
-				BanUntilUnix:  int64(entry.BanUntilSec),
-				RemainingSec:  remaining,
-				Active:        active,
+				Scope:          entry.Scope,
+				SiteID:         resolvedSite,
+				IP:             entry.IP,
+				Family:         entry.Family,
+				DailyBanCount:  entry.DailyBanCount,
+				TierIndex:      entry.TierIndex,
+				BanStartedAt:   optionalUnixRFC3339(entry.LastTriggerSec),
+				BanStartedUnix: unixSeconds(entry.LastTriggerSec),
+				BanUntil:       optionalUnixRFC3339(entry.BanUntilSec),
+				BanUntilUnix:   banUntil,
+				RemainingSec:   remaining,
+				Active:         active,
 			})
 		}
 		response.NextCursor = page.Next

@@ -19,7 +19,7 @@ const (
 	// MaxEventStatsWindow bounds one stats query to 31 days.
 	MaxEventStatsWindow = 31 * 24 * time.Hour
 
-	// MaxEventStatsTopN bounds by_stage, by_family, and top_rules entries.
+	// MaxEventStatsTopN bounds by_stage, by_family, top_rules and by_site entries.
 	MaxEventStatsTopN = 10
 )
 
@@ -39,6 +39,17 @@ type EventCount struct {
 	Count int64
 }
 
+// EventSiteCount is one deterministic per-site aggregate ordered by total
+// descending, then site_id ascending.
+type EventSiteCount struct {
+	SiteID     string
+	Total      int64
+	Blocked    int64
+	Observed   int64
+	Allowed    int64
+	WouldBlock int64
+}
+
 // EventStatsBucket is one UTC-aligned time bucket of stored event counts.
 type EventStatsBucket struct {
 	Start      time.Time
@@ -47,6 +58,19 @@ type EventStatsBucket struct {
 	Observed   int64
 	Allowed    int64
 	WouldBlock int64
+}
+
+// EventStatsPrevious is the summary of the equal-length window immediately
+// before an EventStats query. Its counts use the same definitions as the
+// current window totals.
+type EventStatsPrevious struct {
+	From        time.Time
+	To          time.Time
+	TotalEvents int64
+	Blocked     int64
+	Observed    int64
+	Allowed     int64
+	WouldBlock  int64
 }
 
 // EventStats is the bounded aggregate returned for stored WAF events.
@@ -60,6 +84,8 @@ type EventStats struct {
 	Observed    int64
 	Allowed     int64
 	WouldBlock  int64
+	Previous    EventStatsPrevious
+	BySite      []EventSiteCount
 	ByStage     []EventCount
 	ByFamily    []EventCount
 	TopRules    []EventCount
@@ -154,15 +180,11 @@ func (r *EventReader) queryEventStats(
 	ctx context.Context,
 	query EventStatsQuery,
 ) (EventStats, error) {
-	where := "ts_unix_ms >= ? AND ts_unix_ms < ?"
-	args := []any{query.From.UnixMilli(), query.To.UnixMilli()}
-	if query.SiteID != "" {
-		where += " AND site_id = ?"
-		args = append(args, query.SiteID)
-	}
+	where, args := eventStatsWhere(query.From, query.To, query.SiteID)
 
 	stats := EventStats{
 		Query:    query,
+		BySite:   make([]EventSiteCount, 0, MaxEventStatsTopN),
 		ByStage:  make([]EventCount, 0, MaxEventStatsTopN),
 		ByFamily: make([]EventCount, 0, MaxEventStatsTopN),
 		TopRules: make([]EventCount, 0, MaxEventStatsTopN),
@@ -183,6 +205,34 @@ func (r *EventReader) queryEventStats(
 	); err != nil {
 		return EventStats{}, fmt.Errorf("query event stats totals: %w", err)
 	}
+
+	previousTo := query.From
+	previousFrom := previousTo.Add(-query.To.Sub(query.From))
+	stats.Previous = EventStatsPrevious{
+		From: previousFrom.UTC(),
+		To:   previousTo.UTC(),
+	}
+	previousWhere, previousArgs := eventStatsWhere(previousFrom, previousTo, query.SiteID)
+	if err := r.db.QueryRowContext(
+		ctx,
+		`SELECT COUNT(*), `+eventStatAggregateColumns+`
+		FROM events WHERE `+previousWhere,
+		previousArgs...,
+	).Scan(
+		&stats.Previous.TotalEvents,
+		&stats.Previous.Blocked,
+		&stats.Previous.Observed,
+		&stats.Previous.Allowed,
+		&stats.Previous.WouldBlock,
+	); err != nil {
+		return EventStats{}, fmt.Errorf("query previous event stats totals: %w", err)
+	}
+
+	bySite, err := r.queryEventStatsBySite(ctx, where, args)
+	if err != nil {
+		return EventStats{}, err
+	}
+	stats.BySite = bySite
 
 	for _, topN := range []struct {
 		label  string
@@ -223,6 +273,54 @@ func (r *EventReader) queryEventStats(
 	}
 	stats.Buckets = buckets
 	return stats, nil
+}
+
+func eventStatsWhere(from, to time.Time, siteID string) (string, []any) {
+	where := "ts_unix_ms >= ? AND ts_unix_ms < ?"
+	args := []any{from.UTC().UnixMilli(), to.UTC().UnixMilli()}
+	if siteID != "" {
+		where += " AND site_id = ?"
+		args = append(args, siteID)
+	}
+	return where, args
+}
+
+func (r *EventReader) queryEventStatsBySite(
+	ctx context.Context,
+	where string,
+	args []any,
+) ([]EventSiteCount, error) {
+	query := `SELECT site_id, COUNT(*), ` + eventStatAggregateColumns + `
+		FROM events WHERE ` + where + `
+		GROUP BY site_id
+		ORDER BY COUNT(*) DESC, site_id ASC
+		LIMIT ?`
+	queryArgs := append(append([]any(nil), args...), MaxEventStatsTopN)
+	rows, err := r.db.QueryContext(ctx, query, queryArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("query event stats by site: %w", err)
+	}
+	defer rows.Close()
+
+	counts := make([]EventSiteCount, 0, MaxEventStatsTopN)
+	for rows.Next() {
+		var count EventSiteCount
+		if err := rows.Scan(
+			&count.SiteID,
+			&count.Total,
+			&count.Blocked,
+			&count.Observed,
+			&count.Allowed,
+			&count.WouldBlock,
+		); err != nil {
+			return nil, fmt.Errorf("scan event stats by site: %w", err)
+		}
+		counts = append(counts, count)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate event stats by site: %w", err)
+	}
+	return counts, nil
 }
 
 func (r *EventReader) queryEventKeyCounts(

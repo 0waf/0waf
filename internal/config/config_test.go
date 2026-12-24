@@ -6,16 +6,11 @@ import (
 
 	"github.com/0waf/0waf/internal/auth"
 	"github.com/0waf/0waf/internal/domain"
-	"github.com/0waf/0waf/internal/logd"
 )
 
 func TestSharedLogdLimits(t *testing.T) {
 	t.Parallel()
 
-	if logd.MaxRequestSampleBytes != domain.MaxLogdRequestSampleBytes {
-		t.Fatalf("logd sample ceiling %d, domain ceiling %d",
-			logd.MaxRequestSampleBytes, domain.MaxLogdRequestSampleBytes)
-	}
 	cfg := Default()
 	cfg.Logd.QueueCapacity = domain.MaxLogdQueueCapacity
 	cfg.Logd.MaxRequestSampleBytes = domain.MaxLogdRequestSampleBytes
@@ -314,6 +309,18 @@ func TestValidateRejectsInvalidLogdSettings(t *testing.T) {
 			},
 		},
 		{
+			name: "oversized retention",
+			mutate: func(cfg *Config) {
+				cfg.Logd.RetentionDays = domain.MaxLogdRetentionDays + 1
+			},
+		},
+		{
+			name: "oversized archive retention",
+			mutate: func(cfg *Config) {
+				cfg.Logd.ArchiveRetentionDays = domain.MaxLogdRetentionDays + 1
+			},
+		},
+		{
 			name: "watermark too low",
 			mutate: func(cfg *Config) {
 				cfg.Logd.DiskWatermarkPercent = 0
@@ -503,6 +510,35 @@ func TestSecureControlExposureDefaults(t *testing.T) {
 	cfg.Control.TrustedProxies = []string{"10.0.0.1/8"}
 	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "control.trusted_proxies") {
 		t.Fatalf("non-canonical trusted proxy CIDR error = %v", err)
+	}
+}
+
+func TestControlAllowInsecureRemote(t *testing.T) {
+	t.Setenv(AdminPasswordEnv, "")
+
+	// The escape hatch is off by default and the secure baseline is unchanged.
+	cfg := Default()
+	if cfg.Control.AllowInsecure {
+		t.Fatal("control.allow_insecure must default to false")
+	}
+	cfg.Control.Listen = "0.0.0.0:8443"
+	cfg.Control.Auth.Enabled = true
+	cfg.Control.Auth.PasswordHash = fastPasswordHash(t, "exposed-admin-password")
+	cfg.Control.Auth.CookieSecure = false
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "cookie_secure") {
+		t.Fatalf("allow_insecure=false must still reject non-loopback plaintext: %v", err)
+	}
+
+	// Opting in waives cookie_secure and trusted_proxies for non-loopback listen.
+	cfg.Control.AllowInsecure = true
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("allow_insecure=true should accept non-loopback plaintext: %v", err)
+	}
+
+	// Authentication is never waived by the transport escape hatch.
+	cfg.Control.Auth.Enabled = false
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "auth.enabled") {
+		t.Fatalf("allow_insecure must not waive authentication: %v", err)
 	}
 }
 

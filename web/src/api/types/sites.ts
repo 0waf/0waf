@@ -28,6 +28,11 @@ export interface SiteUpstream {
   enabled: boolean;
 }
 
+export interface SiteRequestHeader {
+  name: string;
+  value: string;
+}
+
 export type UpstreamAlgorithm = 'round_robin' | 'least_conn' | 'ip_hash' | 'hash';
 export type UpstreamProtocol = 'http' | 'https';
 
@@ -54,6 +59,8 @@ export interface SiteWriteInput {
   upstream_host?: string;
   certificate_id?: string;
   custom_config?: string;
+  request_headers?: SiteRequestHeader[];
+  client_max_body_size?: number;
   block_page?: BlockPageOverride;
   upstream: SiteUpstreamPool;
   policy: PolicyDocument;
@@ -70,6 +77,8 @@ export interface SiteDetail extends Site {
   upstream_host?: string;
   certificate_id?: string;
   custom_config?: string;
+  request_headers?: SiteRequestHeader[];
+  client_max_body_size?: number;
   block_page?: BlockPageOverride;
   upstream: SiteUpstreamPool;
   policy: PolicyDocument;
@@ -104,6 +113,8 @@ export interface SiteRevisionDetail {
   upstream_host?: string;
   certificate_id?: string;
   custom_config?: string;
+  request_headers?: SiteRequestHeader[];
+  client_max_body_size?: number;
   block_page?: BlockPageOverride;
   upstream: SiteUpstreamPool;
   policy: PolicyDocument;

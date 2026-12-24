@@ -104,6 +104,17 @@ var apiRoutes = []routeSpec{
 		audit:   true,
 	},
 	{
+		pattern: "/api/v1/syslog",
+		methods: []string{http.MethodGet, http.MethodPut, http.MethodDelete},
+		handler: (*API).handleSyslog,
+		audit:   true,
+	},
+	{
+		pattern: "/api/v1/syslog/test",
+		methods: []string{http.MethodPost},
+		handler: (*API).handleSyslogTest,
+	},
+	{
 		pattern: "/api/v1/rule-policy",
 		methods: []string{http.MethodGet},
 		handler: (*API).handleRulePolicy,
@@ -161,6 +172,27 @@ var apiRoutes = []routeSpec{
 		pattern: "/api/v1/events/stats",
 		methods: []string{http.MethodGet},
 		handler: (*API).handleEventsStats,
+	},
+	{
+		pattern: "/api/v1/traffic/stats",
+		methods: []string{http.MethodGet},
+		handler: (*API).handleTrafficStats,
+	},
+	{
+		pattern: "/api/v1/events/archives",
+		methods: []string{http.MethodGet},
+		handler: (*API).handleEventArchives,
+	},
+	{
+		pattern: "/api/v1/events/archives/{site_id}/{filename}",
+		methods: []string{http.MethodGet},
+		handler: (*API).handleEventArchiveDownload,
+	},
+	{
+		pattern: "/api/v1/events/retention",
+		methods: []string{http.MethodGet, http.MethodPut, http.MethodDelete},
+		handler: (*API).handleEventRetention,
+		audit:   true,
 	},
 	{
 		pattern: "/api/v1/events/{id}",

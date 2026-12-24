@@ -60,6 +60,9 @@ jobs:
       - name: Validate libwaf lock and pinned Dockerfile defaults
         run: python3 scripts/check-libwaf-lock.py
 
+      - name: Validate Docker Hub metadata
+        run: python3 scripts/sync-dockerhub.py --dry-run
+
       - name: Public boundary and link checks
         run: bash scripts/check-public-boundary.sh
 

@@ -18,6 +18,7 @@ import { RulePolicyPage } from './pages/RulePolicyPage';
 import { SiteConfigPage } from './pages/SiteConfigPage';
 import { SitesPage } from './pages/SitesPage';
 import { SystemPage } from './pages/SystemPage';
+import { SyslogPage } from './pages/SyslogPage';
 
 function AppLayout() {
   return (
@@ -45,6 +46,7 @@ export function AppRoutes() {
         <Route path="/bans" element={<BansPage />} />
         <Route path="/certificates" element={<CertificatesPage />} />
         <Route path="/audit" element={<AuditPage />} />
+        <Route path="/syslog" element={<SyslogPage />} />
         <Route path="/system" element={<SystemPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

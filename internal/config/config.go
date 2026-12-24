@@ -36,6 +36,18 @@ const (
 // logs or persists the plaintext.
 const AdminPasswordEnv = "WAFD_ADMIN_PASSWORD"
 
+// ControlAllowInsecureEnv is the opt-in escape hatch for running the control
+// plane on a non-loopback address over plain HTTP. It maps to
+// control.allow_insecure and defaults to false; it never disables
+// authentication, only the transport-security requirements.
+const ControlAllowInsecureEnv = "WAF_CONTROL_ALLOW_INSECURE"
+
+// DefaultRuleFeedURL is the built-in feed URL used when neither
+// WAF_RULE_FEED_URL nor control.rule_feed.url supplies one. It is a plain
+// public endpoint that serves free rules without a subscription token;
+// signature verification still fails closed without a configured public key.
+const DefaultRuleFeedURL = "https://0waf.seclover.com/api/v1/feed/latest"
+
 // Rule feed environment variables. Values override the matching
 // control.rule_feed YAML/JSON fields at control startup; WAF_RULE_FEED_TOKEN
 // is encrypted into SQLite once when no stored token exists.
@@ -56,6 +68,7 @@ type Config struct {
 	Deployer DeployerConfig `yaml:"deployer" json:"deployer"`
 	Logd     LogdConfig     `yaml:"logd" json:"logd"`
 	Nginx    NginxConfig    `yaml:"nginx" json:"nginx"`
+	Syslog   SyslogConfig   `yaml:"syslog" json:"syslog"`
 }
 
 // ControlConfig configures the HTTP control plane.
@@ -68,6 +81,12 @@ type ControlConfig struct {
 	// used for the real client IP (login lockout and audit) and for TLS
 	// detection.
 	TrustedProxies []string `yaml:"trusted_proxies" json:"trusted_proxies"`
+	// AllowInsecure relaxes the transport-security requirements for a
+	// non-loopback control.listen: it permits cookie_secure=false and an empty
+	// trusted_proxies list, and disables the runtime plaintext (HTTP 426)
+	// rejection. It is OFF by default and is intended only for plain HTTP
+	// access on a trusted network. Authentication is always still required.
+	AllowInsecure bool `yaml:"allow_insecure" json:"allow_insecure"`
 	// WAFEval is the C waf-eval binary used for custom-rule validation/testing.
 	WAFEval      string            `yaml:"waf_eval" json:"waf_eval"`
 	Auth         AuthConfig        `yaml:"auth" json:"auth"`
@@ -229,6 +248,8 @@ func (n NginxConfig) Validate() error {
 // defaults, so existing configurations that only set socket keep working.
 type LogdConfig struct {
 	Socket                string `yaml:"socket" json:"socket"`
+	ForwardSocket         string `yaml:"forward_socket" json:"forward_socket"`
+	ControlSocket         string `yaml:"control_socket" json:"control_socket"`
 	EventDatabase         string `yaml:"event_database" json:"event_database"`
 	ArchiveDir            string `yaml:"archive_dir" json:"archive_dir"`
 	QueueCapacity         int    `yaml:"queue_capacity" json:"queue_capacity"`
@@ -239,6 +260,34 @@ type LogdConfig struct {
 	DiskWatermarkPercent  int    `yaml:"disk_watermark_percent" json:"disk_watermark_percent"`
 	MaxDatabaseBytes      int64  `yaml:"max_database_bytes" json:"max_database_bytes"`
 	MaxEventRows          int64  `yaml:"max_event_rows" json:"max_event_rows"`
+}
+
+// EventRetentionConfig is the runtime attack-log retention setting managed by
+// the control plane and applied to logd.
+type EventRetentionConfig struct {
+	RetentionDays        int `json:"retention_days" yaml:"retention_days"`
+	ArchiveRetentionDays int `json:"archive_retention_days" yaml:"archive_retention_days"`
+}
+
+// Validate checks the retention bounds shared by config, API, and logd.
+func (c EventRetentionConfig) Validate() error {
+	if c.RetentionDays < domain.MinLogdRetentionDays ||
+		c.RetentionDays > domain.MaxLogdRetentionDays {
+		return fmt.Errorf(
+			"retention_days must be between %d and %d",
+			domain.MinLogdRetentionDays,
+			domain.MaxLogdRetentionDays,
+		)
+	}
+	if c.ArchiveRetentionDays < domain.MinLogdRetentionDays ||
+		c.ArchiveRetentionDays > domain.MaxLogdRetentionDays {
+		return fmt.Errorf(
+			"archive_retention_days must be between %d and %d",
+			domain.MinLogdRetentionDays,
+			domain.MaxLogdRetentionDays,
+		)
+	}
+	return nil
 }
 
 const (
@@ -310,6 +359,7 @@ func Default() Config {
 			GeoIPDB:      defaultGeoIPDB,
 			StatusListen: nginxconf.DefaultStatusListen,
 		},
+		Syslog: DefaultSyslogConfig(),
 	}
 }
 
@@ -375,6 +425,9 @@ func (c Config) Validate() error {
 	if err := c.Nginx.Validate(); err != nil {
 		return err
 	}
+	if err := c.Syslog.Validate(); err != nil {
+		return err
+	}
 	return c.Logd.validate()
 }
 
@@ -410,18 +463,31 @@ func (c ControlConfig) validate() error {
 				"control.listen may bind a non-loopback address only when control.auth.enabled is true",
 			)
 		}
-		if !c.Auth.CookieSecure {
-			return errors.New(
-				"control.listen may bind a non-loopback address only when control.auth.cookie_secure is true",
-			)
-		}
-		if len(c.TrustedProxies) == 0 {
-			return errors.New(
-				"control.listen may bind a non-loopback address only behind an HTTPS reverse proxy listed in control.trusted_proxies",
-			)
+		// AllowInsecure is an explicit, off-by-default escape hatch for plain
+		// HTTP access on a trusted network. It waives only the transport
+		// requirements; authentication above is still mandatory.
+		if !c.AllowInsecure {
+			if !c.Auth.CookieSecure {
+				return errors.New(
+					"control.listen may bind a non-loopback address only when control.auth.cookie_secure is true",
+				)
+			}
+			if len(c.TrustedProxies) == 0 {
+				return errors.New(
+					"control.listen may bind a non-loopback address only behind an HTTPS reverse proxy listed in control.trusted_proxies",
+				)
+			}
 		}
 	}
 	return c.RuleFeed.Validate()
+}
+
+// RequiresSecureTransport reports whether the control plane must reject
+// plaintext requests from non-loopback peers. It is the single source of truth
+// for both config validation and runtime request handling: loopback listeners
+// and an explicit AllowInsecure opt-in disable the requirement.
+func (c ControlConfig) RequiresSecureTransport() bool {
+	return !c.AllowInsecure && !ControlListenIsLoopback(c.Listen)
 }
 
 // validateControlListen validates host:port syntax and reports whether the
@@ -519,6 +585,19 @@ func (c LogdConfig) validate() error {
 	if c.Socket == "" {
 		return errors.New("logd.socket must not be empty")
 	}
+	if err := validateOptionalUnixSocketPath("logd.socket", c.Socket); err != nil {
+		return err
+	}
+	if c.ForwardSocket != "" {
+		if err := validateOptionalUnixSocketPath("logd.forward_socket", c.ForwardSocket); err != nil {
+			return err
+		}
+	}
+	if c.ControlSocket != "" {
+		if err := validateOptionalUnixSocketPath("logd.control_socket", c.ControlSocket); err != nil {
+			return err
+		}
+	}
 	if c.EventDatabase == "" {
 		return errors.New("logd.event_database must not be empty")
 	}
@@ -541,11 +620,21 @@ func (c LogdConfig) validate() error {
 			domain.MaxLogdRequestSampleBytes,
 		)
 	}
-	if c.RetentionDays < domain.MinLogdRetentionDays {
-		return errors.New("logd.retention_days must not be negative")
+	if c.RetentionDays < domain.MinLogdRetentionDays ||
+		c.RetentionDays > domain.MaxLogdRetentionDays {
+		return fmt.Errorf(
+			"logd.retention_days must be between %d and %d",
+			domain.MinLogdRetentionDays,
+			domain.MaxLogdRetentionDays,
+		)
 	}
-	if c.ArchiveRetentionDays < domain.MinLogdRetentionDays {
-		return errors.New("logd.archive_retention_days must not be negative")
+	if c.ArchiveRetentionDays < domain.MinLogdRetentionDays ||
+		c.ArchiveRetentionDays > domain.MaxLogdRetentionDays {
+		return fmt.Errorf(
+			"logd.archive_retention_days must be between %d and %d",
+			domain.MinLogdRetentionDays,
+			domain.MaxLogdRetentionDays,
+		)
 	}
 	if c.DiskWatermarkPercent < domain.MinLogdDiskWatermarkPercent ||
 		c.DiskWatermarkPercent > domain.MaxLogdDiskWatermarkPercent {
@@ -570,6 +659,24 @@ func (c LogdConfig) validate() error {
 			domain.MinLogdMaxEventRows,
 			domain.MaxLogdMaxEventRows,
 		)
+	}
+	return nil
+}
+
+func validateOptionalUnixSocketPath(field, value string) error {
+	if err := validateOptionalAbsoluteCleanPath(field, value); err != nil {
+		return err
+	}
+	if len(value) > 107 {
+		return fmt.Errorf("%s must not exceed 107 bytes", field)
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < 0x21 || value[i] > 0x7e {
+			return fmt.Errorf("%s contains whitespace, control, or non-ASCII bytes", field)
+		}
+	}
+	if strings.ContainsAny(value, "\"'\\;{}#$") {
+		return fmt.Errorf("%s contains unsupported characters", field)
 	}
 	return nil
 }

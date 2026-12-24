@@ -11,6 +11,7 @@ import (
 
 	"github.com/0waf/0waf/internal/config"
 	"github.com/0waf/0waf/internal/deployer"
+	"github.com/0waf/0waf/internal/syslogfwd"
 )
 
 const maxDeployerTimeout = 5 * time.Minute
@@ -45,7 +46,9 @@ func runDeployer(args []string, stderr io.Writer) error {
 	}
 	opts = resolveDeployerCLIConfig(cfg, opts)
 
-	logger := newLogger(stderr)
+	localLogs := syslogfwd.NewLocalClient(cfg.Logd.ForwardSocket)
+	defer localLogs.Close()
+	logger := newDaemonLogger(stderr, syslogfwd.SourceDeployer, localLogs)
 	root := opts.nginxRoot
 	if root == "" {
 		root = filepath.Join(opts.installRoot, "nginx")

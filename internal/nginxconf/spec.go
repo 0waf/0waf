@@ -116,18 +116,19 @@ type Listener struct {
 // when empty, CertificatePath is used for both ssl_certificate and
 // ssl_certificate_key (combined PEM).
 type Site struct {
-	ID                 string          `json:"id"`
-	Host               string          `json:"host"`
-	UpstreamHost       string          `json:"upstream_host,omitempty"`
-	CustomConfig       string          `json:"custom_config,omitempty"`
-	BlockPage          *BlockPagePaths `json:"block_page,omitempty"`
-	ListenerIDs        []string        `json:"listener_ids"`
-	CertificatePath    string          `json:"certificate_path,omitempty"`
-	CertificateKeyPath string          `json:"certificate_key_path,omitempty"`
-	Upstream           UpstreamPool    `json:"upstream"`
-	Mode               string          `json:"mode,omitempty"`
-	Body               BodyPolicy      `json:"body"`
-	PolicyRevision     int             `json:"policy_revision,omitempty"`
+	ID                 string                  `json:"id"`
+	Host               string                  `json:"host"`
+	UpstreamHost       string                  `json:"upstream_host,omitempty"`
+	CustomConfig       string                  `json:"custom_config,omitempty"`
+	RequestHeaders     *[]domain.RequestHeader `json:"request_headers,omitempty"`
+	BlockPage          *BlockPagePaths         `json:"block_page,omitempty"`
+	ListenerIDs        []string                `json:"listener_ids"`
+	CertificatePath    string                  `json:"certificate_path,omitempty"`
+	CertificateKeyPath string                  `json:"certificate_key_path,omitempty"`
+	Upstream           UpstreamPool            `json:"upstream"`
+	Mode               string                  `json:"mode,omitempty"`
+	Body               BodyPolicy              `json:"body"`
+	PolicyRevision     int                     `json:"policy_revision,omitempty"`
 }
 
 // BlockPagePaths are the absolute content-addressed HTML page paths rendered
@@ -169,6 +170,9 @@ type BodyPolicy struct {
 	OverlapBytes     int    `json:"overlap_bytes,omitempty"`
 	StreamLimitBytes int    `json:"stream_limit_bytes,omitempty"`
 	StreamForward    bool   `json:"stream_forward,omitempty"`
+	// ClientMaxBodySizeBytes overrides client_max_body_size. Nil falls back to
+	// StreamLimitBytes for compatibility; 0 renders NGINX's unlimited value.
+	ClientMaxBodySizeBytes *int `json:"client_max_body_size_bytes,omitempty"`
 }
 
 // Diagnostics configures the dedicated loopback-only diagnostics server that

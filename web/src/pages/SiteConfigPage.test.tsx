@@ -949,4 +949,99 @@ describe('SiteConfigPage site configuration flow', () => {
       proxy_ssl_name: 'origin.example',
     });
   });
+
+  it('configures upstream request headers and client_max_body_size', async () => {
+    let postBody: Record<string, unknown> | null = null;
+    const created = makeSite({
+      id: 'site_options',
+      name: 'options.example',
+      host: 'options.example',
+      active_revision: 1,
+      request_headers: [
+        { name: 'X-Real-IP', value: '$remote_addr' },
+        { name: 'X-Forwarded-For', value: '$remote_addr' },
+        { name: 'X-Forwarded-Proto', value: '$scheme' },
+        { name: 'X-Custom', value: 'hello world' },
+      ],
+      client_max_body_size: 0,
+    });
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      const method = init?.method ?? 'GET';
+      if (url.pathname === '/api/v1/rules') return json(ruleCatalog([]));
+      if (url.pathname === '/api/v1/rule-policy') return json(rulePolicyResponse());
+      if (url.pathname === '/api/v1/listeners') return json([httpListener]);
+      if (url.pathname === '/api/v1/certificates') return json([]);
+      if (url.pathname === '/api/v1/sites' && method === 'POST') {
+        postBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return json(created, 201, { etag: `"${created.config_sha256}"` });
+      }
+      if (url.pathname === '/api/v1/sites/site_options' && method === 'GET') {
+        return json(created, 200, { etag: `"${created.config_sha256}"` });
+      }
+      if (url.pathname === '/api/v1/sites/site_options/revisions') {
+        return json({
+          site_id: 'site_options',
+          active_revision: 1,
+          revisions: [{
+            revision: 1,
+            sha256: created.config_sha256,
+            created_at: created.updated_at,
+          }],
+        });
+      }
+      throw new Error(`unexpected request ${method} ${url.pathname}`);
+    });
+
+    renderPage('/sites/new');
+    expect(await screen.findByRole('heading', { name: '新建防护站点' })).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText(/站点名称/), {
+      target: { value: 'options.example' },
+    });
+    fireEvent.change(screen.getByLabelText(/站点域名/), {
+      target: { value: 'options.example' },
+    });
+    fireEvent.change(screen.getByLabelText(/服务器 1 地址/), {
+      target: { value: '127.0.0.1:9000' },
+    });
+
+    expect(screen.getByLabelText('请求头 1 名称')).toHaveValue('X-Real-IP');
+    expect(screen.getByLabelText('请求头 1 值')).toHaveValue('$remote_addr');
+    expect(screen.getByLabelText('客户端请求体上限（字节，0 为不限制）'))
+      .toHaveValue(16777216);
+    fireEvent.change(screen.getByLabelText('客户端请求体上限（字节，0 为不限制）'), {
+      target: { value: '0' },
+    });
+
+    fireEvent.change(screen.getByLabelText('请求头 1 名称'), {
+      target: { value: 'Host' },
+    });
+    expect(await screen.findByText('该请求头为系统保留，不能覆盖。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '创建并生效' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('请求头 1 名称'), {
+      target: { value: 'X-Real-IP' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '添加请求头' }));
+    fireEvent.change(screen.getByLabelText('请求头 4 名称'), {
+      target: { value: 'X-Custom' },
+    });
+    fireEvent.change(screen.getByLabelText('请求头 4 值'), {
+      target: { value: 'hello world' },
+    });
+
+    const saveButton = screen.getByRole('button', { name: '创建并生效' });
+    await waitFor(() => expect(saveButton).toBeEnabled());
+    fireEvent.click(saveButton);
+    await waitFor(() => expect(postBody).not.toBeNull());
+    expect(postBody).toMatchObject({
+      request_headers: [
+        { name: 'X-Real-IP', value: '$remote_addr' },
+        { name: 'X-Forwarded-For', value: '$remote_addr' },
+        { name: 'X-Forwarded-Proto', value: '$scheme' },
+        { name: 'X-Custom', value: 'hello world' },
+      ],
+      client_max_body_size: 0,
+    });
+  });
 });

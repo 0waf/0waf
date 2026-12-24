@@ -4,10 +4,10 @@
 
 ## 1. 支持范围
 
-- 版本：`v0.1.1`；初始仅支持 `linux/amd64`；
+- 版本：`v0.1.10`；初始仅支持 `linux/amd64`；
 - 部署形态：Docker Compose 单容器 appliance，`network_mode: host`，不使用端口映射；
 - 前置条件：Docker Engine 与 Docker Compose v2（`docker compose version` 可用）；
-- 发布镜像：`docker.io/0waf/0waf:v0.1.1`；不使用 Docker Official Images；
+- 发布镜像：`docker.io/0waf/0waf:v0.1.10`；不使用 Docker Official Images；
 - 镜像组成：固定版本 `0waf/libwaf` 基础镜像（NGINX 1.30.9 + 静态链接的 `ngx_http_waf_module.so`，无 `libwaf.so`）+ 从固定版本 `0waf/libwaf-tools` 复制的 `waf-eval` + `wafd` + Web 控制台 + GeoIP 数据；
 - 不提供宿主机直装脚本、systemd unit 或主机预检脚本；不要将 `wafd`、NGINX 或 `/etc/waf` 直接安装到宿主机；
 - 不支持多节点、HA、远程 Agent、enroll、mTLS 或跨节点 CC/封禁同步；
@@ -15,8 +15,8 @@
 
 发布契约通过 `libwaf.lock.json` 固定 `0waf/libwaf` 与 `0waf/libwaf-tools` 的版本、digest 与 `contract.json` 哈希：
 
-- `0waf/libwaf@sha256:a55601c209c56356f1d78a5dd8258ac6d262b88180515556fba7d57e5d78c4be`
-- `0waf/libwaf-tools@sha256:5239a7e1ac1f41d120477cdd73b6d1f2cc44124c072e5a92fa284b1d3ea8fbd9`
+- `0waf/libwaf@sha256:dcc0d19fee0b2fda6fd34788c53682027faa8b90e5f70320fcedea4ee75b2e71`
+- `0waf/libwaf-tools@sha256:4f6a8e0fcfe0e3b860eb7fa6dae598285392c580e41fbedf62555bd58f5ccf25`
 
 `docker/Dockerfile` 默认使用上述 digest，可在本地通过 `--build-arg` 覆盖；`python3 scripts/check-libwaf-lock.py` 在 CI 中校验锁文件与 Dockerfile 默认值一致。
 
@@ -37,18 +37,18 @@ docker run -d \
   -e WAF_RULE_FEED_URL="${WAF_RULE_FEED_URL:-}" \
   -e WAF_RULE_FEED_TOKEN="${WAF_RULE_FEED_TOKEN:-}" \
   -e WAF_RULE_FEED_PUBLIC_KEY="${WAF_RULE_FEED_PUBLIC_KEY:-}" \
-  0waf/0waf:v0.1.1
+  0waf/0waf:v0.1.10
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
 
-仓库的 `compose.yaml` 默认引用本地镜像 `0waf:latest`，并已透传全部规则 feed 环境变量（默认空值，不写死 URL、token 或公钥）。使用已发布镜像时，添加一个 Compose 覆盖文件固定镜像版本：
+仓库的 `compose.yaml` 默认引用本地镜像 `0waf:latest`，并已透传全部规则 feed 环境变量（默认空值，不写死 token 或公钥）；`WAF_RULE_FEED_URL` 未设置时回退到内置默认地址 `https://0waf.seclover.com/api/v1/feed/latest`。使用已发布镜像时，添加一个 Compose 覆盖文件固定镜像版本：
 
 ```yaml
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.1
+    image: 0waf/0waf:v0.1.10
 ```
 
 ```bash
@@ -99,6 +99,8 @@ curl -fsS http://127.0.0.1:18080/__waf/status
 
 控制面默认仅监听 `127.0.0.1:8443`，`WAF_COOKIE_SECURE` 默认 `true`。需要远程访问时显式设置非回环 `WAF_CONTROL_LISTEN`，同时保持认证启用和 Secure Cookie，并通过 `WAF_CONTROL_TRUSTED_PROXIES` 列出实际终止 HTTPS 的反向代理 CIDR；否则 `wafd validate` 拒绝启动。控制面会拒绝非回环明文请求（HTTP 426），并仅在 HTTPS（直连 TLS 或受信代理 `X-Forwarded-Proto: https`）下发送 HSTS。
 
+若必须在受信任网络中通过明文 HTTP 访问控制台，可显式设置 `WAF_CONTROL_ALLOW_INSECURE=true`（**默认关闭**）并将 `WAF_COOKIE_SECURE` 设为 `false`。该开关仅放宽 `cookie_secure` 与 `trusted_proxies` 校验并关闭运行时 426 拦截；认证仍必须启用。开启后启动日志会打印显著 WARN，请仅限受信任网络使用。
+
 ## 3. 容器拓扑与启动行为
 
 ### 3.1 进程与账户
@@ -115,6 +117,8 @@ wafd logd (waf)
 本地 socket：
 
 - `/run/waf-events/events.sock`：`waf:waf-events 0660`，父目录 `waf:waf-events 2750`，NGINX worker 可写事件但不可替换 socket；
+- `/run/waf-log/forward.sock`：`waf:waf 0660`，父目录 `waf:waf 0750`，`control`/`deployer`/入口脚本投递审计与运维日志的内部 Unix datagram 入口；NGINX worker 不可访问；
+- `/run/waf-log/control.sock`：`waf:waf 0600`，父目录 `waf:waf 0750`，仅控制面与 root 诊断使用并对 `SO_PEERCRED` 校验 UID，用于查询状态、应用 syslog 配置与测试发送；
 - `/run/waf/deployer.sock`：`root:waf 0660`，父目录 `/run/waf` 为 `root:waf 0750`，仅 root 与 `waf` 可访问；
 - `/run/waf-ban/ban.sock`：`root:waf 0660`，父目录 `root:waf 0750`；由 NGINX master 绑定监听，worker 0 继承 fd 接收，封禁管理热更新使用。
 
@@ -126,9 +130,10 @@ wafd logd (waf)
 2. 根据环境变量与默认值生成 `/etc/waf/waf.yaml`（`root:waf 0440`），并执行 `wafd validate`；手工修改会在重启时被覆盖；
 3. 若 `/var/lib/waf/admin-password.phc` 不存在，则使用 `WAFD_ADMIN_PASSWORD` 或生成 32 字节随机密码，写入哈希文件与一次性明文文件 `/var/lib/waf/initial-admin-password`（均 `root:root 0600`）；首次成功登录后由控制面自动删除明文文件；
 4. 若 `/etc/waf/cert-master.key` 不存在，则生成 32 字节主密钥（`waf:waf 0400`）；
-5. 若 `/etc/waf/nginx/active.conf` 不存在，生成引导 Pack v2、包含回环诊断 server 的 `active.conf`，重新生成 `nginx.conf`（临时目录位于 `/run/waf-nginx`），并执行 `nginx -t`；持久卷中的旧版 `active.conf` 会迁移已知的旧 socket 路径；
-6. 启动 `logd`、NGINX、`deployer`、`control` 并等待就绪；
-7. 规则目录为空时正常启动并提示“未加载漏洞规则”；已配置 `WAF_RULE_FEED_URL` 且提供了可用公钥时，`wafd control` 自动尝试一次在线 feed（失败或未配置公钥时保持空规则并记录状态，不会跳过验签）。
+5. 校验配置后先启动 `logd` 并等待 `/run/waf-events/events.sock`、`/run/waf-log/forward.sock` 与 `/run/waf-log/control.sock` 就绪；`logd` 在启用外发前读取 `waf.yaml` 基线，并只读查询 `control.db` 中已保存的 UI syslog 覆盖；
+6. 若 `/etc/waf/nginx/active.conf` 不存在，生成引导 Pack v2、包含回环诊断 server 的 `active.conf`，重新生成 `nginx.conf`（临时目录位于 `/run/waf-nginx`），并执行 `nginx -t`；持久卷中的旧版 `active.conf` 会迁移已知的旧 socket 路径；
+7. 启动 NGINX、`deployer`、`control` 并等待就绪；`control` 启动后校准持久化 syslog 覆盖；
+8. 规则目录为空时正常启动并提示“未加载漏洞规则”；已配置 `WAF_RULE_FEED_URL` 且提供了可用公钥时，`wafd control` 自动尝试一次在线 feed（失败或未配置公钥时保持空规则并记录状态，不会跳过验签）。
 
 当前源码生成的 NGINX 包装配置包含 `client_body_buffer_size 1m`：每个活跃上传请求最多在内存中缓冲 1 MiB，超过后继续使用临时文件；并发 N 个大请求时应按约 N × 1 MiB 评估 worker 内存。该默认值自 `0waf/0waf:v0.1.1` 镜像起生效，`v0.1.0` 镜像不包含此改动。
 
@@ -138,7 +143,7 @@ wafd logd (waf)
 
 - `compose.yaml` 固定 `network_mode: host`，没有 `ports:` 映射；容器与宿主机共享网络命名空间；
 - 控制面默认监听 `127.0.0.1:8443`（`WAF_CONTROL_LISTEN` 或 `WAF_CONTROL_PORT` 可调整）；
-- 非回环控制面监听要求 `control.auth.enabled=true`、`control.auth.cookie_secure=true` 与 `WAF_CONTROL_TRUSTED_PROXIES`/`control.trusted_proxies` 非空；远程明文 HTTP 会被拒绝。反向代理必须覆盖或追加 `X-Forwarded-For`/`Forwarded` 并设置 `X-Forwarded-Proto: https`；
+- 非回环控制面监听要求 `control.auth.enabled=true`、`control.auth.cookie_secure=true` 与 `WAF_CONTROL_TRUSTED_PROXIES`/`control.trusted_proxies` 非空；远程明文 HTTP 会被拒绝。反向代理必须覆盖或追加 `X-Forwarded-For`/`Forwarded` 并设置 `X-Forwarded-Proto: https`；显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭）时，仅放宽 `cookie_secure`/`trusted_proxies` 与运行时 426 拦截，认证仍不可关闭；
 - 诊断 server 只监听 `127.0.0.1:18080`（`WAF_STATUS_PORT` 可调整），提供 `/__waf/status` 与 `/__waf/metrics`；
 - 在控制台创建 HTTP/HTTPS 监听器后，直接绑定宿主机地址与端口（例如 `80`/`443`），无需重建容器或修改端口映射；
 - host 网络保留真实客户端源 IP，不使用 `remote_ip` 或 Docker 网桥网关变通方案；
@@ -154,6 +159,7 @@ wafd logd (waf)
 | `WAF_CONTROL_PORT` | `8443` | `WAF_CONTROL_LISTEN` 为空时控制面端口 |
 | `WAF_CONTROL_LISTEN` | 空（`127.0.0.1:$WAF_CONTROL_PORT`） | 显式控制面监听 `host:port`；设置后优先于 `WAF_CONTROL_PORT`。非回环地址要求认证、Secure Cookie 与 `WAF_CONTROL_TRUSTED_PROXIES` |
 | `WAF_CONTROL_TRUSTED_PROXIES` | 空 | 逗号分隔的控制面 HTTPS 反向代理 CIDR；仅来自这些对端的转发头用于真实客户端 IP、登录锁定/审计与 TLS 判定 |
+| `WAF_CONTROL_ALLOW_INSECURE` | `false` | 受信任网络中明文 HTTP 暴露控制面的逃生开关；仅放宽 `cookie_secure`/`trusted_proxies` 与 426 拦截，认证仍必须启用。生产环境不应开启 |
 | `WAF_STATUS_PORT` | `18080` | 回环诊断端口 `127.0.0.1:$WAF_STATUS_PORT` |
 | `WAF_COOKIE_SECURE` | `true`（Compose/入口） | 会话 Cookie `Secure` 标志；仅回环明文调试可显式设为 `false` |
 | `WAF_AUDIT_RETENTION_DAYS` | `90` | 审计日志保留天数（1–3650）；后台维护定期清理并告警 |
@@ -165,13 +171,34 @@ wafd logd (waf)
 | `WAF_NGINX_STATUS_URL` | 派生为 `http://127.0.0.1:${WAF_STATUS_PORT}/__waf/status` | deployer 与漂移检查使用的状态 URL；必须为 `http(s)` |
 | `WAF_GEOIP_DB` | 空 | 空使用内嵌 DB-IP Lite；绝对路径覆盖；`off`/`false`/`disabled`/`none` 关闭 GeoIP |
 | `WAF_TRUSTED_PROXIES` | 空 | 逗号分隔的业务 NGINX 数据面可信代理 CIDR；与控制面 `WAF_CONTROL_TRUSTED_PROXIES` 独立 |
-| `WAF_RULE_FEED_URL` | 空 | 默认规则 feed 地址；不硬编码官方域名，未配置时不自动联网。控制面保存的 URL 覆盖优先于此默认值 |
+| `WAF_RULE_FEED_URL` | 空（内置默认 `https://0waf.seclover.com/api/v1/feed/latest`） | 默认规则 feed 地址；未设置时回退到内置官方地址。控制面保存的 URL 覆盖优先于此默认值 |
 | `WAF_RULE_FEED_TOKEN` | 空 | 一次性 bootstrap 订阅 token：仅在数据库尚无 token 时使用，用主密钥派生密钥加密存入 SQLite；不写入 `waf.yaml`、不记录日志、只写不回显（状态只显示掩码）。清除方式见下方说明 |
 | `WAF_RULE_FEED_PUBLIC_KEY` | 空 | Ed25519 验签公钥（64 位 hex、base64 或 PKIX PEM）。公开构建不内置默认公钥；未配置时在线 feed 验签 fail-closed |
 | `WAF_RULE_FEED_PUBLIC_KEYS` | 空 | 额外可信公钥列表，逗号分隔的 `key_id=public_key`，用于多公钥/换钥 |
 | `WAF_RULE_FEED_KEY_ID` | 空 | `WAF_RULE_FEED_PUBLIC_KEY` 对应的 `key_id`；为空时使用 `v1` 或构建注入的默认值 |
 | `WAF_RULE_FEED_INTERVAL` | 空（wafd 默认 `24h`） | 定时检查周期；设为 `off`（也接受 `disabled`/`false`/`0`）关闭；其余为 1s–168h 的 Go duration |
 | `WAF_RULE_FEED_ALLOW_INSECURE` | 空（默认 `false`） | 仅允许回环地址（`localhost`/`127.0.0.1`/`::1`）上的明文 HTTP feed，用于本地测试；非回环 HTTP 仍被拒绝 |
+| `WAF_SYSLOG_ENABLED` | `false` | 启用远程 syslog 外发；需同时设置 `WAF_SYSLOG_TRANSPORT` 与 `WAF_SYSLOG_ADDRESS`（或通过 UI 保存覆盖） |
+| `WAF_SYSLOG_TRANSPORT` | 空 | `udp` / `tcp` / `tls`；启用时必填，不隐式选择明文 UDP |
+| `WAF_SYSLOG_ADDRESS` | 空 | 目标 `host:port`（端口显式；IPv6 使用 `[addr]:port`）；启用时必填 |
+| `WAF_SYSLOG_FACILITY` | `local0` | RFC 5424 facility 名称（`kern`…`local7`） |
+| `WAF_SYSLOG_HOSTNAME` | 空 | RFC 5424 HOSTNAME 覆盖；空使用容器 hostname |
+| `WAF_SYSLOG_MAX_MESSAGE_BYTES` | `33792` | 单条 RFC 5424 消息上限（512–65535；UDP 不超过 65507）；超限整条丢弃并计数 |
+| `WAF_SYSLOG_TIMEOUT` | `5s` | dial / TLS 握手 / write 超时（Go duration，100ms–30s） |
+| `WAF_SYSLOG_QUEUE_CAPACITY` | `2048` | 每个启用来源的队列条数上限（1–65536） |
+| `WAF_SYSLOG_QUEUE_MAX_BYTES` | `8388608` | 每个启用来源的队列字节上限（64 KiB–256 MiB，且不小于消息上限） |
+| `WAF_SYSLOG_SOURCE_EVENTS` | `true` | WAF 安全事件来源开关（启用 syslog 后默认开启） |
+| `WAF_SYSLOG_SOURCE_AUDIT` | `false` | 审计日志来源开关（默认关闭） |
+| `WAF_SYSLOG_SOURCE_OPS` | `false` | 运维日志总开关（默认关闭） |
+| `WAF_SYSLOG_OPS_MIN_LEVEL` | `info` | 运维日志过滤级别：`debug`/`info`/`warn`/`error` |
+| `WAF_SYSLOG_OPS_WAFD` | `true` | 运维日志子项：`control`/`deployer`/`logd` 进程日志（运维总开关开启后生效） |
+| `WAF_SYSLOG_OPS_NGINX` | `true` | 运维日志子项：NGINX 错误日志文件（访问日志保持关闭） |
+| `WAF_SYSLOG_OPS_ENTRYPOINT` | `true` | 运维日志子项：容器入口脚本日志 |
+| `WAF_SYSLOG_TLS_SERVER_NAME` | 空 | TLS 证书校验/SNI 主机名覆盖；空使用目标地址中的主机名/IP |
+| `WAF_SYSLOG_TLS_CA_FILE` | 空 | 可选自定义 CA 文件绝对路径；空使用系统根证书 |
+| `WAF_SYSLOG_TLS_CLIENT_CERT_FILE` | 空 | 可选 mTLS 客户端证书文件绝对路径；须与私钥同时配置 |
+| `WAF_SYSLOG_TLS_CLIENT_KEY_FILE` | 空 | 可选 mTLS 客户端私钥文件绝对路径；须与证书同时配置 |
+| `WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY` | `false` | 显式跳过 TLS 证书/主机名校验（仅 `transport=tls` 可用；开启时 UI 与日志告警） |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | 空 | 可选构建期代理参数；不要提交真实代理地址 |
 | `LIBWAF_IMAGE` / `LIBWAF_TOOLS_IMAGE` | 见 `libwaf.lock.json`（默认已按 digest 固定） | Docker 构建参数；发布构建与 CI 校验锁文件 digest |
 | `GEOIP_DB_URL` / `GEOIP_DB_SHA256` | 见 `docker/Dockerfile` | Docker 构建参数：GeoIP 下载地址与固定 SHA-256 |
@@ -184,6 +211,8 @@ wafd logd (waf)
 - 公开构建不包含默认公钥；必须通过 `WAF_RULE_FEED_PUBLIC_KEY`/`WAF_RULE_FEED_PUBLIC_KEYS` 或 `control.rule_feed` 提供，否则在线验签 fail-closed（检查失败并保留现有规则）。正式发布构建通过 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY`/`WAF_RULE_FEED_DEFAULT_KEY_ID` 构建参数注入默认公钥。
 - `WAF_RULE_FEED_INTERVAL` 为空时默认 24 小时（带抖动）；可设为 `off` 关闭定时检查。当前周期在启动时由环境变量/配置决定，控制面 API 不热更新该值。
 - `WAF_RULE_FEED_ALLOW_INSECURE` 仅用于回环地址上的本地 HTTP 测试；即使开启，非回环明文 HTTP URL 仍会被拒绝。
+- `WAF_SYSLOG_*` 由入口脚本严格校验并写入 `/etc/waf/waf.yaml`（不是直接由 `wafd` 读取）；`WAF_SYSLOG_TLS_*` 只接受已挂载文件的路径，不接受/不记录证书或私钥内容。
+- Web 控制台保存的 syslog 覆盖持久化在 `control.db`（`syslog_config` 单例行），优先于上述环境/YAML 基线；`DELETE /api/v1/syslog` 清除覆盖并恢复基线。修改后由 `wafd control` 经本地 `control.sock` 实时应用到 `logd`，不触发 NGINX reload。
 - 测试脚本还会使用 `WAF_E2E_IMAGE`（复用预构建镜像）、`GEOIP_DB`（GeoIP E2E 指定数据库）与 `LIBWAF_TOOLS_DIR`（真实工具目录），这些不是生产部署变量。
 
 ### 5.1 规则 feed 与 GeoIP 的 Compose 覆盖示例
@@ -231,6 +260,7 @@ volumes:
 - `/etc/waf`：`root:waf 0750`；`waf.yaml` `root:waf 0440`；其余配置与 Pack `0640`；证书私钥 `0600`；
 - `/var/lib/waf`、`/var/log/waf`：`waf:waf 0750`；`control.db`、`events.db`（含 WAL/SHM）与 `ban-state.bin` 为 `0600 waf:waf`；`admin-password.phc` 与尚未删除的 `initial-admin-password` 为 `root:root 0600`；
 - `/run/waf`：`root:waf 0750`；`deployer.sock` `root:waf 0660`；`deployer.secret` 与 `nginx-master.pid` 为 `root:waf 0640`；`control-health-url` 为 `root:waf 0440`；
+- `/run/waf-log`：`waf:waf 0750`；`forward.sock` 为 `waf:waf 0660`（root 与 `waf` 可写，NGINX worker 不可访问）；`control.sock` 为 `waf:waf 0600`；
 - `/run/waf-events`：`waf:waf-events 2750`；`events.sock` `waf:waf-events 0660`；
 - `/run/waf-ban`：`root:waf 0750`；`ban.sock` `root:waf 0660`（master 绑定，worker 0 继承 fd）；
 - `/run/waf-nginx`：`root:www-data 0710`；其下 `client_body_temp`、`proxy_temp`、`fastcgi_temp`、`uwsgi_temp`、`scgi_temp` 为 `www-data:www-data 0700`；
@@ -347,7 +377,7 @@ docker compose exec waf wafd validate --config /etc/waf/waf.yaml
 
 ### 9.2 配置规则源、公钥与订阅 token
 
-- 默认 feed 地址通过 `WAF_RULE_FEED_URL` 或 `control.rule_feed.url` 配置（不硬编码官方域名）；`PUT /api/v1/rule-feed` 可配置/清除控制面 URL 覆盖，覆盖值优先于环境变量默认值；未配置 feed 时不会自动联网；
+- 默认 feed 地址通过 `WAF_RULE_FEED_URL` 或 `control.rule_feed.url` 配置，二者均未设置时使用内置官方地址 `https://0waf.seclover.com/api/v1/feed/latest`；`PUT /api/v1/rule-feed` 可配置/清除控制面 URL 覆盖，覆盖值优先于环境变量默认值；
 - 公钥通过 `WAF_RULE_FEED_PUBLIC_KEY`（配合 `WAF_RULE_FEED_KEY_ID`，默认 `v1`）、`WAF_RULE_FEED_PUBLIC_KEYS`（逗号分隔的 `key_id=public_key`）或 `control.rule_feed` 配置，支持 hex/base64/PKIX PEM 的 Ed25519 公钥；公开构建不带默认公钥，未配置时在线验签 fail-closed，正式发布构建可用 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY` 构建参数注入默认公钥；
 - `WAF_RULE_FEED_ALLOW_INSECURE` 默认 `false`，仅允许回环地址（`localhost`/`127.0.0.1`/`::1`）上的明文 HTTP 测试 feed；非回环 HTTP 仍被拒绝，重定向也不会降级到不安全目标；
 - 订阅 token 通过 `PUT /api/v1/rule-feed` 的 `token` 字段配置/替换/清除，或通过 `WAF_RULE_FEED_TOKEN` 在数据库尚无 token 时一次性引导；使用主密钥派生密钥以 AES-256-GCM 加密存入 SQLite；
@@ -460,7 +490,7 @@ services:
 - 同一客户端每分钟连续失败 5 次后临时锁定 5 分钟，返回 HTTP 429 与 `Retry-After` 并记录告警日志（不含 Key）；全局另有每分钟失败上限。锁定按解析后的真实客户端 IP 隔离并自动过期；
 - 外部调用方使用 `X-API-Key`（无需 Cookie/CSRF）调用：
   - `POST /api/v1/certificates`，请求体包含 `name`、`cert`、`privkey`；
-  - `PATCH /api/v1/certificates/{id}`（仅接受 `X-API-Key`），请求体包含 `cert`、`privkey`，可选 `name`，且新证书 `not_after` 必须晚于现有证书；
+  - `PATCH /api/v1/certificates/{id}`（仅接受 `X-API-Key`），请求体包含 `cert`、`privkey`，可选 `name`；若上传证书与现有证书完全一致（证书链 SHA-256 相同且私钥匹配），幂等返回 200，不重复写库、不重新物化、不触发站点重载；仅当证书内容变化但 `not_after` 不晚于现有证书时返回 400；
 - 外部更新成功后，如证书被活动站点引用，立即走生效管线。
 
 ### 11.3 主密钥
@@ -487,6 +517,7 @@ wafd rotate-master-key --config /etc/waf/waf.yaml --new-master-key-file /path/to
 - 自动封禁默认关闭；关闭时 WAF/CC 仍按策略拦截，但停止自动累计/触发/执行并清除自动运行态；手动封禁继续生效；
 - 仅统计 `enforce` 站点中 `waf_common`/`waf_vuln` 的实际阻断；CC、手动封禁、`observe`、内部错误不计入；
 - 按 `Asia/Shanghai` 自然日计算当日第 N 次触发，取 `tiers_seconds` 对应档位，超过最高档保持最高档，次日重置；
+- 控制台自动封禁列表只展示当前生效条目并显示开始/到期时间，到期后自动移除；数据面仍保留当日计数至次日用于同日分档升级；
 - `ban_scope=site`（默认）只封触发站点；`global` 封全部站点；
 - 白名单 `bypass_ban` 按站点跳过自动封禁判定/计数，不豁免手动封禁；手动封禁优先于白名单；
 - 封禁配置与手动规则通过 `/run/waf-ban/ban.sock` 热更新共享内存，不触发 NGINX reload；
@@ -501,11 +532,14 @@ wafd rotate-master-key --config /etc/waf/waf.yaml --new-master-key-file /path/to
 - NGINX worker 向 `/run/waf-events/events.sock` 发送非阻塞、有界 schema v1 JSON 事件；
 - `wafd logd` 校验、脱敏并写入 `/var/lib/waf/events.db`（WAL）与 `/var/log/waf/events` 下按站点/UTC 日期划分的 `JSONL.zstd` 归档；
 - 默认：事件库保留 30 天、归档保留 180 天、磁盘水位 90%、事件库上限 256 MiB / 200,000 行；每次写入前检查事件库所在文件系统水位与配额，超限时驱逐最旧行、回退到仅归档（归档也有水位检查），无法写入则丢弃并计数；
+- 控制台“攻击日志 → 保留设置”可配置事件库与归档保留天数（0–3650，0 表示不按时间清理）；保存/恢复默认通过 `GET/PUT/DELETE /api/v1/events/retention` 持久化到 `control.db` 并经本地控制 socket 热应用到 `logd`，写入审计日志；`logd` 重启时会读取该覆盖；
+- 控制台“攻击日志 → 归档文件”通过 `GET /api/v1/events/archives` 分页列出归档文件（支持按站点筛选），通过 `GET /api/v1/events/archives/{site_id}/{filename}` 下载原始 `JSONL.zst`；下载仅接受登录管理员会话并记录 `event_archive.download` 审计；
 - `logd` 统计包含 `database_bytes`、`database_rows`、`db_watermark_dropped`、`db_quota_dropped`、`db_capacity_evicted`，每 5 分钟输出 `logd stats` 结构化日志并在关闭时输出最终统计，可对接日志告警；底层 `events.db` 默认与 `control.db` 同卷，关键部署可通过独立挂载/卷或宿主机文件系统 quota 限制 `/var/lib/waf` 的事件库路径，并监控剩余空间；
 - 事件失败不改变请求判定；
 - 事件证据（安全 Header 白名单、脱敏 Query、可选 `body_excerpt`、`hits[].matched_text`）在 32 KiB 事件上限内显式标记截断；不保存完整 Body、Cookie 或 Authorization；
 - `WAF_LOG_REQUEST_SAMPLES=false` 禁用存储的 body 摘录；`logd.request_samples` 与 `max_request_sample_bytes` 控制存储，单事件摘录硬上限 2 KiB；
 - 查询/导出/统计接口：`/api/v1/events`、`/events/{id}`、`/events/export`、`/events/stats` 及站点级对应接口；
+- 真实请求流量采样：`wafd control` 每 15 秒读取回环 `/__waf/metrics` 的 `waf_requests_total`，按 UTC 分钟聚合存入 `control.db`（约 32 天，`samples` 标记覆盖次数），通过 `GET /api/v1/traffic/stats` 提供聚合与采样状态；采样失败或未覆盖时段保留为缺口（`samples=0`），不伪造 0 请求，也不影响 WAF 判定；
 - 事件丢失可在 `/__waf/status` 的 `event_dropped_total` 与 `waf_event_dropped_total{reason}` 观测。
 
 ### 13.2 状态与 Prometheus 指标
@@ -517,11 +551,40 @@ curl -sS http://127.0.0.1:${WAF_STATUS_PORT:-18080}/__waf/metrics
 
 - `/__waf/status` 返回 Pack/config/Body/CC/封禁/GeoIP/事件/metrics 运行状态；
 - `/__waf/metrics` 输出 Prometheus 文本；只监听回环，Prometheus 必须同机抓取或通过受保护本地代理；
+- 控制面只从本机回环读取 `/__waf/metrics` 的 `waf_requests_total` 用于总览真实流量采样（不新增监听端口或外部请求）；完整指标仍由 Prometheus 同机抓取；
 - 指标名、标签与语义见 [docs/03-nginx-module.md](../docs/03-nginx-module.md) 第 12 节；
 - 示例文件：[prometheus/scrape.example.yml](prometheus/scrape.example.yml) 使用 `127.0.0.1:18080` 作为占位符，请替换为实际 `WAF_STATUS_PORT`；[prometheus/waf-alerts.yml](prometheus/waf-alerts.yml) 提供入门告警规则（阈值需按实际流量调整）；
 - 禁止将 `rule_id`、路径、Query、客户端 IP、Header、Cookie、Body、User-Agent 或 request ID 作为指标 label；
 - `waf_ban_rejections_total{site,kind}`、`waf_auto_ban_triggered_total{site,tier}`、`waf_ban_zone_full_total` 等封禁指标与 `/__waf/status` 的 `ban_zone_*`、`ban_policy_*`、`ban_sync_revision`、`ban_zone_epoch` 配合观测；
 - `waf_pack_load_failures_total` 与 `waf_policy_reload_failures_total` 有意省略：失败发生在 master 提供指标之前，请检查 `nginx -t`、master 错误日志、deployer 状态与漂移。
+
+### 13.3 日志外发（Syslog）
+
+- **来源与默认开关**：三类来源独立控制——WAF 安全事件（`sources.events=true`，默认开启）、审计日志（`sources.audit=false`，默认关闭）、运维日志（`sources.ops.enabled=false`，默认关闭；其子项 `wafd`/`nginx`/`entrypoint` 默认开启，仅在总开关打开后生效）。全局 `syslog.enabled` 默认 `false`。
+- **运维日志范围**：`wafd control`/`deployer`/`logd` 的 `slog`、容器入口脚本日志（经 `wafd log-send`）、`/etc/waf/nginx/error.log`；NGINX `access_log` 保持关闭。运维日志最小级别由 `sources.ops.min_level` 过滤。
+- **协议**：RFC 5424，`APP-NAME=0waf`，`MSGID` 为 `waf-event`/`audit-event`/`ops-log`/`syslog-test`；`MSG` 为 JSON envelope `{format_version:1, kind, ts, source, data}`。WAF 事件的 `data` 为脱敏后的 schema v1 事件；审计为提交后脱敏记录；运维为 `{level,pid,msg,fields}`。日志记录脱敏 URL 查询串、Bearer/Basic/JWT、PEM 私钥块及敏感键值。
+- **队列与故障隔离**：事件/审计/运维分来源队列（默认各 2048 条、8 MiB），单发送器公平轮询；满队驱逐该来源最旧消息并计数；编码超限整条丢弃并计数；跨配置切换丢弃旧目标未发消息并计数（`config_change_dropped`）。UDP 为 best-effort；TCP/TLS 断连后按 1s→30s 退避重连。运维/入口/NGINX 日志只在本地写入与外部投递之间异步旁路，故障不改变 WAF 判定、本地事件/审计存储与查询；首期不做持久化 spool 或历史回补。
+- **TLS**：默认验证服务端证书和主机名（TLS 1.2+）；CA/客户端证书/私钥为绝对路径并须由运维只读挂载、`waf` 可读；客户端证书与私钥必须成对配置；私钥要求普通非符号链接文件、模式不大于 `0640` 且 owner 可读，内容永不写入日志/API/数据库。`tls.insecure_skip_verify=true`（环境变量 `WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY=true`）允许显式跳过证书/主机名校验，仅 `transport=tls` 可设；默认 `false`，开启时 UI、启动/应用日志输出 `WARN`。
+- **UI 与 API**：Web 控制台系统区“日志外发”页面（`/syslog`）与 `GET/PUT/DELETE /api/v1/syslog`、`POST /api/v1/syslog/test`；`GET /api/v1/system/status` 返回 `syslog` 摘要。UI 覆盖保存在 `control.db` 的 `syslog_config` 表（含 TLS 路径，不含密钥内容），保存后实时应用到 `logd`；保存失败保留旧运行配置与表单输入，`DELETE /api/v1/syslog` 恢复 `waf.yaml`/环境基线。
+- **启动与重启**：`logd` 启动时先按基线初始化并只读读取 `control.db` 覆盖；覆盖损坏或 TLS 文件缺失时以“外发禁用”启动并显示错误，不向基线目标误发；`control` 启动后再次校准。UI 修改立即生效，无需重启；容器重启后基于持久化覆盖继续生效。
+- **观测**：`logd stats`（每 5 分钟与关闭时）包含 `syslog` 对象（连接状态、末尾错误、各来源 `sent`/`failed`/`queue_dropped`/`oversized_dropped`/队列深度与字节、`ingest_rejected`、`config_change_dropped`）；`GET /api/v1/syslog` 与 `/syslog` 页面展示同样信息。
+- **Compose 示例**：
+
+```yaml
+services:
+  waf:
+    environment:
+      WAF_SYSLOG_ENABLED: "true"
+      WAF_SYSLOG_TRANSPORT: "tls"
+      WAF_SYSLOG_ADDRESS: "siem.example:6514"
+      WAF_SYSLOG_TLS_CA_FILE: "/run/secrets/syslog-ca.pem"
+      # 仅 WAF 安全事件默认开启；需审计时：
+      # WAF_SYSLOG_SOURCE_AUDIT: "true"
+    volumes:
+      - "/secure/path/syslog-ca.pem:/run/secrets/syslog-ca.pem:ro"
+```
+
+若需使用 mTLS，额外只读挂载客户端证书与私钥并设置 `WAF_SYSLOG_TLS_CLIENT_CERT_FILE`/`WAF_SYSLOG_TLS_CLIENT_KEY_FILE`；跳过校验必须在 UI 中确认，或在 Compose 显式设置 `WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY: "true"` 并接受风险。
 
 ## 14. 备份、恢复、升级与重置
 
@@ -539,6 +602,8 @@ docker compose start
 ```
 
 备份包含数据库、证书、`cert-master.key`、管理员密码哈希与（首次登录前仍存在的）初始密码文件，必须按敏感数据保护，并将主密钥单独加密保存。
+
+Web 控制台保存的 syslog UI 覆盖随 `control.db` 备份/恢复；TLS CA、客户端证书与私钥由运维单独管理，不进入数据库或镜像，需另行备份。
 
 使用仓库脚本可以生成带清单与完整性校验的分阶段备份：
 
@@ -598,7 +663,9 @@ docker compose -f compose.yaml -f compose.release.yaml up -d
 
 兼容性说明：
 
-- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.1.1` 前仍应备份；
+- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.1.10` 前仍应备份（`control.db` 会自动迁移新增 `event_retention_config` 表）；
+- `v0.1.3` 起控制面默认仅监听 `127.0.0.1:8443` 且 `WAF_COOKIE_SECURE=true`；远程访问需显式配置 `WAF_CONTROL_LISTEN`、启用认证、保持 Secure Cookie，并配置 `WAF_CONTROL_TRUSTED_PROXIES`；受信任网络中的明文 HTTP 例外需显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭）；
+- 首次成功登录后会删除 `/var/lib/waf/initial-admin-password`，升级后请先读取该一次性密码；ban socket 改为 `/run/waf-ban/ban.sock` 并由 NGINX master 绑定，升级前应完成卷备份；
 - 旧卷不兼容时，先归档卷数据，再恢复匹配版本的备份或重新创建全新卷；
 - 升级已有 `/etc/waf` 卷时注意镜像内新增文件（特别是 GeoIP）可能被旧卷遮蔽。
 
@@ -626,12 +693,13 @@ bash scripts/ops-drill.sh
 python3 scripts/e2e-phase0.py
 python3 scripts/e2e-docker.py --require
 python3 scripts/e2e-geoip.py --require
+python3 scripts/e2e-syslog.py --require
 ```
 
 说明：
 
 - 容器 E2E 需要 Docker/Compose 与固定版本基础镜像；未设置 `WAF_E2E_IMAGE` 时会构建镜像；
-- Phase 0 的真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.1` 镜像提供；本地未配置工具时显式 `SKIP`，要求真实工具的发布/验收环境缺失即失败；公开仓库基础 CI 不依赖该镜像；
+- Phase 0 的真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.3` 镜像提供；本地未配置工具时显式 `SKIP`，要求真实工具的发布/验收环境缺失即失败；公开仓库基础 CI 不依赖该镜像；
 - 缺少条件时脚本输出显式 `SKIP` 并以 0 退出；带 `--require` 时失败；
 - `scripts/check-dependencies.sh` 现在默认要求 `govulncheck` 可执行，缺失即失败并返回非零；CI/发布任务安装固定版本 `golang.org/x/vuln/cmd/govulncheck@v1.11.0` 并执行 `--require-govulncheck`。仅本地无工具时可显式加 `--allow-missing-govulncheck`；
 - `SKIP` 不计为通过；不要将未运行的检查写成已通过；
@@ -643,7 +711,7 @@ python3 scripts/e2e-geoip.py --require
 | --- | --- |
 | 容器立即退出 | `docker compose logs waf`；检查 `wafd validate`、`nginx -t` 与基础镜像是否完整 |
 | `/healthz` 失败 | 检查 `WAF_CONTROL_LISTEN`/`WAF_CONTROL_PORT`、宿主机端口占用、控制日志与 `/run/waf/control-health-url` |
-| 控制面返回 426/无法远程登录 | 远程监听需认证启用、`WAF_COOKIE_SECURE=true` 和 `WAF_CONTROL_TRUSTED_PROXIES`；确认反代来源在 CIDR 内且发送 `X-Forwarded-Proto: https`；本机可直连回环恢复 |
+| 控制面返回 426/无法远程登录 | 远程监听需认证启用、`WAF_COOKIE_SECURE=true` 和 `WAF_CONTROL_TRUSTED_PROXIES`；确认反代来源在 CIDR 内且发送 `X-Forwarded-Proto: https`；本机可直连回环恢复；如为受信任网络明文调试，可显式开启 `WAF_CONTROL_ALLOW_INSECURE=true` |
 | 监听器保存 409 | 检查监听器地址/端口冲突、通配与具体绑定冲突、与 `WAF_STATUS_PORT` 冲突，或是否仍被站点引用 |
 | 站点保存 409 | 检查同一监听器重复 Host、HTTPS 证书选择、纯 HTTP 站点携带证书、上游/自定义配置校验 |
 | 保存 503 | 检查同一容器内 `wafd deployer` socket、`/run/waf/deployer.sock` 权限与部署器日志 |
@@ -655,6 +723,9 @@ python3 scripts/e2e-geoip.py --require
 | 订阅过期/更新失败 | 已安装规则应继续生效；检查 `GET /api/v1/rule-feed` 的 `has_token`/`token_available`/`token_error`/`subscription_hint`、token 是否有效及主密钥是否匹配；确认未删除已安装规则 |
 | 事件缺失 | 检查 `/run/waf-events/events.sock` 权限（`waf:waf-events 0660`）、`www-data` 是否在 `waf-events` 组、`logd` 日志、磁盘空间与 `logd.disk_watermark_percent`/`max_database_bytes`/`max_event_rows`；查看 `logd stats` 的 `db_watermark_dropped`、`db_quota_dropped`、`db_capacity_evicted`；事件丢失不改变判定 |
 | 审计日志增长或清理 | 检查 `control.audit.retention_days`/`max_rows`（容器 `WAF_AUDIT_RETENTION_DAYS`/`WAF_AUDIT_MAX_ROWS`）及控制日志中的审计保留告警；未认证失败与无会话登出按类别采样聚合 |
+| 日志外发未连接或无日志 | 查看 `/syslog` 或 `GET /api/v1/syslog` 的 `runtime.connected`/`last_error`、`source` 与来源开关；检查 `WAF_SYSLOG_ENABLED`/`TRANSPORT`/`ADDRESS`、目标防火墙、`/run/waf-log/control.sock` 与 `forward.sock` 权限、`logd stats` 的 `syslog` 对象；默认仅发送 WAF 安全事件，审计/运维需显式开启 |
+| Syslog TLS 校验失败 | 检查 `WAF_SYSLOG_TLS_CA_FILE`/`server_name`、目标主机名与 SAN；如需显式跳过校验，仅在 `transport=tls` 下设置 `insecure_skip_verify`/`WAF_SYSLOG_TLS_INSECURE_SKIP_VERIFY`，并确认已接受中间人风险；私钥须为普通非符号链接文件、模式≤`0640`、`waf` 可读 |
+| Syslog 队列/超长丢弃 | 查看 `/syslog` 各来源的 `queue_dropped`/`oversized_dropped`/`config_change_dropped` 与队列深度；增大 `queue_capacity`/`queue_max_bytes` 或 `max_message_bytes`（UDP 不得超过 65507）；确认远端可达且未频繁重连 |
 | 封禁不生效 | 确认 `waf_ban_zone` 已配置、`/run/waf-ban` 为 `root:waf 0750`、`ban.sock` 为 `root:waf 0660`、`nginx.ban_master_pid_file` 与控制面 sync 无错误；自动封禁需启用且站点为 `enforce`，触发请求来自 common/vuln 实际阻断（CC 不计入） |
 | 封禁表满/状态短暂丢失 | 查看 `ban_zone_full_total` 与 `waf_ban_zone_full_total`，适当增大 `ban_zone_size`；非常规崩溃可能丢失最近约 1 秒自动触发 |
 | GeoIP 全部 `unknown` 或禁用 | 确认 `WAF_GEOIP_DB` 未设为 `off`；覆盖时检查绝对路径、只读挂载与 `/__waf/status` 的 `geoip_loaded` |

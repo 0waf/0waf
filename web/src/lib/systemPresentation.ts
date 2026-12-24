@@ -64,6 +64,14 @@ export function auditState(audit: AuditStatus | undefined): StatusPresentation {
   return { label: '正常', tone: 'ok' };
 }
 
+export function syslogState(status: string | undefined): StatusPresentation {
+  if (status === 'ok') return { label: '正常', tone: 'ok' };
+  if (status === 'disabled') return { label: '未启用', tone: 'neutral' };
+  if (status === 'degraded') return { label: '降级', tone: 'warn' };
+  if (status === 'unavailable') return { label: '不可用', tone: 'danger' };
+  return { label: '未知', tone: 'neutral' };
+}
+
 export function certificateSummary(
   certificates: CertificateStatus | undefined,
 ): StatusPresentation {

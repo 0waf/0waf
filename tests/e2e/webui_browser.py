@@ -8,6 +8,7 @@ import shutil
 import time
 import urllib.parse
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 SITE_UPSTREAM = "127.0.0.1:9000"
@@ -338,7 +339,9 @@ class _WebUIFlow:
         self._verify_block_pages()
         self._verify_ban_page()
         self._verify_events_page()
+        self._verify_events_management_page()
         self._verify_audit_page()
+        self._verify_syslog_page()
         self._verify_request_invariants()
 
     def _verify_login(self) -> None:
@@ -401,16 +404,30 @@ class _WebUIFlow:
 
         self._wait_for_heading_and_text(
             "总览",
-            ["系统健康", "服务正常", "还没有防护站点", "攻击事件", "运行同步", "事件服务"],
+            [
+                "系统健康",
+                "服务正常",
+                "还没有防护站点",
+                "请求总数",
+                "攻击事件",
+                "规则更新",
+                "请求与拦截趋势",
+            ],
             "authenticated Overview with real API data",
         )
-        overview_errors = self._evaluate(
-            "() => document.querySelectorAll('.error-state').length"
+        overview_state = self._evaluate(
+            """() => ({
+                errors: document.querySelectorAll('.error-state').length,
+                kpis: document.querySelectorAll('.overview-kpi').length,
+                attention: document.querySelectorAll('.attention-section').length,
+            })"""
         )
         self._check(
-            overview_errors == 0 and self._evaluate("() => location.pathname") == "/",
+            overview_state.get("errors") == 0
+            and overview_state.get("kpis") == 6
+            and self._evaluate("() => location.pathname") == "/",
             "admin login through UI authenticates and Overview renders operator status data",
-            f"error-state={overview_errors}",
+            f"overview-state={overview_state}",
         )
 
         cookies = self.context.cookies([f"{base}/"])
@@ -446,6 +463,7 @@ class _WebUIFlow:
                 "证书服务",
                 "认证保护",
                 "审计服务",
+                "日志外发",
             ],
             "direct deep-link /system",
         )
@@ -471,6 +489,7 @@ class _WebUIFlow:
                 "证书服务",
                 "认证保护",
                 "审计服务",
+                "日志外发",
             ],
             "reload of /system",
         )
@@ -545,6 +564,52 @@ class _WebUIFlow:
         )
         self._fill("#site-host", self.site_host)
         self._fill('input[id^="site-server-address-"]', SITE_UPSTREAM)
+        default_options = self._evaluate(
+            """() => {
+                const clientMax = document.querySelector('#site-client-max-body-size');
+                const names = [...document.querySelectorAll(
+                    'input[id^="site-request-header-name-"]'
+                )].map((input) => input.value);
+                const values = [...document.querySelectorAll(
+                    'input[id^="site-request-header-value-"]'
+                )].map((input) => input.value);
+                return {
+                    clientMax: clientMax ? clientMax.value : null,
+                    names,
+                    values,
+                };
+            }"""
+        )
+        self._check(
+            default_options.get("clientMax") == "16777216"
+            and default_options.get("names")
+            == ["X-Real-IP", "X-Forwarded-For", "X-Forwarded-Proto"]
+            and default_options.get("values")
+            == ["$remote_addr", "$remote_addr", "$scheme"],
+            "new site form exposes editable default request headers and client_max_body_size",
+            json.dumps(default_options, ensure_ascii=False),
+        )
+        self._fill("#site-client-max-body-size", "0")
+        self.page.get_by_role(
+            "button",
+            name="添加请求头",
+        ).click(timeout=self.timeout_ms)
+        header_names = self.page.locator('input[id^="site-request-header-name-"]')
+        header_values = self.page.locator('input[id^="site-request-header-value-"]')
+        header_names.nth(3).fill("Host", timeout=self.timeout_ms)
+        self._wait_for(
+            """() => document.body.innerText.includes('该请求头为系统保留，不能覆盖。')
+                && [...document.querySelectorAll(
+                    '[aria-label="保存配置"] button[type="submit"]'
+                )].every((button) => button.disabled)""",
+            "reserved request header validation",
+        )
+        header_names.nth(3).fill("X-Custom", timeout=self.timeout_ms)
+        header_values.nth(3).fill("hello world", timeout=self.timeout_ms)
+        self._check(
+            True,
+            "site form rejects reserved request headers and accepts custom headers and body limit 0",
+        )
         self._wait_for(
             """() => {
                 const button = [...document.querySelectorAll(
@@ -1305,7 +1370,13 @@ class _WebUIFlow:
             f"problem-note={events_problems}",
         )
 
-        self._click("main table.data-table tbody tr .row-action a")
+        list_page = self.page
+        with self.context.expect_page(timeout=self.timeout_ms) as popup_info:
+            self._click("main table.data-table tbody tr .row-action a")
+        detail_page = popup_info.value
+        detail_page.wait_for_load_state("domcontentloaded")
+        self.page = detail_page
+        self._attach_listeners()
         self._wait_for_heading_and_text(
             "事件详情",
             [
@@ -1407,12 +1478,232 @@ class _WebUIFlow:
             True,
             "event-detail ban links to /bans and renders the active rule",
         )
+        self.page.close()
+        self.page = list_page
+
+    def _verify_events_management_page(self) -> None:
+        self._click('nav[aria-label="主导航"] a[href="/events"]')
+        self._wait_for_heading_and_text(
+            "攻击日志",
+            ["事件列表", "归档文件", "保留设置", self.seed_path],
+            "events page tabs with seeded event",
+        )
+
+        self._click('button[role="tab"]:has-text("归档文件")')
+        self._wait_for(
+            """() => {
+                const region = document.querySelector(
+                    '[aria-label="归档文件表格"]'
+                );
+                return !!region &&
+                    /\\.jsonl\\.zst/.test(region.innerText || '') &&
+                    !!region.querySelector('button');
+            }""",
+            "archive files table with jsonl.zst and download action",
+        )
+        archive_state = self._evaluate(
+            """() => {
+                const region = document.querySelector(
+                    '[aria-label="归档文件表格"]'
+                );
+                const rows = region
+                    ? [...region.querySelectorAll('tbody tr')]
+                    : [];
+                return {
+                    rows: rows.length,
+                    hasZst: rows.some((row) =>
+                        /\\.jsonl\\.zst/.test(row.textContent || '')
+                    ),
+                    hasSiteFilter: !!document.querySelector(
+                        '#event-archive-site-filter'
+                    ),
+                    problems: document.querySelectorAll('.problem-note').length,
+                };
+            }"""
+        )
+        self._check(
+            archive_state.get("rows", 0) >= 1
+            and archive_state.get("hasZst") is True
+            and archive_state.get("hasSiteFilter") is True
+            and archive_state.get("problems") == 0,
+            "Archive files tab lists JSONL.zst files with site filter",
+            json.dumps(archive_state, ensure_ascii=False),
+        )
+        self._check_request_ok(
+            "GET",
+            "/api/v1/events/archives",
+            200,
+            "Archive files tab loaded GET /api/v1/events/archives with 200",
+        )
+
+        with self.page.expect_download(timeout=self.timeout_ms) as download_info:
+            self._click(
+                '[aria-label="归档文件表格"] tbody tr .row-action button'
+            )
+        download = download_info.value
+        suggested = download.suggested_filename
+        downloaded_path = download.path()
+        downloaded_size = (
+            downloaded_path.stat().st_size if downloaded_path is not None else 0
+        )
+        self._check(
+            suggested.endswith(".jsonl.zst") and downloaded_size > 0,
+            "Archive download produces a non-empty .jsonl.zst file",
+            f"filename={suggested!r} size={downloaded_size}",
+        )
+        archive_download_requests = [
+            record
+            for record in self._order
+            if record["method"] == "GET"
+            and (
+                self._same_origin_path(record["url"]) or ""
+            ).startswith("/api/v1/events/archives/")
+            and record["status"] == 200
+        ]
+        self._check(
+            bool(archive_download_requests),
+            "Archive download fetched the archive through the authenticated API",
+        )
+
+        self._click('button[role="tab"]:has-text("保留设置")')
+        self._wait_for(
+            """() => {
+                const retention = document.querySelector(
+                    '#event-retention-days'
+                );
+                const archive = document.querySelector(
+                    '#event-archive-retention-days'
+                );
+                const text = document.body ? document.body.innerText : '';
+                return !!retention && !!archive &&
+                    text.includes('配置来源') &&
+                    text.includes('当前生效') &&
+                    text.includes('保存保留设置');
+            }""",
+            "retention settings form",
+        )
+        initial_retention = self._evaluate(
+            """() => ({
+                retention: document.querySelector(
+                    '#event-retention-days'
+                )?.value,
+                archive: document.querySelector(
+                    '#event-archive-retention-days'
+                )?.value,
+                source: document.body ? document.body.innerText : '',
+            })"""
+        )
+        self._check(
+            initial_retention.get("retention") == "30"
+            and initial_retention.get("archive") == "180"
+            and "配置文件默认" in str(initial_retention.get("source", "")),
+            "Retention form shows baseline 30/180 days from config",
+            json.dumps(
+                {
+                    "retention": initial_retention.get("retention"),
+                    "archive": initial_retention.get("archive"),
+                },
+                ensure_ascii=False,
+            ),
+        )
+        self._check_request_ok(
+            "GET",
+            "/api/v1/events/retention",
+            200,
+            "Retention tab loaded GET /api/v1/events/retention with 200",
+        )
+
+        self._fill("#event-retention-days", "7")
+        self._fill("#event-archive-retention-days", "14")
+        self._click('button[type="submit"]:has-text("保存保留设置")')
+        self._wait_for(
+            """() => {
+                const retention = document.querySelector(
+                    '#event-retention-days'
+                );
+                const archive = document.querySelector(
+                    '#event-archive-retention-days'
+                );
+                const text = document.body ? document.body.innerText : '';
+                const saved = [...document.querySelectorAll('[role="status"]')]
+                    .some((item) =>
+                        (item.textContent || '').includes(
+                            '攻击日志保留设置已保存并应用'
+                        )
+                    );
+                return retention?.value === '7' &&
+                    archive?.value === '14' &&
+                    text.includes('控制台覆盖') &&
+                    text.includes('事件库 7 天') &&
+                    saved;
+            }""",
+            "retention settings saved with 7/14 days",
+        )
+        self._check_request_ok(
+            "PUT",
+            "/api/v1/events/retention",
+            200,
+            "Retention save PUT /api/v1/events/retention returned 200",
+        )
+
+        def handle_dialog(dialog: Any) -> None:
+            dialog.accept()
+
+        self.page.on("dialog", handle_dialog)
+        try:
+            self._click('button:has-text("恢复默认")')
+            self._wait_for(
+                """() => {
+                    const retention = document.querySelector(
+                        '#event-retention-days'
+                    );
+                    const archive = document.querySelector(
+                        '#event-archive-retention-days'
+                    );
+                    const text = document.body ? document.body.innerText : '';
+                    return retention?.value === '30' &&
+                        archive?.value === '180' &&
+                        text.includes('配置文件默认');
+                }""",
+                "retention settings restored to baseline 30/180 days",
+            )
+        finally:
+            self.page.remove_listener("dialog", handle_dialog)
+        self._check_request_ok(
+            "DELETE",
+            "/api/v1/events/retention",
+            200,
+            "Retention reset DELETE /api/v1/events/retention returned 200",
+        )
+
+        self._click('button[role="tab"]:has-text("事件列表")')
+        self._wait_for_heading_and_text(
+            "攻击日志",
+            [self.seed_path, "攻击记录"],
+            "events list tab after archive and retention management",
+        )
+        self._check(
+            self._evaluate(
+                "() => document.querySelectorAll('.problem-note').length"
+            )
+            == 0,
+            "Events list remains healthy after archive and retention tabs",
+        )
 
     def _verify_audit_page(self) -> None:
         self._click('nav[aria-label="主导航"] a[href="/audit"]')
         self._wait_for_heading_and_text(
             "审计日志",
-            ["管理员登录", "创建站点", "创建封禁", "修改封禁配置", "修改拦截页面"],
+            [
+                "管理员登录",
+                "创建站点",
+                "创建封禁",
+                "修改封禁配置",
+                "修改拦截页面",
+                "配置攻击日志保留策略",
+                "恢复攻击日志保留默认策略",
+                "下载攻击日志归档",
+            ],
             "audit page with login and site.create entries",
         )
         audit_state = self._evaluate(
@@ -1429,6 +1720,9 @@ class _WebUIFlow:
                     hasBanCreate: text.includes('创建封禁'),
                     hasBanPolicy: text.includes('修改封禁配置'),
                     hasBlockPage: text.includes('修改拦截页面'),
+                    hasRetentionConfigure: text.includes('配置攻击日志保留策略'),
+                    hasRetentionReset: text.includes('恢复攻击日志保留默认策略'),
+                    hasArchiveDownload: text.includes('下载攻击日志归档'),
                 };
             }"""
         )
@@ -1439,9 +1733,81 @@ class _WebUIFlow:
             and audit_state.get("hasSiteCreate") is True
             and audit_state.get("hasBanCreate") is True
             and audit_state.get("hasBanPolicy") is True
-            and audit_state.get("hasBlockPage") is True,
-            "Audit page renders login, site creation, ban creation, ban policy, and block page entries",
+            and audit_state.get("hasBlockPage") is True
+            and audit_state.get("hasRetentionConfigure") is True
+            and audit_state.get("hasRetentionReset") is True
+            and audit_state.get("hasArchiveDownload") is True,
+            "Audit page renders login, site, ban, block page, archive download, and retention entries",
             json.dumps(audit_state, ensure_ascii=False),
+        )
+        self._click("main table.data-table tbody tr .row-action button")
+        self._wait_for(
+            """() => {
+                const drawer = document.querySelector(
+                    '[role="dialog"][aria-label="审计记录详情"]'
+                );
+                return !!drawer && (drawer.textContent || '').includes('审计记录详情')
+                    && location.pathname === '/audit';
+            }""",
+            "audit detail side drawer",
+        )
+        self._check(
+            True,
+            "Audit detail opens in a side drawer without leaving /audit",
+        )
+        self._click('button:has-text("关闭详情")')
+        self._wait_for(
+            """() => !document.querySelector(
+                '[role="dialog"][aria-label="审计记录详情"]'
+            )""",
+            "audit detail drawer closed",
+        )
+
+    def _verify_syslog_page(self) -> None:
+        self._click('nav[aria-label="主导航"] a[href="/syslog"]')
+        self._wait_for_heading_and_text(
+            "日志外发",
+            ["运行状态", "连接与 TLS", "启用日志外发", "保存并应用"],
+            "syslog forwarding configuration page",
+        )
+        syslog_state = self._evaluate(
+            """() => {
+                const nav = document.querySelector(
+                    'nav[aria-label="主导航"] a[href="/syslog"]'
+                );
+                const switchState = (label) => {
+                    const input = document.querySelector(
+                        `input[role="switch"][aria-label="${label}"]`
+                    );
+                    return input ? input.checked : null;
+                };
+                return {
+                    path: location.pathname,
+                    navActive: !!nav && nav.getAttribute('aria-current') === 'page',
+                    errors: document.querySelectorAll('.error-state').length,
+                    enabled: switchState('启用日志外发'),
+                    events: switchState('WAF 安全事件'),
+                    audit: switchState('审计日志'),
+                    ops: switchState('收集运维日志'),
+                };
+            }"""
+        )
+        self._check_request_ok(
+            "GET",
+            "/api/v1/syslog",
+            200,
+            "Syslog page loaded GET /api/v1/syslog with 200",
+        )
+        self._check(
+            syslog_state.get("path") == "/syslog"
+            and syslog_state.get("navActive") is True
+            and syslog_state.get("errors") == 0
+            and syslog_state.get("enabled") is False
+            and syslog_state.get("events") is True
+            and syslog_state.get("audit") is False
+            and syslog_state.get("ops") is False,
+            "Syslog page defaults to disabled global forwarding with events-only source switch",
+            json.dumps(syslog_state, ensure_ascii=False),
         )
 
     def _verify_request_invariants(self) -> None:
@@ -1606,6 +1972,405 @@ def run_web_ui_flow(
             pass
         except Exception as exc:  # noqa: BLE001 - report browser flow failures
             result.failures.append(f"browser flow failed: {exc}")
+        return result
+    finally:
+        if context is not None:
+            with contextlib.suppress(Exception):
+                context.close()
+        if browser is not None:
+            with contextlib.suppress(Exception):
+                browser.close()
+        with contextlib.suppress(Exception):
+            playwright.stop()
+
+
+def _format_count(value: int) -> str:
+    return f"{int(value):,}"
+
+
+def run_overview_flow(
+    *,
+    base_url: str,
+    username: str,
+    password: str,
+    expected: dict[str, Any],
+    timeout_ms: int = 30000,
+    chrome_bin: str = "",
+    screenshot_dir: str = "",
+    on_browser_launched: Callable[[str], None] | None = None,
+) -> FlowResult:
+    """Verify the redesigned overview against real sampled traffic and events."""
+
+    sync_playwright, playwright_error, timeout_error = _import_playwright()
+    playwright = sync_playwright().start()
+    browser = None
+    context = None
+    try:
+        browser, browser_desc = _launch_browser(
+            playwright,
+            chrome_bin,
+            playwright_error,
+        )
+        if on_browser_launched is not None:
+            on_browser_launched(browser_desc)
+        result = FlowResult(browser=browser_desc)
+        context = browser.new_context(viewport={"width": 1440, "height": 1000})
+        page = context.new_page()
+        page_errors: list[str] = []
+        console_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        page.on("console", lambda message: (
+            console_errors.append(message.text or "console.error")
+            if message.type == "error" else None
+        ))
+
+        def check(condition: bool, name: str, detail: str = "") -> None:
+            if condition:
+                result.assertions.append(name)
+                return
+            message = f"{name}: {detail}" if detail else name
+            result.failures.append(message)
+            raise _AssertionFailure(message)
+
+        def wait_for(expression: str, description: str, arg: Any = None) -> None:
+            try:
+                page.wait_for_function(
+                    expression,
+                    arg=arg,
+                    timeout=timeout_ms,
+                )
+            except timeout_error as exc:
+                raise RuntimeError(f"timed out waiting for {description}") from exc
+
+        base = base_url.rstrip("/")
+        page.goto(f"{base}/", wait_until="load", timeout=timeout_ms)
+        wait_for(
+            """() => document.querySelector('h1') &&
+                document.querySelector('h1').textContent.trim() === '管理员登录'""",
+            "admin login page",
+        )
+        page.fill("#login-username", username)
+        page.fill("#login-password", password)
+        page.click('.login-form button[type="submit"]')
+        wait_for(
+            """() => {
+                const h = document.querySelector('h1');
+                if (!h || h.textContent.trim() !== '总览') return false;
+                if (document.querySelector('.skeleton')) return false;
+                return document.querySelectorAll('.overview-kpi').length === 6;
+            }""",
+            "overview KPI dashboard",
+        )
+
+        total_requests = int(expected["total_requests"])
+        blocked = int(expected["blocked"])
+        observed = int(expected["observed"])
+        events_total = int(expected["events_total"])
+        site_count = int(expected["site_count"])
+        rule_count = int(expected["rule_count"])
+        kpis = page.evaluate(
+            """() => Array.from(document.querySelectorAll('.overview-kpi'))
+                .map((card) => card.innerText)"""
+        )
+        request_card = next((card for card in kpis if "请求总数" in card), "")
+        rate_card = next((card for card in kpis if "拦截率" in card), "")
+        site_card = next((card for card in kpis if "防护站点" in card), "")
+        event_card = next((card for card in kpis if "攻击事件" in card), "")
+        rule_card = next((card for card in kpis if "规则更新" in card), "")
+        check(
+            _format_count(total_requests) in request_card,
+            "overview request KPI matches sampled traffic API",
+            f"total={total_requests} card={request_card!r}",
+        )
+        check(
+            _format_count(blocked) in rate_card
+            and _format_count(observed) in rate_card,
+            "overview interception KPI matches sampled traffic actions",
+            f"blocked={blocked} observed={observed} card={rate_card!r}",
+        )
+        check(
+            str(site_count) in site_card,
+            "overview site KPI matches configured sites",
+            f"sites={site_count} card={site_card!r}",
+        )
+        check(
+            _format_count(events_total) in event_card,
+            "overview event KPI matches stored event stats",
+            f"events={events_total} card={event_card!r}",
+        )
+        check(
+            f"{_format_count(rule_count)} 条" in rule_card,
+            "overview rule KPI matches runtime rule catalog",
+            f"rules={rule_count} card={rule_card!r}",
+        )
+
+        state = page.evaluate(
+            """() => {
+                const body = document.body.innerText || '';
+                const panels = Array.from(document.querySelectorAll('section.panel'));
+                const panel = (heading) => panels.find((section) =>
+                    section.querySelector('h2')?.textContent.trim() === heading);
+                const traffic = panel('请求与拦截趋势');
+                const events = panel('攻击事件趋势');
+                return {
+                    errors: document.querySelectorAll('.error-state').length,
+                    trafficBars: traffic ? traffic.querySelectorAll('.trend-col-link').length : 0,
+                    eventBars: events ? events.querySelectorAll('.trend-col-link').length : 0,
+                    familyLinks: document.querySelectorAll('a[href*="family=sqli"]').length,
+                    ruleLinks: document.querySelectorAll('a[href*="rule_id=test.rule.sqli.union"]').length,
+                    siteLinks: document.querySelectorAll('a[href*="site_id="]').length,
+                    attention: document.querySelector('.attention-section')?.innerText || '',
+                    primaryHasRaw: ['stored_waf_events', 'nginx_waf_requests_total', '/__waf/metrics']
+                        .some((token) => body.includes(token)),
+                };
+            }"""
+        )
+        check(
+            state.get("errors") == 0,
+            "overview renders no error state with real sampled data",
+            str(state),
+        )
+        check(
+            int(state.get("trafficBars") or 0) > 0
+            and int(state.get("eventBars") or 0) > 0,
+            "overview renders real traffic and event trend charts",
+            str(state),
+        )
+        check(
+            int(state.get("familyLinks") or 0) > 0
+            and int(state.get("ruleLinks") or 0) > 0
+            and int(state.get("siteLinks") or 0) > 0,
+            "overview renders family, rule, and site drill-down links",
+            str(state),
+        )
+        check(
+            "站点处于仅观察模式" in str(state.get("attention")),
+            "overview attention surfaces observe-mode site",
+            str(state),
+        )
+        check(
+            not state.get("primaryHasRaw"),
+            "overview primary copy hides raw identifiers and metric paths",
+            str(state),
+        )
+
+        page.evaluate(
+            """() => {
+                const detail = document.querySelector('.overview-technical details');
+                if (!detail) throw new Error('technical details missing');
+                detail.querySelector('summary').click();
+            }"""
+        )
+        wait_for(
+            """() => document.querySelector('.overview-technical details')?.open === true""",
+            "technical details expansion",
+        )
+        technical_text = page.evaluate(
+            """() => document.querySelector('.overview-technical details')?.innerText || ''"""
+        )
+        check(
+            "nginx_waf_requests_total" in technical_text
+            and "stored_waf_events" in technical_text
+            and "/__waf/metrics" in technical_text,
+            "overview technical details expose sampling and event sources",
+            str(technical_text)[:200],
+        )
+        page.evaluate(
+            """() => {
+                const detail = document.querySelector('.overview-technical details');
+                if (detail) detail.querySelector('summary').click();
+            }"""
+        )
+
+        page.evaluate(
+            """() => {
+                const panels = Array.from(document.querySelectorAll('section.panel'));
+                const traffic = panels.find((section) =>
+                    section.querySelector('h2')?.textContent.trim() === '请求与拦截趋势');
+                if (!traffic) throw new Error('traffic panel missing');
+                const button = Array.from(traffic.querySelectorAll('button'))
+                    .find((item) => item.textContent.includes('查看数据表'));
+                if (!button) throw new Error('traffic data table button missing');
+                button.click();
+            }"""
+        )
+        wait_for(
+            """() => {
+                const panels = Array.from(document.querySelectorAll('section.panel'));
+                const traffic = panels.find((section) =>
+                    section.querySelector('h2')?.textContent.trim() === '请求与拦截趋势');
+                return !!traffic && traffic.querySelectorAll('table tbody tr').length > 0;
+            }""",
+            "traffic data table",
+        )
+        table_rows = page.evaluate(
+            """() => {
+                const panels = Array.from(document.querySelectorAll('section.panel'));
+                const traffic = panels.find((section) =>
+                    section.querySelector('h2')?.textContent.trim() === '请求与拦截趋势');
+                return traffic ? traffic.querySelectorAll('table tbody tr').length : 0;
+            }"""
+        )
+        check(
+            int(table_rows) > 0,
+            "overview traffic data table exposes accessible rows",
+            f"rows={table_rows}",
+        )
+        page.evaluate(
+            """() => {
+                const panels = Array.from(document.querySelectorAll('section.panel'));
+                const traffic = panels.find((section) =>
+                    section.querySelector('h2')?.textContent.trim() === '请求与拦截趋势');
+                const button = Array.from(traffic.querySelectorAll('button'))
+                    .find((item) => item.textContent.includes('收起数据表'));
+                if (button) button.click();
+            }"""
+        )
+        wait_for(
+            """() => {
+                const panels = Array.from(document.querySelectorAll('section.panel'));
+                const traffic = panels.find((section) =>
+                    section.querySelector('h2')?.textContent.trim() === '请求与拦截趋势');
+                return !!traffic && traffic.querySelectorAll('table').length === 0;
+            }""",
+            "traffic data table collapse",
+        )
+
+        desktop_layout = page.evaluate(
+            """() => {
+                const grids = Array.from(document.querySelectorAll('.overview-grid'));
+                const rows = grids.map((grid) => {
+                    const children = Array.from(grid.children)
+                        .map((element) => element.getBoundingClientRect());
+                    const first = children[0];
+                    const last = children[children.length - 1];
+                    return {
+                        leftX: Math.round(first.x),
+                        rightX: Math.round(last.x),
+                        rightWidth: Math.round(last.width),
+                        leftBottom: Math.round(first.bottom),
+                        rightBottom: Math.round(last.bottom),
+                    };
+                });
+                const columnsAligned = rows.length > 1 && rows.every((row) =>
+                    Math.abs(row.leftX - rows[0].leftX) <= 1
+                    && Math.abs(row.rightX - rows[0].rightX) <= 1
+                    && Math.abs(row.rightWidth - rows[0].rightWidth) <= 1);
+                const bottomsAligned = rows.length > 0 && rows.every((row) =>
+                    Math.abs(row.leftBottom - row.rightBottom) <= 1);
+                return {rows, columnsAligned, bottomsAligned};
+            }"""
+        )
+        check(
+            bool(desktop_layout.get("columnsAligned"))
+            and bool(desktop_layout.get("bottomsAligned")),
+            "overview desktop grid columns and card bottoms align",
+            str(desktop_layout),
+        )
+
+        if screenshot_dir:
+            shots = Path(screenshot_dir)
+            shots.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(shots / "overview-desktop.png"), full_page=True)
+
+        with page.expect_response(
+            lambda response: (
+                "/api/v1/traffic/stats" in response.url
+                and "bucket=day" in response.url
+                and response.status == 200
+            ),
+            timeout=timeout_ms,
+        ) as day_response:
+            page.locator(".segmented-option", has_text="7 天").click()
+        check(
+            day_response.value.status == 200,
+            "overview range switch requests sampled traffic day buckets",
+        )
+        wait_for(
+            """() => {
+                if (!location.search.includes('range=7d')) return false;
+                if (document.querySelector('.skeleton')) return false;
+                const body = document.body.innerText || '';
+                return body.includes('近 7 天');
+            }""",
+            "overview 7 day range",
+        )
+        pressed = page.evaluate(
+            """() => Array.from(document.querySelectorAll('.segmented-option'))
+                .find((button) => button.textContent.includes('7 天'))
+                ?.getAttribute('aria-pressed')"""
+        )
+        check(
+            pressed == "true"
+            and page.evaluate("() => document.querySelectorAll('.error-state').length") == 0,
+            "overview 7 day range updates responsive state",
+            f"aria-pressed={pressed!r}",
+        )
+        page.locator(".segmented-option", has_text="24 小时").click()
+        wait_for(
+            """() => {
+                if (location.search.includes('range=')) return false;
+                if (document.querySelector('.skeleton')) return false;
+                return (document.body.innerText || '').includes('近 24 小时');
+            }""",
+            "overview 24 hour range restore",
+        )
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.wait_for_timeout(300)
+        overflow = page.evaluate(
+            """() => {
+                const width = window.innerWidth;
+                const scrollWidth = document.documentElement.scrollWidth;
+                const bodyScrollWidth = document.body.scrollWidth;
+                const page = document.querySelector('.overview-page');
+                const rect = page ? page.getBoundingClientRect() : {left: 0, right: 0};
+                const leftGap = rect.left;
+                const rightGap = width - rect.right;
+                const offenders = Array.from(document.querySelectorAll('body *'))
+                    .map((element) => {
+                        const rect = element.getBoundingClientRect();
+                        return {
+                            tag: element.tagName,
+                            cls: typeof element.className === 'string' ? element.className : '',
+                            right: Math.round(rect.right),
+                            width: Math.round(rect.width),
+                        };
+                    })
+                    .filter((item) => item.width > 0 && item.right > width + 1)
+                    .slice(0, 8);
+                return {
+                    width,
+                    scrollWidth,
+                    bodyScrollWidth,
+                    leftGap: Math.round(leftGap),
+                    rightGap: Math.round(rightGap),
+                    offenders,
+                };
+            }"""
+        )
+        check(
+            int(overflow.get("scrollWidth") or 0) <= int(overflow.get("width") or 0)
+            and int(overflow.get("bodyScrollWidth") or 0) <= int(overflow.get("width") or 0),
+            "overview mobile layout has no horizontal overflow",
+            str(overflow),
+        )
+        check(
+            abs(int(overflow.get("leftGap") or 0) - int(overflow.get("rightGap") or 0)) <= 1,
+            "overview mobile page gutters are symmetric",
+            str(overflow),
+        )
+        if screenshot_dir:
+            shots = Path(screenshot_dir)
+            shots.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(shots / "overview-mobile.png"), full_page=True)
+        page.set_viewport_size({"width": 1440, "height": 1000})
+
+        check(
+            not page_errors and not console_errors,
+            "overview browser flow has no page or console errors",
+            f"page={page_errors} console={console_errors}",
+        )
         return result
     finally:
         if context is not None:

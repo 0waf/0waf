@@ -441,17 +441,24 @@ func TestActiveBansAPIAndAutoUnban(t *testing.T) {
 	now := env.clock.now
 	activeUntil := now.Add(10 * time.Minute).Unix()
 	expiredUntil := now.Add(-time.Minute).Unix()
+	activeStarted := now.Unix()
+	expiredStarted := now.Add(-2 * time.Minute).Unix()
 	module.setStates([]ban.RuntimeState{
 		{
 			Scope: ban.ScopeSite, SiteID: siteA.ID, IP: "198.51.100.5", Family: 4,
 			DayKey: "2026-12-19", DailyBanCount: 2, TierIndex: 1,
 			BanUntilSec: activeUntil, OffenseWindowStartSec: now.Add(-time.Minute).Unix(),
-			OffenseCount: 1, LastTriggerSec: now.Unix(),
+			OffenseCount: 1, LastTriggerSec: activeStarted,
 		},
 		{
 			Scope: ban.ScopeGlobal, IP: "2001:db8::5", Family: 6,
 			DayKey: "2026-12-19", DailyBanCount: 1, TierIndex: 0,
-			BanUntilSec: expiredUntil, LastTriggerSec: now.Add(-2 * time.Minute).Unix(),
+			BanUntilSec: expiredUntil, LastTriggerSec: expiredStarted,
+		},
+		{
+			Scope: ban.ScopeSite, SiteID: siteA.ID, IP: "198.51.100.99", Family: 4,
+			DayKey: "2026-12-19", OffenseWindowStartSec: now.Add(-30 * time.Second).Unix(),
+			OffenseCount: 1,
 		},
 	})
 	if err := env.st.ReplaceBanRuntimeStates(t.Context(), []ban.RuntimeState{
@@ -472,33 +479,54 @@ func TestActiveBansAPIAndAutoUnban(t *testing.T) {
 		t.Fatalf("GET active status=all = %d, body = %s", resp.StatusCode, body)
 	}
 	all := decodeJSON[activeBanListResponse](t, body)
-	if len(all.Manual) != 3 || len(all.Auto) != 2 {
+	if len(all.Manual) != 3 || len(all.Auto) != 3 {
 		t.Fatalf("status=all response = %+v", all)
 	}
-	if all.AutoTotal != 2 || all.NextCursor != 0 {
+	if all.AutoTotal != 3 || all.NextCursor != 0 {
 		t.Fatalf("status=all totals = %+v", all)
 	}
-	var sawActive, sawExpired bool
+	if strings.Contains(string(body), "1970-01-01") {
+		t.Fatalf("status=all response formatted an empty ban timestamp as epoch: %s", body)
+	}
+	var sawActive, sawExpired, sawTracking bool
 	for _, entry := range all.Auto {
 		switch {
 		case entry.Scope == ban.ScopeSite && entry.SiteID == siteA.ID &&
 			entry.IP == "198.51.100.5" && entry.Family == 4:
 			sawActive = true
 			if !entry.Active || entry.RemainingSec != 600 || entry.DailyBanCount != 2 ||
-				entry.TierIndex != 1 || entry.BanUntilUnix != activeUntil {
+				entry.TierIndex != 1 || entry.BanUntilUnix != activeUntil ||
+				entry.BanStartedUnix != activeStarted ||
+				entry.BanUntil == nil ||
+				*entry.BanUntil != time.Unix(activeUntil, 0).UTC().Format(time.RFC3339) ||
+				entry.BanStartedAt == nil ||
+				*entry.BanStartedAt != time.Unix(activeStarted, 0).UTC().Format(time.RFC3339) {
 				t.Fatalf("active auto entry = %+v", entry)
 			}
 		case entry.Scope == ban.ScopeGlobal && entry.SiteID == "" &&
 			entry.IP == "2001:db8::5" && entry.Family == 6:
 			sawExpired = true
-			if entry.Active || entry.RemainingSec != 0 {
+			if entry.Active || entry.RemainingSec != 0 || entry.BanUntilUnix != expiredUntil ||
+				entry.BanStartedUnix != expiredStarted ||
+				entry.BanUntil == nil ||
+				*entry.BanUntil != time.Unix(expiredUntil, 0).UTC().Format(time.RFC3339) ||
+				entry.BanStartedAt == nil ||
+				*entry.BanStartedAt != time.Unix(expiredStarted, 0).UTC().Format(time.RFC3339) {
 				t.Fatalf("expired auto entry = %+v", entry)
+			}
+		case entry.Scope == ban.ScopeSite && entry.SiteID == siteA.ID &&
+			entry.IP == "198.51.100.99" && entry.Family == 4:
+			sawTracking = true
+			if entry.Active || entry.RemainingSec != 0 ||
+				entry.BanUntil != nil || entry.BanUntilUnix != 0 ||
+				entry.BanStartedAt != nil || entry.BanStartedUnix != 0 {
+				t.Fatalf("tracking-only auto entry = %+v", entry)
 			}
 		}
 	}
-	if !sawActive || !sawExpired {
-		t.Fatalf("status=all auto entries active=%v expired=%v: %+v",
-			sawActive, sawExpired, all.Auto)
+	if !sawActive || !sawExpired || !sawTracking {
+		t.Fatalf("status=all auto entries active=%v expired=%v tracking=%v: %+v",
+			sawActive, sawExpired, sawTracking, all.Auto)
 	}
 	listCalls := module.callsFor(banadmin.OpListActive)
 	if len(listCalls) == 0 || listCalls[len(listCalls)-1].body[8] != 0 {

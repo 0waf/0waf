@@ -1,169 +1,227 @@
-import { Link } from 'react-router-dom';
-import {
-  Activity,
-  Globe2,
-  Rocket,
-  Server,
-  ShieldCheck,
-  Timer,
-} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useApiClient } from '../api/context';
-import type { EventStatsCount } from '../api/types';
 import { EmptyRulesBanner } from '../components/EmptyRulesBanner';
 import {
-  DeployerSummaryPanel,
-  EventStatsPanel,
-  SitesSummaryPanel,
-  SystemHealthPanel,
-} from '../components/OverviewPanels';
+  AttentionList,
+  OverviewHeader,
+  OverviewKpis,
+  OverviewTechnicalDetails,
+} from '../components/overview/OverviewChrome';
+import {
+  EventTrendPanel,
+  FamilyPanel,
+  ResourcePanel,
+  SiteProtectionPanel,
+  StagePanel,
+  TopRulesPanel,
+  TrafficCompositionPanel,
+  TrafficTrendPanel,
+} from '../components/overview/OverviewPanels';
 import { useAsyncData } from '../hooks/useAsyncData';
 import {
-  deployerDriftLabel,
-} from '../lib/deployerDrift';
-import { eventFamilyLabel, eventStageLabel } from '../lib/events';
-import { buildRuleCatalogIndex } from '../lib/eventLabels';
-import { MetricCard } from '../components/ui';
-import { formatNumber, formatUptime } from '../lib/format';
-import {
-  eventServiceFoot,
-  eventServiceState,
-  healthMetricFoot,
+  buildAttentionItems,
+  overviewRangeWindow,
   overviewServiceState,
-  statsMetricFoot,
-  syncCardHint,
+  overviewSummaryText,
+  parseOverviewRange,
+  summarizeRuleFeed,
+  summarizeSites,
+  type OverviewRange,
 } from '../lib/overviewPresentation';
-import {
-  deployerState,
-  packState,
-  serviceState,
-} from '../lib/systemPresentation';
 
 export function OverviewPage() {
   const client = useApiClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const range = parseOverviewRange(searchParams.get('range'));
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const rangeWindow = useMemo(
+    () => overviewRangeWindow(range, new Date()),
+    [range, refreshTick],
+  );
+
   const health = useAsyncData('overview-health', () => client.getHealth());
   const system = useAsyncData('overview-system', () => client.getSystemStatus());
   const sites = useAsyncData('overview-sites', () => client.listSites());
-  const stats = useAsyncData('overview-event-stats', () => client.getEventStats());
-  const ruleCatalog = useAsyncData(
-    'overview-rule-catalog',
-    () => client.getRuleCatalog().catch(() => undefined),
+  const stats = useAsyncData(
+    `overview-event-stats:${refreshTick}:${rangeWindow.from}:${rangeWindow.to}:${rangeWindow.bucket}`,
+    () => client.getEventStats(rangeWindow),
+  );
+  const traffic = useAsyncData(
+    `overview-traffic-stats:${refreshTick}:${rangeWindow.from}:${rangeWindow.to}:${rangeWindow.bucket}`,
+    () => client.getTrafficStats(rangeWindow),
+  );
+  const rules = useAsyncData('overview-rules', () => client.getRuleCatalog());
+  const certificates = useAsyncData('overview-certificates', () => client.listCertificates());
+  const bans = useAsyncData('overview-active-bans', () => client.listActiveBans({ limit: 1 }));
+  const ruleFeed = useAsyncData('overview-rule-feed', () => client.getRuleFeed());
+
+  const loadingFlags = [
+    health.loading,
+    system.loading,
+    sites.loading,
+    stats.loading,
+    traffic.loading,
+    rules.loading,
+    certificates.loading,
+    bans.loading,
+    ruleFeed.loading,
+  ];
+  const anyLoading = loadingFlags.some(Boolean);
+  const hasErrors = Boolean(
+    health.error
+    || system.error
+    || sites.error
+    || stats.error
+    || traffic.error
+    || rules.error
+    || certificates.error
+    || bans.error
+    || ruleFeed.error,
   );
 
   const service = overviewServiceState(health, system);
-  const driftState = system.data?.deployer?.drift?.state;
-  const driftLabel = deployerDriftLabel(driftState);
-  const eventService = eventServiceState(system.data?.events?.status);
-  const storage = serviceState(system.data?.storage?.status);
-  const pack = packState(system.data?.pack?.status);
-  const deployer = deployerState(system.data?.deployer?.status);
+  const sitesSummary = sites.data ? summarizeSites(sites.data) : undefined;
+  const summary = overviewSummaryText({
+    anyLoading,
+    hasErrors,
+    serviceLabel: service.label,
+    driftState: system.data?.deployer?.drift?.state,
+    sitesSummary,
+  });
+  const ruleSummary = summarizeRuleFeed(rules.data, ruleFeed.data);
+  const attentionItems = buildAttentionItems({
+    health: health.data,
+    healthError: health.error,
+    system: system.data,
+    systemError: system.error,
+    sites: sites.data,
+    sitesError: sites.error,
+    eventStats: stats.data,
+    eventStatsError: stats.error,
+    trafficStats: traffic.data,
+    trafficStatsError: traffic.error,
+    certificates: certificates.data,
+    certificatesError: certificates.error,
+    bans: bans.data,
+    bansError: bans.error,
+    rules: rules.data,
+    rulesError: rules.error,
+    ruleFeed: ruleFeed.data,
+    ruleFeedError: ruleFeed.error,
+  });
 
-  const catalog = ruleCatalog.data;
-  const catalogFamilies = catalog?.families ?? [];
-  const catalogNames = buildRuleCatalogIndex(catalog).rules;
-  const familyItems = (stats.data?.by_family ?? []).map((item: EventStatsCount) => ({
-    key: item.key,
-    label: eventFamilyLabel(
-      item.key,
-      catalogFamilies.find((family) => family.id === item.key)?.name,
-    ),
-    count: item.count,
-  }));
-  const stageItems = (stats.data?.by_stage ?? []).map((item: EventStatsCount) => ({
-    key: item.key,
-    label: eventStageLabel(item.key),
-    count: item.count,
-  }));
-  const topRuleItems = (stats.data?.top_rules ?? [])
-    .map((item: EventStatsCount) => ({
-      key: item.key,
-      label: catalogNames.get(item.key)?.name ?? '',
-      count: item.count,
-    }))
-    .filter((item) => item.label);
+  useEffect(() => {
+    if (!anyLoading) {
+      setUpdatedAt(new Date().toISOString());
+    }
+  }, [anyLoading]);
+
+  const refreshAll = () => {
+    setRefreshTick((value) => value + 1);
+    health.reload();
+    system.reload();
+    sites.reload();
+    rules.reload();
+    certificates.reload();
+    bans.reload();
+    ruleFeed.reload();
+  };
+
+  const changeRange = (next: OverviewRange) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === '24h') nextParams.delete('range');
+    else nextParams.set('range', next);
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const emptyRules = Boolean(rules.data && rules.data.vuln.length === 0);
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">运行概览</p>
-          <h1 className="page-title">总览</h1>
-          <p className="page-subtitle">
-            查看服务运行状态、防护站点、攻击事件和运行同步情况。
-          </p>
-        </div>
-        <div className="actions">
-          <Link className="button" to="/system"><Server size={15} /> 系统状态</Link>
-          <Link className="button primary" to="/sites"><Globe2 size={15} /> 防护站点</Link>
+    <div className="page overview-page">
+      <OverviewHeader
+        range={range}
+        onRangeChange={changeRange}
+        onRefresh={refreshAll}
+        refreshing={anyLoading}
+        updatedAt={updatedAt}
+        summary={summary}
+      />
+
+      {emptyRules && <EmptyRulesBanner />}
+
+      <AttentionList
+        items={attentionItems}
+        loading={anyLoading}
+        incomplete={hasErrors}
+        onRefresh={refreshAll}
+      />
+
+      <OverviewKpis
+        serviceLabel={service.label}
+        system={system.data}
+        systemError={system.error}
+        healthError={health.error}
+        sites={sites.data}
+        sitesError={sites.error}
+        eventStats={stats.data}
+        eventStatsError={stats.error}
+        trafficStats={traffic.data}
+        trafficStatsError={traffic.error}
+        rulesError={rules.error}
+        ruleFeedError={ruleFeed.error}
+        ruleSummary={ruleSummary}
+      />
+
+      <div className="overview-grid overview-grid-primary">
+        <TrafficTrendPanel traffic={traffic} rangeWindow={rangeWindow} />
+        <div className="stack gap-18">
+          <TrafficCompositionPanel traffic={traffic} rangeWindow={rangeWindow} />
+          <StagePanel stats={stats} />
         </div>
       </div>
 
-      {catalog && catalog.vuln.length === 0 && <EmptyRulesBanner />}
-
-      <div className="status-strip" role="group" aria-label="系统关键状态">
-        <MetricCard
-          icon={<ShieldCheck size={14} />}
-          title="系统健康"
-          value={service.label}
-          foot={healthMetricFoot(health)}
-        />
-        <MetricCard
-          icon={<Globe2 size={14} />}
-          title="防护站点"
-          value={sites.data ? formatNumber(sites.data.length) : '—'}
-          foot={sites.error ? '读取失败' : '已配置站点'}
-        />
-        <MetricCard
-          icon={<Activity size={14} />}
-          title="攻击事件"
-          value={stats.data ? formatNumber(stats.data.total_events) : '—'}
-          foot={statsMetricFoot(stats)}
-        />
-        <MetricCard
-          icon={<Timer size={14} />}
-          title="运行时长"
-          value={system.data ? formatUptime(system.data.uptime_seconds) : '—'}
-          foot={system.data ? `版本 ${system.data.version || '未知'}` : '等待系统状态'}
-          small
-        />
-        <MetricCard
-          icon={<Rocket size={14} />}
-          title="运行同步"
-          value={driftLabel}
-          foot={syncCardHint(driftState)}
-          small
-        />
-        <MetricCard
-          icon={<Server size={14} />}
-          title="事件服务"
-          value={eventService.presentation.label}
-          foot={eventServiceFoot(eventService.ok, eventService.known)}
-          small
-        />
-      </div>
-
-      <div className="layout-main">
-        <div className="stack">
-          <SystemHealthPanel
-            health={health}
-            system={system}
-            service={service}
-            storage={storage}
-            pack={pack}
-            events={eventService.presentation}
-          />
-          <SitesSummaryPanel sites={sites} />
-        </div>
-
-        <div className="stack">
-          <EventStatsPanel
+      <div className="overview-grid overview-grid-primary">
+        <EventTrendPanel stats={stats} rangeWindow={rangeWindow} />
+        <div className="stack gap-18">
+          <FamilyPanel
             stats={stats}
-            familyItems={familyItems}
-            stageItems={stageItems}
-            topRuleItems={topRuleItems}
+            rules={rules.data}
+            rulesError={rules.error}
+            onRetryRules={rules.reload}
           />
-          <DeployerSummaryPanel system={system} deployer={deployer} />
+          <TopRulesPanel
+            stats={stats}
+            rules={rules.data}
+            rulesError={rules.error}
+            onRetryRules={rules.reload}
+          />
         </div>
       </div>
+
+      <div className="overview-grid overview-grid-sites">
+        <SiteProtectionPanel
+          sites={sites}
+          eventStats={stats}
+          rulesError={rules.error}
+        />
+        <ResourcePanel
+          certificates={certificates}
+          bans={bans}
+          system={system.data}
+          ruleSummary={ruleSummary}
+          ruleFeedError={ruleFeed.error}
+        />
+      </div>
+
+      <OverviewTechnicalDetails
+        system={system.data}
+        eventStats={stats.data}
+        trafficStats={traffic.data}
+        ruleFeed={ruleFeed.data}
+        rules={rules.data}
+      />
     </div>
   );
 }

@@ -45,26 +45,39 @@ type siteListItemResponse struct {
 // siteConfigResponse is the shared configuration projection used by both
 // the active-site and revision-detail responses.
 type siteConfigResponse struct {
-	Host          string                  `json:"host"`
-	ListenerIDs   []string                `json:"listener_ids"`
-	UpstreamHost  string                  `json:"upstream_host,omitempty"`
-	CertificateID string                  `json:"certificate_id,omitempty"`
-	CustomConfig  string                  `json:"custom_config,omitempty"`
-	BlockPage     *blockpage.Override     `json:"block_page,omitempty"`
-	Upstream      siteconfig.UpstreamPool `json:"upstream"`
-	Policy        policy.Document         `json:"policy"`
+	Host              string                  `json:"host"`
+	ListenerIDs       []string                `json:"listener_ids"`
+	UpstreamHost      string                  `json:"upstream_host,omitempty"`
+	CertificateID     string                  `json:"certificate_id,omitempty"`
+	CustomConfig      string                  `json:"custom_config,omitempty"`
+	RequestHeaders    *[]domain.RequestHeader `json:"request_headers,omitempty"`
+	ClientMaxBodySize *int                    `json:"client_max_body_size,omitempty"`
+	BlockPage         *blockpage.Override     `json:"block_page,omitempty"`
+	Upstream          siteconfig.UpstreamPool `json:"upstream"`
+	Policy            policy.Document         `json:"policy"`
 }
 
 func siteConfigResponseFrom(doc siteconfig.Document) siteConfigResponse {
+	headers := domain.DefaultRequestHeaders()
+	if doc.RequestHeaders != nil {
+		headers = make([]domain.RequestHeader, len(*doc.RequestHeaders))
+		copy(headers, *doc.RequestHeaders)
+	}
+	clientMaxBodySize := doc.Policy.WAF.Body.StreamLimit
+	if doc.ClientMaxBodySize != nil {
+		clientMaxBodySize = *doc.ClientMaxBodySize
+	}
 	return siteConfigResponse{
-		Host:          doc.Host,
-		ListenerIDs:   doc.ListenerIDs,
-		UpstreamHost:  doc.UpstreamHost,
-		CertificateID: doc.CertificateID,
-		CustomConfig:  doc.CustomConfig,
-		BlockPage:     doc.BlockPage,
-		Upstream:      doc.Upstream,
-		Policy:        doc.Policy,
+		Host:              doc.Host,
+		ListenerIDs:       doc.ListenerIDs,
+		UpstreamHost:      doc.UpstreamHost,
+		CertificateID:     doc.CertificateID,
+		CustomConfig:      doc.CustomConfig,
+		RequestHeaders:    &headers,
+		ClientMaxBodySize: &clientMaxBodySize,
+		BlockPage:         doc.BlockPage,
+		Upstream:          doc.Upstream,
+		Policy:            doc.Policy,
 	}
 }
 

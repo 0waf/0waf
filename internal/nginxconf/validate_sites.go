@@ -13,6 +13,7 @@ type preparedSite struct {
 	host           string
 	upstreamHost   string
 	customConfig   string
+	requestHeaders []domain.RequestHeader
 	listenerIDs    []string
 	certPath       string
 	certKeyPath    string
@@ -106,6 +107,10 @@ func prepareSite(
 	if err != nil {
 		return preparedSite{}, fmt.Errorf("%s.custom_config: %w", field, err)
 	}
+	requestHeaders, err := prepareRequestHeaders(field+".request_headers", site.RequestHeaders)
+	if err != nil {
+		return preparedSite{}, err
+	}
 	listenerIDs, hasHTTPS, err := prepareSiteListeners(
 		field,
 		site,
@@ -147,6 +152,7 @@ func prepareSite(
 		host:           host,
 		upstreamHost:   upstreamHost,
 		customConfig:   customConfig,
+		requestHeaders: requestHeaders,
 		listenerIDs:    listenerIDs,
 		certPath:       certPath,
 		certKeyPath:    certKeyPath,
@@ -156,6 +162,16 @@ func prepareSite(
 		blockPage:      blockPage,
 		policyRevision: site.PolicyRevision,
 	}, nil
+}
+
+func prepareRequestHeaders(
+	field string,
+	input *[]domain.RequestHeader,
+) ([]domain.RequestHeader, error) {
+	if input == nil {
+		return domain.DefaultRequestHeaders(), nil
+	}
+	return domain.NormalizeRequestHeaders(field, *input)
 }
 
 func prepareBlockPagePaths(

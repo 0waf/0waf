@@ -100,6 +100,7 @@ func TestUsageTextReflectsCurrentSubcommands(t *testing.T) {
 		"wafd control --config <path> [--ui-dir <path>]",
 		"wafd deployer",
 		"wafd logd",
+		"wafd log-send",
 		"wafd validate",
 		"wafd pack --policy <json> --out <pack> [--rules <json>]",
 		"waf-eval",
@@ -553,6 +554,30 @@ func TestWrapControlHandlerEnforcesSecureExternalExposure(t *testing.T) {
 	rec = request("127.0.0.1:4321", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("loopback local recovery status = %d, want 200", rec.Code)
+	}
+}
+
+func TestControlRequiresSecureTransport(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		listen        string
+		allowInsecure bool
+		want          bool
+	}{
+		{name: "loopback default", listen: "127.0.0.1:8443", want: false},
+		{name: "non-loopback default", listen: "0.0.0.0:8443", want: true},
+		{name: "non-loopback allow insecure", listen: "0.0.0.0:8443", allowInsecure: true, want: false},
+		{name: "loopback allow insecure", listen: "127.0.0.1:8443", allowInsecure: true, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.ControlConfig{Listen: tc.listen, AllowInsecure: tc.allowInsecure}
+			if got := cfg.RequiresSecureTransport(); got != tc.want {
+				t.Fatalf("RequiresSecureTransport() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

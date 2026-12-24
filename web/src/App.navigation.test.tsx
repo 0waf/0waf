@@ -42,6 +42,94 @@ const ruleCatalog = {
   package: { schema_version: 1, rules: [] },
 };
 
+const syslogConfig = {
+  enabled: true,
+  transport: 'tcp',
+  address: 'siem.example:514',
+  facility: 'local0',
+  hostname: '',
+  max_message_bytes: 33792,
+  timeout: '5s',
+  queue_capacity: 2048,
+  queue_max_bytes: 8388608,
+  sources: {
+    events: true,
+    audit: false,
+    ops: {
+      enabled: false,
+      min_level: 'info',
+      wafd: true,
+      nginx: true,
+      entrypoint: true,
+      nginx_log_file: '/etc/waf/nginx/error.log',
+    },
+  },
+  tls: {
+    server_name: '',
+    ca_file: '',
+    client_cert_file: '',
+    client_key_file: '',
+    insecure_skip_verify: false,
+  },
+};
+
+const syslogResponse = {
+  config: syslogConfig,
+  source: 'config',
+  has_override: false,
+  baseline: syslogConfig,
+  runtime: {
+    available: true,
+    enabled: true,
+    connected: true,
+    transport: 'tcp',
+    address: 'siem.example:514',
+    config_sha256: 'a'.repeat(64),
+    applied_at: '2026-12-21T08:00:00Z',
+    reconnects: 0,
+    last_error: '',
+    last_error_at: '',
+    tls_insecure_skip_verify: false,
+    lanes: {
+      events: {
+        enabled: true,
+        sent: 0,
+        failed: 0,
+        queue_dropped: 0,
+        oversized_dropped: 0,
+        queue_depth: 0,
+        queue_capacity: 2048,
+        queue_bytes: 0,
+        queue_max_bytes: 8388608,
+      },
+      audit: {
+        enabled: false,
+        sent: 0,
+        failed: 0,
+        queue_dropped: 0,
+        oversized_dropped: 0,
+        queue_depth: 0,
+        queue_capacity: 2048,
+        queue_bytes: 0,
+        queue_max_bytes: 8388608,
+      },
+      ops: {
+        enabled: false,
+        sent: 0,
+        failed: 0,
+        queue_dropped: 0,
+        oversized_dropped: 0,
+        queue_depth: 0,
+        queue_capacity: 2048,
+        queue_bytes: 0,
+        queue_max_bytes: 8388608,
+      },
+    },
+    ingest_rejected: 0,
+    config_change_dropped: 0,
+  },
+};
+
 function renderRoute(initialEntry: string) {
   const client = createHttpClient({
     baseUrl: '/api/v1',
@@ -93,5 +181,34 @@ describe('App rule feed navigation', () => {
     expect(within(breadcrumb).getByText('规则更新')).toBeInTheDocument();
     expect(fetchMock.mock.calls.map(([input]) => String(input)))
       .toEqual(expect.arrayContaining(['/api/v1/rule-feed', '/api/v1/rule-catalog']));
+  });
+
+  it('registers /syslog with an active navigation entry and breadcrumb', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/session') {
+        return json({ auth_enabled: false, authenticated: false });
+      }
+      if (url === '/healthz') {
+        return json({
+          status: 'ok',
+          service: 'wafd',
+          role: 'control',
+          time: '2026-12-20T09:00:00Z',
+        });
+      }
+      if (url === '/api/v1/syslog') return json(syslogResponse);
+      throw new Error(`unexpected request ${url}`);
+    });
+
+    renderRoute('/syslog');
+    expect(await screen.findByRole('heading', { name: '日志外发' })).toBeInTheDocument();
+    const navLink = screen.getByRole('link', { name: '日志外发' });
+    expect(navLink).toHaveAttribute('href', '/syslog');
+    expect(navLink).toHaveAttribute('aria-current', 'page');
+    const breadcrumb = screen.getByRole('navigation', { name: '当前位置' });
+    expect(within(breadcrumb).getByText('日志外发')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([input]) => String(input)))
+      .toContain('/api/v1/syslog');
   });
 });

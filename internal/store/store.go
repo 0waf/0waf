@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	_ "modernc.org/sqlite"
 )
@@ -38,6 +39,9 @@ var (
 // Store is a single-writer handle for the control database.
 type Store struct {
 	db *sql.DB
+
+	auditMu   sync.RWMutex
+	auditSink func(AuditEntry)
 }
 
 // Open opens the SQLite database, applies the required connection PRAGMAs,

@@ -53,7 +53,7 @@
 | `waf_body_mode header_only\|stream\|buffer` | `location` | `stream` | Body 检测模式 |
 | `waf_body_window <size>` | `location` | 默认 `64k`；策略范围 `8k`–`1m` | 滑动窗口大小 |
 | `waf_body_overlap <size>` | `location` | 默认 `4k`；至少 `1k` 且小于 window | 窗口重叠，避免跨边界漏检 |
-| `waf_body_stream_limit <size>` | `location` | 默认 `16m`；`1`–`1g` | 参与检测的最大 Body 字节数；控制面同时写入 `client_max_body_size` |
+| `waf_body_stream_limit <size>` | `location` | 默认 `16m`；`1`–`1g` | 参与检测的最大 Body 字节数；不决定 `client_max_body_size`（由站点的 `client_max_body_size` 单独渲染，缺省等于该值） |
 | `waf_stream_forward on\|off` | `location` | 默认 `off`；仅 `stream` 模式可用 | 开启后判定前可向上游转发前缀；事件记录已转发字节数 |
 | `waf_block_page default\|ban\|cc <path>` | `location` | 可选 | 指定场景的静态拦截页面；路径必须为内容寻址文件 |
 | `waf_status` | `location` | 仅诊断 server | 返回 `/__waf/status` JSON |
@@ -117,12 +117,17 @@ http {
             waf_body_overlap 4k;
             waf_body_stream_limit 16m;
             waf_stream_forward off;
+            # 缺省时等于 stream_limit；站点显式配置为 0 时输出 client_max_body_size 0;
             client_max_body_size 16m;
             proxy_request_buffering on;
             proxy_http_version 1.1;
             proxy_set_header Host $host;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $waf_connection_upgrade;
+            # 来自站点的 request_headers；字段缺省时输出以下默认三项
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto $scheme;
             proxy_buffering off;
             proxy_read_timeout 3600s;
             proxy_send_timeout 3600s;
@@ -155,6 +160,8 @@ http {
 
 - `proxy_set_header Host` 默认使用 `$host`，站点设置 `upstream_host` 时使用该值；
 - `Upgrade`/`Connection` 转发与 `proxy_buffering off`，支持 WebSocket 与 SSE；
+- `proxy_set_header` 请求头由站点 `request_headers` 列表配置（最多 32 项、名称大小写不敏感唯一，保留 `Host`/`Connection`/`Upgrade`/`Content-Length`/`Transfer-Encoding`）；字段缺省时输出 `X-Real-IP $remote_addr`、`X-Forwarded-For $remote_addr`、`X-Forwarded-Proto $scheme`；
+- `client_max_body_size` 由站点 `client_max_body_size` 渲染，允许 `0`（NGINX 不限制）或 `1`–`1 GiB`；字段缺省时等于 `waf_body_stream_limit`；WAF 检测仍以 `waf_body_stream_limit` 为预算；
 - 上游读/写超时为 `3600s`；
 - `header_only` 与 `stream_forward=on` 生成 `proxy_request_buffering off`；缓冲的 `stream` 与 `buffer` 生成 `proxy_request_buffering on`；
 - HTTPS 回源生成 `proxy_ssl_server_name`、`proxy_ssl_verify` 与可选 `proxy_ssl_name`；

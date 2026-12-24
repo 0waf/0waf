@@ -120,9 +120,11 @@ export function CertificateAPIKeyPanel() {
       }
     >
       {!open ? (
-        <div className="micro muted">仅保存哈希，不显示明文；展开后可生成、更新或清除。</div>
+        <div className="panel-body micro muted">
+          仅保存哈希，不显示明文；展开后可生成、更新或清除。
+        </div>
       ) : (
-        <div className="stack gap-14">
+        <div className="panel-body stack gap-14">
           {loading && !status ? (
             <InlineNote tone="info">正在加载外部 API Key 状态…</InlineNote>
           ) : (
@@ -151,7 +153,7 @@ export function CertificateAPIKeyPanel() {
               hint="32-256 个可见 ASCII 字符，不能含空白或控制字符；建议使用“生成”创建 256 位随机密钥。保存后只保留哈希。"
               error={fieldError}
             >
-              <div className="row gap-10">
+              <div className="input-action-row">
                 <input
                   id="certificate-api-key"
                   name="api_key"
@@ -198,7 +200,7 @@ export function CertificateAPIKeyPanel() {
           </form>
 
           <InlineNote tone="info">
-            外部证书接口使用 X-API-Key 请求头认证；证书更新只接受到期时间晚于当前证书的新证书。
+            外部证书接口使用 X-API-Key 请求头认证；证书更新接受到期时间晚于当前证书的新证书，重复提交当前相同证书会幂等返回成功。
           </InlineNote>
         </div>
       )}

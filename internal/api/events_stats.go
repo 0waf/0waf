@@ -30,10 +30,31 @@ type eventStatsResponse struct {
 	Observed     int64                      `json:"observed"`
 	Allowed      int64                      `json:"allowed"`
 	WouldBlock   int64                      `json:"would_block"`
+	Previous     eventStatsPreviousResponse `json:"previous"`
+	BySite       []eventSiteStatsResponse   `json:"by_site"`
 	ByStage      []eventStatsCountResponse  `json:"by_stage"`
 	ByFamily     []eventStatsCountResponse  `json:"by_family"`
 	TopRules     []eventStatsCountResponse  `json:"top_rules"`
 	Buckets      []eventStatsBucketResponse `json:"buckets"`
+}
+
+type eventStatsPreviousResponse struct {
+	From        string `json:"from"`
+	To          string `json:"to"`
+	TotalEvents int64  `json:"total_events"`
+	Blocked     int64  `json:"blocked"`
+	Observed    int64  `json:"observed"`
+	Allowed     int64  `json:"allowed"`
+	WouldBlock  int64  `json:"would_block"`
+}
+
+type eventSiteStatsResponse struct {
+	Key        string `json:"key"`
+	Total      int64  `json:"total"`
+	Blocked    int64  `json:"blocked"`
+	Observed   int64  `json:"observed"`
+	Allowed    int64  `json:"allowed"`
+	WouldBlock int64  `json:"would_block"`
 }
 
 type eventStatsCountResponse struct {
@@ -111,10 +132,20 @@ func eventStatsResponseFrom(stats logd.EventStats) eventStatsResponse {
 		Observed:     stats.Observed,
 		Allowed:      stats.Allowed,
 		WouldBlock:   stats.WouldBlock,
-		ByStage:      eventStatsCountsResponse(stats.ByStage),
-		ByFamily:     eventStatsCountsResponse(stats.ByFamily),
-		TopRules:     eventStatsCountsResponse(stats.TopRules),
-		Buckets:      make([]eventStatsBucketResponse, 0, len(stats.Buckets)),
+		Previous: eventStatsPreviousResponse{
+			From:        stats.Previous.From.UTC().Format(time.RFC3339Nano),
+			To:          stats.Previous.To.UTC().Format(time.RFC3339Nano),
+			TotalEvents: stats.Previous.TotalEvents,
+			Blocked:     stats.Previous.Blocked,
+			Observed:    stats.Previous.Observed,
+			Allowed:     stats.Previous.Allowed,
+			WouldBlock:  stats.Previous.WouldBlock,
+		},
+		BySite:   eventSiteStatsResponses(stats.BySite),
+		ByStage:  eventStatsCountsResponse(stats.ByStage),
+		ByFamily: eventStatsCountsResponse(stats.ByFamily),
+		TopRules: eventStatsCountsResponse(stats.TopRules),
+		Buckets:  make([]eventStatsBucketResponse, 0, len(stats.Buckets)),
 	}
 	for _, bucket := range stats.Buckets {
 		response.Buckets = append(response.Buckets, eventStatsBucketResponse{
@@ -124,6 +155,21 @@ func eventStatsResponseFrom(stats logd.EventStats) eventStatsResponse {
 			Observed:   bucket.Observed,
 			Allowed:    bucket.Allowed,
 			WouldBlock: bucket.WouldBlock,
+		})
+	}
+	return response
+}
+
+func eventSiteStatsResponses(counts []logd.EventSiteCount) []eventSiteStatsResponse {
+	response := make([]eventSiteStatsResponse, 0, len(counts))
+	for _, count := range counts {
+		response = append(response, eventSiteStatsResponse{
+			Key:        count.SiteID,
+			Total:      count.Total,
+			Blocked:    count.Blocked,
+			Observed:   count.Observed,
+			Allowed:    count.Allowed,
+			WouldBlock: count.WouldBlock,
 		})
 	}
 	return response
