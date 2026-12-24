@@ -4,10 +4,10 @@
 
 ## 1. 支持范围
 
-- 版本：`v0.1.9`；初始仅支持 `linux/amd64`；
+- 版本：`v0.1.10`；初始仅支持 `linux/amd64`；
 - 部署形态：Docker Compose 单容器 appliance，`network_mode: host`，不使用端口映射；
 - 前置条件：Docker Engine 与 Docker Compose v2（`docker compose version` 可用）；
-- 发布镜像：`docker.io/0waf/0waf:v0.1.9`；不使用 Docker Official Images；
+- 发布镜像：`docker.io/0waf/0waf:v0.1.10`；不使用 Docker Official Images；
 - 镜像组成：固定版本 `0waf/libwaf` 基础镜像（NGINX 1.30.9 + 静态链接的 `ngx_http_waf_module.so`，无 `libwaf.so`）+ 从固定版本 `0waf/libwaf-tools` 复制的 `waf-eval` + `wafd` + Web 控制台 + GeoIP 数据；
 - 不提供宿主机直装脚本、systemd unit 或主机预检脚本；不要将 `wafd`、NGINX 或 `/etc/waf` 直接安装到宿主机；
 - 不支持多节点、HA、远程 Agent、enroll、mTLS 或跨节点 CC/封禁同步；
@@ -37,7 +37,7 @@ docker run -d \
   -e WAF_RULE_FEED_URL="${WAF_RULE_FEED_URL:-}" \
   -e WAF_RULE_FEED_TOKEN="${WAF_RULE_FEED_TOKEN:-}" \
   -e WAF_RULE_FEED_PUBLIC_KEY="${WAF_RULE_FEED_PUBLIC_KEY:-}" \
-  0waf/0waf:v0.1.9
+  0waf/0waf:v0.1.10
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -48,7 +48,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.9
+    image: 0waf/0waf:v0.1.10
 ```
 
 ```bash
@@ -663,7 +663,7 @@ docker compose -f compose.yaml -f compose.release.yaml up -d
 
 兼容性说明：
 
-- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.1.9` 前仍应备份（`control.db` 会自动迁移新增 `event_retention_config` 表）；
+- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.1.10` 前仍应备份（`control.db` 会自动迁移新增 `event_retention_config` 表）；
 - `v0.1.3` 起控制面默认仅监听 `127.0.0.1:8443` 且 `WAF_COOKIE_SECURE=true`；远程访问需显式配置 `WAF_CONTROL_LISTEN`、启用认证、保持 Secure Cookie，并配置 `WAF_CONTROL_TRUSTED_PROXIES`；受信任网络中的明文 HTTP 例外需显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭）；
 - 首次成功登录后会删除 `/var/lib/waf/initial-admin-password`，升级后请先读取该一次性密码；ban socket 改为 `/run/waf-ban/ban.sock` 并由 NGINX master 绑定，升级前应完成卷备份；
 - 旧卷不兼容时，先归档卷数据，再恢复匹配版本的备份或重新创建全新卷；
