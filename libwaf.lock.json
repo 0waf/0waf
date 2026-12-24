@@ -4,17 +4,17 @@
   "images": {
     "libwaf": {
       "ref": "0waf/libwaf",
-      "version": "v0.1.0",
-      "digest": "sha256:b0acc7ef8157f6e36108a2ab0c261d88c74bea9c098aafb5671ddc0b166e5afb",
-      "contract_sha256": "3a32bcb62484bedbc61e82e10549524c1ce0f7e87c8cb125e83c452cc028a62b",
-      "git_commit": "77607c773eb658601b309beeef7da88ab89d8e96"
+      "version": "v0.1.3",
+      "digest": "sha256:dcc0d19fee0b2fda6fd34788c53682027faa8b90e5f70320fcedea4ee75b2e71",
+      "contract_sha256": "7da0d5f43f0692e99912e1784a8d1a34eccff2290946d44f7d552a631f38372c",
+      "git_commit": "1b4aada26db322c7b48b5b159c2e317bbf4a8681"
     },
     "libwaf_tools": {
       "ref": "0waf/libwaf-tools",
-      "version": "v0.1.0",
-      "digest": "sha256:6b74d1aa3430e6df863e771bb89c6ebdb92a76ed43ea7fafe65180642fb728be",
-      "contract_sha256": "3b098780dd0e9e2834c335aa238d0aaeca8daf49640817a624a0ae6c04e56f4f",
-      "git_commit": "77607c773eb658601b309beeef7da88ab89d8e96"
+      "version": "v0.1.3",
+      "digest": "sha256:4f6a8e0fcfe0e3b860eb7fa6dae598285392c580e41fbedf62555bd58f5ccf25",
+      "contract_sha256": "858bc394730e6895d4eeeacd57440d4a6c8639ab35aae2dfbc9f4551905ceecf",
+      "git_commit": "1b4aada26db322c7b48b5b159c2e317bbf4a8681"
     }
   }
 }

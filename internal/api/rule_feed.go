@@ -210,6 +210,7 @@ func (a *API) writeRuleFeedError(
 	r *http.Request,
 	err error,
 ) {
+	safeDetail := rulefeed.SanitizeErrorDetail(err)
 	var applyErr *applyError
 	if errors.As(err, &applyErr) {
 		a.writeStoreOrApplyError(w, r, err)
@@ -218,40 +219,40 @@ func (a *API) writeRuleFeedError(
 	switch {
 	case errors.Is(err, rulefeed.ErrUnconfigured):
 		setAuditErrorCode(r, auditErrRuleFeedUnconfigured)
-		a.writeProblem(w, r, http.StatusBadRequest, err.Error())
+		a.writeProblem(w, r, http.StatusBadRequest, safeDetail)
 	case errors.Is(err, rulefeed.ErrInvalidInput), errors.Is(err, store.ErrInvalidInput):
 		setAuditErrorCode(r, auditErrValidationFailed)
-		a.writeProblem(w, r, http.StatusBadRequest, err.Error())
+		a.writeProblem(w, r, http.StatusBadRequest, safeDetail)
 	case errors.Is(err, rulefeed.ErrPublicKeyUnavailable):
 		setAuditErrorCode(r, auditErrRuleFeedKeyUnavailable)
-		a.writeProblem(w, r, http.StatusServiceUnavailable, err.Error())
+		a.writeProblem(w, r, http.StatusServiceUnavailable, safeDetail)
 	case errors.Is(err, rulefeed.ErrTokenKeyUnavailable):
 		setAuditErrorCode(r, auditErrRuleFeedTokenKeyUnavailable)
-		a.writeProblem(w, r, http.StatusServiceUnavailable, err.Error())
+		a.writeProblem(w, r, http.StatusServiceUnavailable, safeDetail)
 	case errors.Is(err, rulefeed.ErrUpstream):
 		setAuditErrorCode(r, auditErrRuleFeedUpstream)
-		a.writeProblem(w, r, http.StatusBadGateway, err.Error())
+		a.writeProblem(w, r, http.StatusBadGateway, safeDetail)
 	case errors.Is(err, rulefeed.ErrReplay):
 		setAuditErrorCode(r, auditErrRuleFeedReplay)
-		a.writeProblem(w, r, http.StatusUnprocessableEntity, err.Error())
+		a.writeProblem(w, r, http.StatusUnprocessableEntity, safeDetail)
 	case errors.Is(err, rulefeed.ErrDowngrade):
 		setAuditErrorCode(r, auditErrRuleFeedDowngrade)
-		a.writeProblem(w, r, http.StatusUnprocessableEntity, err.Error())
+		a.writeProblem(w, r, http.StatusUnprocessableEntity, safeDetail)
 	case errors.Is(err, rulefeed.ErrInvalidFeed):
 		setAuditErrorCode(r, auditErrRuleFeedInvalid)
-		a.writeProblem(w, r, http.StatusUnprocessableEntity, err.Error())
+		a.writeProblem(w, r, http.StatusUnprocessableEntity, safeDetail)
 	case errors.Is(err, rulefeed.ErrHistoryNotFound):
 		setAuditErrorCode(r, auditErrRuleFeedHistoryNotFound)
-		a.writeProblem(w, r, http.StatusNotFound, err.Error())
+		a.writeProblem(w, r, http.StatusNotFound, safeDetail)
 	case errors.Is(err, rulefeed.ErrAlreadyActive):
 		setAuditErrorCode(r, auditErrRuleFeedHistoryActive)
-		a.writeProblem(w, r, http.StatusConflict, err.Error())
+		a.writeProblem(w, r, http.StatusConflict, safeDetail)
 	case errors.Is(err, rulefeed.ErrHistoryInvalid):
 		setAuditErrorCode(r, auditErrRuleFeedHistoryInvalid)
-		a.writeProblem(w, r, http.StatusConflict, err.Error())
+		a.writeProblem(w, r, http.StatusConflict, safeDetail)
 	default:
 		setAuditErrorCode(r, auditErrRuleFeedApplyFailed)
-		a.logger.Error("rule feed operation failed", "error", err, "path", r.URL.Path)
+		a.logger.Error("rule feed operation failed", "error", safeDetail, "path", r.URL.Path)
 		a.writeProblem(w, r, http.StatusInternalServerError, "规则 feed 操作失败")
 	}
 }

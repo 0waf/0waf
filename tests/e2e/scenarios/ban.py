@@ -217,9 +217,9 @@ def _run_checks(
     client.login(password)
 
     sock_stat = appliance.exec(
-        "stat", "-c", "%a %U:%G", "/run/waf/ban.sock"
+        "stat", "-c", "%a %U:%G", "/run/waf-ban/ban.sock"
     ).stdout.strip()
-    reporter.require_eq(sock_stat, "660 www-data:waf", "ban admin socket permissions")
+    reporter.require_eq(sock_stat, "660 root:waf", "ban admin socket permissions")
 
     listener = client.post(
         "/api/v1/listeners",

@@ -100,6 +100,7 @@ func TestUsageTextReflectsCurrentSubcommands(t *testing.T) {
 		"wafd control --config <path> [--ui-dir <path>]",
 		"wafd deployer",
 		"wafd logd",
+		"wafd log-send",
 		"wafd validate",
 		"wafd pack --policy <json> --out <pack> [--rules <json>]",
 		"waf-eval",
@@ -510,6 +511,74 @@ func serveControlHandler(h http.Handler, method, target string) *httptest.Respon
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestWrapControlHandlerEnforcesSecureExternalExposure(t *testing.T) {
+	t.Parallel()
+
+	inner := &controlStubAPI{}
+	handler, err := wrapControlHandler(inner, []string{"10.0.0.0/8"}, true)
+	if err != nil {
+		t.Fatalf("wrapControlHandler: %v", err)
+	}
+
+	request := func(remote, proto string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.RemoteAddr = remote
+		if proto != "" {
+			req.Header.Set("X-Forwarded-Proto", proto)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := request("203.0.113.10:4321", "")
+	if rec.Code != http.StatusUpgradeRequired ||
+		rec.Header().Get("X-Frame-Options") != "DENY" ||
+		rec.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("plain remote request = status %d headers %v body=%s", rec.Code, rec.Header(), rec.Body.String())
+	}
+	rec = request("203.0.113.10:4321", "https")
+	if rec.Code != http.StatusUpgradeRequired {
+		t.Fatalf("untrusted spoofed X-Forwarded-Proto status = %d, want 426", rec.Code)
+	}
+	rec = request("10.0.0.5:4321", "http")
+	if rec.Code != http.StatusUpgradeRequired {
+		t.Fatalf("trusted proxy HTTP status = %d, want 426", rec.Code)
+	}
+	rec = request("10.0.0.5:4321", "https")
+	if rec.Code != http.StatusOK || rec.Header().Get("Strict-Transport-Security") == "" {
+		t.Fatalf("trusted proxy HTTPS response = %d headers %v", rec.Code, rec.Header())
+	}
+	rec = request("127.0.0.1:4321", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("loopback local recovery status = %d, want 200", rec.Code)
+	}
+}
+
+func TestControlRequiresSecureTransport(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		listen        string
+		allowInsecure bool
+		want          bool
+	}{
+		{name: "loopback default", listen: "127.0.0.1:8443", want: false},
+		{name: "non-loopback default", listen: "0.0.0.0:8443", want: true},
+		{name: "non-loopback allow insecure", listen: "0.0.0.0:8443", allowInsecure: true, want: false},
+		{name: "loopback allow insecure", listen: "127.0.0.1:8443", allowInsecure: true, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.ControlConfig{Listen: tc.listen, AllowInsecure: tc.allowInsecure}
+			if got := cfg.RequiresSecureTransport(); got != tc.want {
+				t.Fatalf("RequiresSecureTransport() = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 func writeControlTestFile(t *testing.T, path, content string) {

@@ -14,6 +14,11 @@ var (
 	// ErrSessionInvalid reports a session that exists but is expired or
 	// revoked.
 	ErrSessionInvalid = errors.New("admin session is expired or revoked")
+	// ErrLoginLocked reports that a client key is currently locked out.
+	ErrLoginLocked = errors.New("login is locked")
+	// ErrLoginBusy reports that all failed-attempt budget slots for a client
+	// key are already held by attempts that are still in flight.
+	ErrLoginBusy = errors.New("login attempt budget is exhausted")
 )
 
 // AdminSession is one server-side admin session. Only the SHA-256 hash of the
@@ -30,8 +35,16 @@ type AdminSession struct {
 // LoginFailureState is the persisted failed-login/lockout state for one
 // client key after recording a failed attempt.
 type LoginFailureState struct {
-	FailedAttempts int
-	LockedUntil    time.Time
+	FailedAttempts  int
+	PendingAttempts int
+	LockedUntil     time.Time
+}
+
+type loginRateLimitRow struct {
+	failedAttempts  int
+	pendingAttempts int
+	lockedUntil     time.Time
+	hasLock         bool
 }
 
 // CreateAdminSession inserts a new session keyed by the token hash.
@@ -298,6 +311,361 @@ func (s *Store) ResetLoginFailures(ctx context.Context, clientKey string) error 
 		clientKey,
 	); err != nil {
 		return fmt.Errorf("reset login failures: %w", err)
+	}
+	return nil
+}
+
+// ReserveLoginAttempt atomically checks for an active lockout and reserves one
+// unit of the failed-attempt budget before an Argon2id verification is started.
+// Finalized failures and in-flight reservations share the maxAttempts budget so
+// a burst of concurrent requests cannot all pass the lock check and run the KDF
+// after the threshold has been reached.
+//
+// On success the returned state reflects the incremented pending reservation.
+// ErrLoginLocked means the client key is locked out (the returned state carries
+// LockedUntil); ErrLoginBusy means every remaining budget slot is already held
+// by in-flight attempts.
+func (s *Store) ReserveLoginAttempt(
+	ctx context.Context,
+	clientKey string,
+	now time.Time,
+	maxAttempts int,
+	lockout time.Duration,
+) (LoginFailureState, error) {
+	if err := validateLoginRateLimitArgs(clientKey, maxAttempts, lockout); err != nil {
+		return LoginFailureState{}, err
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return LoginFailureState{}, fmt.Errorf("begin login attempt reservation: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	row, found, err := loadLoginRateLimitTx(ctx, tx, clientKey)
+	if err != nil {
+		return LoginFailureState{}, err
+	}
+	if !found {
+		if err := upsertLoginRateLimitTx(ctx, tx, clientKey, 0, 1, time.Time{}, now); err != nil {
+			return LoginFailureState{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return LoginFailureState{}, fmt.Errorf("commit login attempt reservation: %w", err)
+		}
+		return LoginFailureState{PendingAttempts: 1}, nil
+	}
+
+	failed := row.failedAttempts
+	pending := row.pendingAttempts
+	if row.hasLock {
+		if row.lockedUntil.After(now) {
+			return LoginFailureState{
+					FailedAttempts:  failed,
+					PendingAttempts: pending,
+					LockedUntil:     row.lockedUntil,
+				},
+				fmt.Errorf("%w until %s", ErrLoginLocked, formatStoredTime(row.lockedUntil))
+		}
+		// A finished lockout opens a fresh attempt window.
+		failed = 0
+		pending = 0
+	}
+
+	if failed >= maxAttempts {
+		// Fail closed if a legacy row reached the threshold without a lock.
+		lockedUntil := now.Add(lockout)
+		if err := upsertLoginRateLimitTx(ctx, tx, clientKey, failed, pending, lockedUntil, now); err != nil {
+			return LoginFailureState{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return LoginFailureState{}, fmt.Errorf("commit login lockout: %w", err)
+		}
+		return LoginFailureState{
+				FailedAttempts:  failed,
+				PendingAttempts: pending,
+				LockedUntil:     lockedUntil,
+			},
+			fmt.Errorf("%w until %s", ErrLoginLocked, formatStoredTime(lockedUntil))
+	}
+
+	if failed+pending >= maxAttempts {
+		return LoginFailureState{
+				FailedAttempts:  failed,
+				PendingAttempts: pending,
+			},
+			fmt.Errorf("%w: %d of %d attempts already reserved", ErrLoginBusy, failed+pending, maxAttempts)
+	}
+
+	pending++
+	if err := upsertLoginRateLimitTx(ctx, tx, clientKey, failed, pending, time.Time{}, now); err != nil {
+		return LoginFailureState{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return LoginFailureState{}, fmt.Errorf("commit login attempt reservation: %w", err)
+	}
+	return LoginFailureState{
+		FailedAttempts:  failed,
+		PendingAttempts: pending,
+	}, nil
+}
+
+// FinalizeLoginFailure converts one reserved in-flight attempt into a recorded
+// failure, setting locked_until atomically when maxAttempts is reached.
+func (s *Store) FinalizeLoginFailure(
+	ctx context.Context,
+	clientKey string,
+	now time.Time,
+	maxAttempts int,
+	lockout time.Duration,
+) (LoginFailureState, error) {
+	if err := validateLoginRateLimitArgs(clientKey, maxAttempts, lockout); err != nil {
+		return LoginFailureState{}, err
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return LoginFailureState{}, fmt.Errorf("begin login failure finalize: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	row, found, err := loadLoginRateLimitTx(ctx, tx, clientKey)
+	if err != nil {
+		return LoginFailureState{}, err
+	}
+	if !found {
+		failed := 1
+		var lockedUntil time.Time
+		if failed >= maxAttempts {
+			lockedUntil = now.Add(lockout)
+		}
+		if err := upsertLoginRateLimitTx(ctx, tx, clientKey, failed, 0, lockedUntil, now); err != nil {
+			return LoginFailureState{}, err
+		}
+		if err := pruneStaleLoginRateLimitsTx(ctx, tx, clientKey, now); err != nil {
+			return LoginFailureState{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return LoginFailureState{}, fmt.Errorf("commit login failure record: %w", err)
+		}
+		return LoginFailureState{
+			FailedAttempts: failed,
+			LockedUntil:    lockedUntil,
+		}, nil
+	}
+
+	if row.hasLock && row.lockedUntil.After(now) {
+		// Already locked: release the in-flight reservation without extending
+		// or incrementing the persisted failure count.
+		pending := row.pendingAttempts
+		if pending > 0 {
+			pending--
+		}
+		if err := upsertLoginRateLimitTx(
+			ctx, tx, clientKey, row.failedAttempts, pending, row.lockedUntil, now,
+		); err != nil {
+			return LoginFailureState{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return LoginFailureState{}, fmt.Errorf("commit login lockout read: %w", err)
+		}
+		return LoginFailureState{
+			FailedAttempts:  row.failedAttempts,
+			PendingAttempts: pending,
+			LockedUntil:     row.lockedUntil,
+		}, nil
+	}
+
+	failed := row.failedAttempts
+	pending := row.pendingAttempts
+	if row.hasLock && !row.lockedUntil.After(now) {
+		// A finished lockout starts a fresh attempt window.
+		failed = 0
+		pending = 0
+	}
+	if pending > 0 {
+		pending--
+	}
+	failed++
+	var lockedUntil time.Time
+	if failed >= maxAttempts {
+		lockedUntil = now.Add(lockout)
+	}
+	if err := upsertLoginRateLimitTx(ctx, tx, clientKey, failed, pending, lockedUntil, now); err != nil {
+		return LoginFailureState{}, err
+	}
+	if err := pruneStaleLoginRateLimitsTx(ctx, tx, clientKey, now); err != nil {
+		return LoginFailureState{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return LoginFailureState{}, fmt.Errorf("commit login failure record: %w", err)
+	}
+	return LoginFailureState{
+		FailedAttempts:  failed,
+		PendingAttempts: pending,
+		LockedUntil:     lockedUntil,
+	}, nil
+}
+
+// FinalizeLoginSuccess clears persisted failure state and all pending
+// reservations for clientKey after valid credentials are verified.
+func (s *Store) FinalizeLoginSuccess(ctx context.Context, clientKey string) error {
+	if err := validateClientKey(clientKey); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx,
+		"DELETE FROM login_rate_limits WHERE client_key = ?",
+		clientKey,
+	); err != nil {
+		return fmt.Errorf("reset login failures: %w", err)
+	}
+	return nil
+}
+
+// CancelLoginAttempt releases one reserved in-flight attempt slot without
+// recording a failure (for example after a KDF error or canceled request).
+func (s *Store) CancelLoginAttempt(
+	ctx context.Context,
+	clientKey string,
+	now time.Time,
+) error {
+	if err := validateClientKey(clientKey); err != nil {
+		return err
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin login attempt cancel: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	row, found, err := loadLoginRateLimitTx(ctx, tx, clientKey)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return nil
+	}
+	pending := row.pendingAttempts
+	if pending > 0 {
+		pending--
+	}
+	if pending == 0 && row.failedAttempts == 0 &&
+		(!row.hasLock || !row.lockedUntil.After(now)) {
+		if _, err := tx.ExecContext(ctx,
+			"DELETE FROM login_rate_limits WHERE client_key = ?", clientKey,
+		); err != nil {
+			return fmt.Errorf("delete idle login rate limit: %w", err)
+		}
+	} else if err := upsertLoginRateLimitTx(
+		ctx, tx, clientKey, row.failedAttempts, pending, row.lockedUntil, now,
+	); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit login attempt cancel: %w", err)
+	}
+	return nil
+}
+
+func validateLoginRateLimitArgs(clientKey string, maxAttempts int, lockout time.Duration) error {
+	if err := validateClientKey(clientKey); err != nil {
+		return err
+	}
+	if maxAttempts < 1 || maxAttempts > 100 {
+		return fmt.Errorf("%w: max failed attempts must be between 1 and 100", ErrInvalidInput)
+	}
+	if lockout <= 0 {
+		return fmt.Errorf("%w: lockout duration must be positive", ErrInvalidInput)
+	}
+	return nil
+}
+
+func loadLoginRateLimitTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	clientKey string,
+) (loginRateLimitRow, bool, error) {
+	var (
+		row         loginRateLimitRow
+		lockedUntil sql.NullString
+	)
+	err := tx.QueryRowContext(ctx, `
+		SELECT failed_attempts, pending_attempts, locked_until
+		FROM login_rate_limits
+		WHERE client_key = ?
+	`, clientKey).Scan(&row.failedAttempts, &row.pendingAttempts, &lockedUntil)
+	if errors.Is(err, sql.ErrNoRows) {
+		return loginRateLimitRow{}, false, nil
+	}
+	if err != nil {
+		return loginRateLimitRow{}, false, fmt.Errorf("read login rate limit: %w", err)
+	}
+	if lockedUntil.Valid && lockedUntil.String != "" {
+		parsed, err := parseStoredTime(lockedUntil.String)
+		if err != nil {
+			return loginRateLimitRow{}, false, err
+		}
+		row.lockedUntil = parsed
+		row.hasLock = true
+	}
+	return row, true, nil
+}
+
+func upsertLoginRateLimitTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	clientKey string,
+	failedAttempts int,
+	pendingAttempts int,
+	lockedUntil time.Time,
+	now time.Time,
+) error {
+	var lockedValue any
+	if !lockedUntil.IsZero() {
+		lockedValue = formatStoredTime(lockedUntil)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO login_rate_limits (
+			client_key, failed_attempts, pending_attempts, locked_until, updated_at
+		)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(client_key) DO UPDATE SET
+			failed_attempts = excluded.failed_attempts,
+			pending_attempts = excluded.pending_attempts,
+			locked_until = excluded.locked_until,
+			updated_at = excluded.updated_at
+	`,
+		clientKey,
+		failedAttempts,
+		pendingAttempts,
+		lockedValue,
+		formatStoredTime(now),
+	); err != nil {
+		return fmt.Errorf("write login rate limit: %w", err)
+	}
+	return nil
+}
+
+func pruneStaleLoginRateLimitsTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	clientKey string,
+	now time.Time,
+) error {
+	cutoff := formatStoredTime(now.Add(-48 * time.Hour))
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM login_rate_limits
+		WHERE client_key <> ? AND updated_at < ?
+		  AND (locked_until IS NULL OR locked_until <= ?)
+	`, clientKey, cutoff, formatStoredTime(now)); err != nil {
+		return fmt.Errorf("prune login rate limits: %w", err)
 	}
 	return nil
 }

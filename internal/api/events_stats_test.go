@@ -107,6 +107,27 @@ func TestEventStatsAPIWindowBucketsAndSiteScope(t *testing.T) {
 		stats.Allowed != 2 || stats.WouldBlock != 1 {
 		t.Fatalf("default totals = %+v", stats)
 	}
+	if stats.Previous.From != now.Add(-48*time.Hour).Format(time.RFC3339Nano) ||
+		stats.Previous.To != now.Add(-24*time.Hour).Format(time.RFC3339Nano) ||
+		stats.Previous.TotalEvents != 2 ||
+		stats.Previous.Blocked != 1 ||
+		stats.Previous.Observed != 0 ||
+		stats.Previous.Allowed != 1 ||
+		stats.Previous.WouldBlock != 0 {
+		t.Fatalf("default previous = %+v", stats.Previous)
+	}
+	wantDefaultSites := []eventSiteStatsResponse{
+		{Key: "site_a", Total: 3, Blocked: 1, Observed: 1, Allowed: 1, WouldBlock: 1},
+		{Key: "site_b", Total: 1, Blocked: 0, Observed: 0, Allowed: 1, WouldBlock: 0},
+	}
+	if len(stats.BySite) != len(wantDefaultSites) {
+		t.Fatalf("default by_site = %+v", stats.BySite)
+	}
+	for i := range wantDefaultSites {
+		if stats.BySite[i] != wantDefaultSites[i] {
+			t.Fatalf("default by_site = %+v, want %+v", stats.BySite, wantDefaultSites)
+		}
+	}
 	assertStatsCounts(t, stats.ByStage, []eventStatsCountResponse{
 		{Key: "waf_common", Count: 2},
 		{Key: "http", Count: 1},
@@ -149,6 +170,11 @@ func TestEventStatsAPIWindowBucketsAndSiteScope(t *testing.T) {
 	if stats.TotalEvents != 4 || len(stats.Buckets) != 2 {
 		t.Fatalf("hour range stats = %+v", stats)
 	}
+	if stats.Previous.TotalEvents != 0 ||
+		stats.Previous.From != "2026-12-15T08:00:00Z" ||
+		stats.Previous.To != "2026-12-15T10:00:00Z" {
+		t.Fatalf("hour range previous = %+v", stats.Previous)
+	}
 	if stats.Buckets[0].Start != "2026-12-15T10:00:00Z" ||
 		stats.Buckets[0].Total != 2 ||
 		stats.Buckets[1].Start != "2026-12-15T11:00:00Z" ||
@@ -168,6 +194,12 @@ func TestEventStatsAPIWindowBucketsAndSiteScope(t *testing.T) {
 	if stats.TotalEvents != 3 || stats.Blocked != 1 || stats.Observed != 1 ||
 		stats.Allowed != 1 || stats.WouldBlock != 1 {
 		t.Fatalf("site stats totals = %+v", stats)
+	}
+	if len(stats.BySite) != 1 ||
+		stats.BySite[0] != (eventSiteStatsResponse{
+			Key: "site_a", Total: 3, Blocked: 1, Observed: 1, Allowed: 1, WouldBlock: 1,
+		}) {
+		t.Fatalf("site stats by_site = %+v", stats.BySite)
 	}
 	assertStatsCounts(t, stats.ByStage, []eventStatsCountResponse{
 		{Key: "http", Count: 1},
@@ -190,6 +222,11 @@ func TestEventStatsAPIWindowBucketsAndSiteScope(t *testing.T) {
 	if stats.TotalEvents != 5 || stats.Blocked != 2 || stats.Observed != 1 ||
 		stats.Allowed != 2 || stats.WouldBlock != 1 {
 		t.Fatalf("site day totals = %+v", stats)
+	}
+	if len(stats.BySite) != 1 || stats.BySite[0].Key != "site_a" ||
+		stats.BySite[0].Total != 5 || stats.BySite[0].Blocked != 2 ||
+		stats.BySite[0].Observed != 1 || stats.BySite[0].Allowed != 2 {
+		t.Fatalf("site day by_site = %+v", stats.BySite)
 	}
 	if len(stats.Buckets) != 2 ||
 		stats.Buckets[0].Start != "2026-12-14T00:00:00Z" ||

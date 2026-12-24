@@ -6,10 +6,32 @@ import { useToast } from '../../state/ToastContext';
 import { ResourceProblem } from '../ResourceProblem';
 import { Field, InlineNote, Panel, Tag, fieldClass } from '../ui';
 
+const MIN_API_KEY_LENGTH = 32;
+const MAX_API_KEY_LENGTH = 256;
+const MIN_API_KEY_DISTINCT = 8;
+
 function generateAPIKey(): string {
-  const bytes = new Uint8Array(24);
+  const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return `waf_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function validateAPIKey(value: string): string | null {
+  if (value.length < MIN_API_KEY_LENGTH || value.length > MAX_API_KEY_LENGTH) {
+    return `API Key 长度必须为 ${MIN_API_KEY_LENGTH}-${MAX_API_KEY_LENGTH} 个字符。`;
+  }
+  const distinct = new Set<string>();
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code < 0x21 || code > 0x7e) {
+      return 'API Key 只能包含可见 ASCII 字符，不能含空白或控制字符。';
+    }
+    distinct.add(character);
+  }
+  if (distinct.size < MIN_API_KEY_DISTINCT) {
+    return `API Key 至少需要包含 ${MIN_API_KEY_DISTINCT} 种不同字符。`;
+  }
+  return null;
 }
 
 export function CertificateAPIKeyPanel() {
@@ -46,16 +68,16 @@ export function CertificateAPIKeyPanel() {
 
   const handleSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const trimmed = key.trim();
-    if (!trimmed) {
-      setFieldError('请输入或生成 API Key。');
+    const validation = key ? validateAPIKey(key) : '请输入或生成 API Key。';
+    if (validation) {
+      setFieldError(validation);
       return;
     }
     setSaving(true);
     setFieldError(undefined);
     setError(null);
     try {
-      const next = await client.setCertificateAPIKey(trimmed);
+      const next = await client.setCertificateAPIKey(key);
       setStatus(next);
       setLoaded(true);
       setKey('');
@@ -98,9 +120,11 @@ export function CertificateAPIKeyPanel() {
       }
     >
       {!open ? (
-        <div className="micro muted">仅保存哈希，不显示明文；展开后可生成、更新或清除。</div>
+        <div className="panel-body micro muted">
+          仅保存哈希，不显示明文；展开后可生成、更新或清除。
+        </div>
       ) : (
-        <div className="stack gap-14">
+        <div className="panel-body stack gap-14">
           {loading && !status ? (
             <InlineNote tone="info">正在加载外部 API Key 状态…</InlineNote>
           ) : (
@@ -126,10 +150,10 @@ export function CertificateAPIKeyPanel() {
             <Field
               label="API Key"
               htmlFor="certificate-api-key"
-              hint="1-256 个字符；可手动填写或生成随机值。保存后只保留哈希。"
+              hint="32-256 个可见 ASCII 字符，不能含空白或控制字符；建议使用“生成”创建 256 位随机密钥。保存后只保留哈希。"
               error={fieldError}
             >
-              <div className="row gap-10">
+              <div className="input-action-row">
                 <input
                   id="certificate-api-key"
                   name="api_key"
@@ -160,7 +184,7 @@ export function CertificateAPIKeyPanel() {
               <button
                 type="submit"
                 className="button primary"
-                disabled={saving || clearing || !key.trim()}
+                disabled={saving || clearing || !key}
               >
                 {saving ? '保存中…' : '保存 API Key'}
               </button>
@@ -176,7 +200,7 @@ export function CertificateAPIKeyPanel() {
           </form>
 
           <InlineNote tone="info">
-            外部证书接口使用 X-API-Key 请求头认证；证书更新只接受到期时间晚于当前证书的新证书。
+            外部证书接口使用 X-API-Key 请求头认证；证书更新接受到期时间晚于当前证书的新证书，重复提交当前相同证书会幂等返回成功。
           </InlineNote>
         </div>
       )}

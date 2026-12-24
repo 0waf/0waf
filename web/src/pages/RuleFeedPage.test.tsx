@@ -461,7 +461,7 @@ describe('RuleFeedPage manual checks', () => {
 
   it('shows a sanitized check failure and refreshes the recorded error status', async () => {
     let checked = false;
-    const failure = '上游规则源返回 502；Authorization: Bearer secret-feed-token';
+    const failure = '上游规则源返回 502；Get "https://user:pass@rules.example.com/feed?token=query-secret-token&channel=x": Authorization: Bearer secret-feed-token';
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = pathOf(input);
       const method = init?.method ?? 'GET';
@@ -489,6 +489,9 @@ describe('RuleFeedPage manual checks', () => {
     ).closest('[role="alert"]') as HTMLElement;
     expect(alert).toHaveTextContent('Bearer [REDACTED]');
     expect(alert.textContent).not.toContain('secret-feed-token');
+    expect(alert.textContent).not.toContain('query-secret-token');
+    expect(alert.textContent).not.toContain('user:pass');
+    expect(alert.textContent).toContain('https://rules.example.com/feed?[REDACTED]');
     await waitFor(() => {
       expect(kvRow(panelFor('当前规则状态'), '上次检查状态')).toHaveTextContent('失败');
     });

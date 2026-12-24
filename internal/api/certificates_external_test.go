@@ -88,7 +88,7 @@ func TestCertificateAPIKeyConfigAPI(t *testing.T) {
 		t.Fatalf("initial status = %+v, want unconfigured", status)
 	}
 
-	key := "config-api-key-0123456789"
+	key := "config-api-key-0123456789abcdefghijklmnop"
 	payload, _ := json.Marshal(map[string]string{"api_key": key})
 	resp, body = doAPIRequest(t, http.MethodPut, baseURL, string(payload), cookie, "", nil)
 	assertAPIProblem(t, resp, body, http.StatusForbidden)

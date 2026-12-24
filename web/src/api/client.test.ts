@@ -429,6 +429,91 @@ describe('HttpClient system, listeners, certificates, events, auth, and audit', 
     expect(call.url.searchParams.get('limit')).toBe('3');
   });
 
+  it('lists and downloads attack-log archives and manages retention settings', async () => {
+    const api = client();
+    api.setCsrfToken('csrf-retention');
+    const retention = {
+      config: { retention_days: 30, archive_retention_days: 180 },
+      source: 'config',
+      has_override: false,
+      baseline: { retention_days: 30, archive_retention_days: 180 },
+      runtime: {
+        available: true,
+        retention_days: 30,
+        archive_retention_days: 180,
+      },
+    };
+    fetchMock
+      .mockResolvedValueOnce(json({
+        files: [{
+          site_id: 'site_01',
+          date: '2026-12-22',
+          filename: '20261222.jsonl.zst',
+          size_bytes: 123,
+          modified_at: '2026-12-22T10:00:00Z',
+        }],
+        page: 2,
+        limit: 10,
+        total: 11,
+        has_more: false,
+      }))
+      .mockResolvedValueOnce(new Response('zst-bytes', {
+        status: 200,
+        headers: {
+          'content-type': 'application/zstd',
+          'content-disposition': 'attachment; filename="20261222.jsonl.zst"',
+        },
+      }))
+      .mockResolvedValueOnce(json(retention))
+      .mockResolvedValueOnce(json({
+        ...retention,
+        config: { retention_days: 7, archive_retention_days: 14 },
+        source: 'override',
+        has_override: true,
+        updated_at: '2026-12-22T12:00:00Z',
+      }))
+      .mockResolvedValueOnce(json(retention));
+
+    const page = await api.listEventArchives({
+      site_id: 'site_01',
+      page: 2,
+      limit: 10,
+    });
+    expect(page.files[0].filename).toBe('20261222.jsonl.zst');
+    let call = lastCall();
+    expect(call.url.pathname).toBe('/api/v1/events/archives');
+    expect(call.url.searchParams.get('site_id')).toBe('site_01');
+    expect(call.url.searchParams.get('page')).toBe('2');
+    expect(call.url.searchParams.get('limit')).toBe('10');
+
+    const archive = await api.downloadEventArchive('site_01', '20261222.jsonl.zst');
+    expect(archive.filename).toBe('20261222.jsonl.zst');
+    expect(archive.contentType).toBe('application/zstd');
+    expect(archive.content.size).toBeGreaterThan(0);
+    call = lastCall();
+    expect(call.url.pathname).toBe('/api/v1/events/archives/site_01/20261222.jsonl.zst');
+
+    expect((await api.getEventRetention()).config.retention_days).toBe(30);
+    const updated = await api.updateEventRetention({
+      retention_days: 7,
+      archive_retention_days: 14,
+    });
+    expect(updated.source).toBe('override');
+    call = lastCall();
+    expect(call.url.pathname).toBe('/api/v1/events/retention');
+    expect(call.init.method).toBe('PUT');
+    expect(new Headers(call.init.headers).get('x-csrf-token')).toBe('csrf-retention');
+    expect(JSON.parse(String(call.init.body))).toEqual({
+      retention_days: 7,
+      archive_retention_days: 14,
+    });
+
+    const reset = await api.resetEventRetention();
+    expect(reset.has_override).toBe(false);
+    call = lastCall();
+    expect(call.init.method).toBe('DELETE');
+  });
+
   it('logs in, exposes CSRF token, attaches it to mutations, and clears it on logout', async () => {
     const api = client();
     const session: AuthSession = {

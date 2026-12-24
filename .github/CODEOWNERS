@@ -1,0 +1,4 @@
+# Require maintainer review for CI, release automation, and repository config.
+/.github/CODEOWNERS @howmp
+/.github/workflows/ @howmp
+/scripts/ @howmp

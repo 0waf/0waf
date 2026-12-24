@@ -66,7 +66,7 @@ groups:
           group: waf_nginx
         annotations:
           summary: "WAF event datagrams are being dropped"
-          description: "NGINX workers dropped {{ $value }} event datagrams over the last 5 minutes (reason={{ $labels.reason }}). Check wafd logd, /run/waf/events.sock permissions, NGINX worker group membership, and logd queue or disk health."
+          description: "NGINX workers dropped {{ $value }} event datagrams over the last 5 minutes (reason={{ $labels.reason }}). Check wafd logd, /run/waf-events/events.sock permissions, the dedicated waf-events group, and logd queue or disk health."
 
       - alert: WafBodyOverflow
         expr: sum by (site, policy) (increase(waf_body_overflow_total[5m])) > 0

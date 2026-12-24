@@ -126,6 +126,35 @@ details.advanced-details pre {
 }
 
 /* audit */
+.audit-detail-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  width: 100%;
+  border: 0;
+  background: rgba(20, 31, 37, .38);
+}
+.audit-detail-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 61;
+  width: min(560px, 100vw);
+  max-width: 100vw;
+  padding: 16px;
+  overflow-y: auto;
+  background: var(--surface);
+  box-shadow: -18px 0 60px rgba(18, 30, 36, .22);
+}
+.audit-detail-drawer .panel {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.audit-detail-drawer .panel-head { padding-top: 0; }
 .audit-detail-json {
   margin: 0;
   padding: 12px;

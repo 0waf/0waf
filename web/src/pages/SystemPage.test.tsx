@@ -69,6 +69,15 @@ function baseSystemStatus(overrides: Record<string, unknown> = {}) {
       detail: 'local deployer socket is reachable',
     },
     events: { status: 'ok', detail: 'read-only event queries are available' },
+    syslog: {
+      status: 'disabled',
+      detail: '日志外发未启用',
+      configured: false,
+      enabled: false,
+      connected: false,
+      has_override: false,
+      dropped: 0,
+    },
     publish: {
       status: 'automatic',
       artifacts_root: '/srv/waf/artifacts',
@@ -189,6 +198,35 @@ describe('SystemPage core status', () => {
     expect(advanced).toContain('wal');
     expect(advanced).toContain('sqlite');
     expect(advanced).toContain('compiler_ready');
+  });
+
+  it('renders the syslog forwarding summary and links to its configuration page', async () => {
+    mockSystemFetch({
+      status: {
+        syslog: {
+          status: 'ok',
+          detail: '已连接 syslog 目标',
+          configured: true,
+          enabled: true,
+          connected: true,
+          has_override: true,
+          dropped: 3,
+        },
+      },
+    });
+    renderPage();
+
+    const panel = await screen.findByRole('heading', { name: '日志外发' });
+    const section = panel.closest('section') as HTMLElement;
+    await within(section).findByText('正常');
+    expect(kvRow(section, '运行状态')).toHaveTextContent('正常');
+    expect(kvRow(section, '来源开关')).toHaveTextContent('已启用');
+    expect(kvRow(section, '配置来源')).toHaveTextContent('UI 覆盖');
+    expect(within(section).getByRole('link', { name: '配置日志外发' }))
+      .toHaveAttribute('href', '/syslog');
+    const advanced = advancedText(section);
+    expect(advanced).toContain('已连接 syslog 目标');
+    expect(advanced).toContain('3');
   });
 
   it('renders unavailable events status without claiming event queries are available', async () => {

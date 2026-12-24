@@ -30,6 +30,12 @@ func TestDeployConfigExampleLoadsWithStrictSchema(t *testing.T) {
 	if cfg.Control.Certificates.MaterializeDir != "" {
 		t.Fatalf("control.certificates.materialize_dir = %q, want empty", cfg.Control.Certificates.MaterializeDir)
 	}
+	if len(cfg.Control.TrustedProxies) != 0 {
+		t.Fatalf("control.trusted_proxies = %v, want empty default", cfg.Control.TrustedProxies)
+	}
+	if cfg.Control.Audit.RetentionDays != 90 || cfg.Control.Audit.MaxRows != 200000 {
+		t.Fatalf("control.audit = %+v", cfg.Control.Audit)
+	}
 	if got := cfg.Control.Certificates.ResolveMaterializeDir(cfg.Deployer.ArtifactsRoot); got != "/var/lib/waf/artifacts/certs" {
 		t.Fatalf("resolved certificate materialize_dir = %q, want %q", got, "/var/lib/waf/artifacts/certs")
 	}
@@ -57,7 +63,7 @@ func TestDeployConfigExampleLoadsWithStrictSchema(t *testing.T) {
 	if cfg.Deployer.MaxRequestBytes != 64<<10 {
 		t.Fatalf("deployer.max_request_bytes = %d", cfg.Deployer.MaxRequestBytes)
 	}
-	if cfg.Logd.Socket != "/run/waf/events.sock" {
+	if cfg.Logd.Socket != "/run/waf-events/events.sock" {
 		t.Fatalf("logd.socket = %q", cfg.Logd.Socket)
 	}
 	if cfg.Logd.EventDatabase != "/var/lib/waf/events.db" {
@@ -66,14 +72,17 @@ func TestDeployConfigExampleLoadsWithStrictSchema(t *testing.T) {
 	if cfg.Logd.ArchiveDir != "/var/log/waf/events" {
 		t.Fatalf("logd.archive_dir = %q", cfg.Logd.ArchiveDir)
 	}
+	if cfg.Logd.MaxDatabaseBytes != 268435456 || cfg.Logd.MaxEventRows != 200000 {
+		t.Fatalf("logd quotas = %d/%d", cfg.Logd.MaxDatabaseBytes, cfg.Logd.MaxEventRows)
+	}
 	if cfg.Logd.QueueCapacity != 4096 {
 		t.Fatalf("logd.queue_capacity = %d", cfg.Logd.QueueCapacity)
 	}
 	if cfg.Logd.RequestSamples {
 		t.Fatal("logd.request_samples must default off")
 	}
-	if cfg.Nginx.EventSocket != "/run/waf/events.sock" {
-		t.Fatalf("nginx.event_socket = %q, want %q", cfg.Nginx.EventSocket, "/run/waf/events.sock")
+	if cfg.Nginx.EventSocket != "/run/waf-events/events.sock" {
+		t.Fatalf("nginx.event_socket = %q, want %q", cfg.Nginx.EventSocket, "/run/waf-events/events.sock")
 	}
 	if cfg.Nginx.CCZoneName != "waf_cc" {
 		t.Fatalf("nginx.cc_zone_name = %q, want %q", cfg.Nginx.CCZoneName, "waf_cc")
@@ -85,10 +94,25 @@ func TestDeployConfigExampleLoadsWithStrictSchema(t *testing.T) {
 		t.Fatalf("nginx ban zone = %q/%q, want waf_ban/16m",
 			cfg.Nginx.BanZoneName, cfg.Nginx.BanZoneSize)
 	}
-	if cfg.Nginx.BanSocket != "/run/waf/ban.sock" ||
-		cfg.Nginx.BanState != "/run/waf/ban-state.bin" {
+	if cfg.Nginx.BanSocket != "/run/waf-ban/ban.sock" ||
+		cfg.Nginx.BanState != "/var/lib/waf/ban-state.bin" {
 		t.Fatalf("nginx ban socket/state = %q/%q",
 			cfg.Nginx.BanSocket, cfg.Nginx.BanState)
+	}
+	if cfg.Nginx.BanServerUID == nil || *cfg.Nginx.BanServerUID != 0 {
+		t.Fatalf("nginx.ban_server_uid = %v, want 0", cfg.Nginx.BanServerUID)
+	}
+	if cfg.Nginx.BanMasterPIDFile != "/run/waf/nginx-master.pid" {
+		t.Fatalf("nginx.ban_master_pid_file = %q", cfg.Nginx.BanMasterPIDFile)
+	}
+	if cfg.Deployer.NginxTempRoot != "/run/waf-nginx" {
+		t.Fatalf("deployer.nginx_temp_root = %q", cfg.Deployer.NginxTempRoot)
+	}
+	if cfg.Deployer.AuthSecretFile != "/run/waf/deployer.secret" {
+		t.Fatalf("deployer.auth_secret_file = %q", cfg.Deployer.AuthSecretFile)
+	}
+	if len(cfg.Deployer.AllowedServerUIDs) != 1 || cfg.Deployer.AllowedServerUIDs[0] != 0 {
+		t.Fatalf("deployer.allowed_server_uids = %v, want [0]", cfg.Deployer.AllowedServerUIDs)
 	}
 	if cfg.Nginx.BanEventIntervalSeconds == nil ||
 		*cfg.Nginx.BanEventIntervalSeconds != 60 {
@@ -138,6 +162,9 @@ func TestDeployConfigExampleAuthDefaults(t *testing.T) {
 	}
 	if auth.LockoutSeconds != 300 {
 		t.Fatalf("control.auth.lockout_seconds = %d, want %d", auth.LockoutSeconds, 300)
+	}
+	if auth.InitialPasswordFile != "/var/lib/waf/initial-admin-password" {
+		t.Fatalf("control.auth.initial_password_file = %q", auth.InitialPasswordFile)
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("config.Validate(%s): %v", path, err)

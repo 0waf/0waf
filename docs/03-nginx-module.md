@@ -15,12 +15,14 @@
 
 0waf 由控制面生成以下文件，操作者不应手工编辑正在使用的文件：
 
-- `/etc/waf/nginx/nginx.conf`：主包装文件，加载模块、设置临时目录、关闭 access log、设置 `waf_config_file` 与 `waf_config_dir`，并 `include` 全局配置与站点配置；
+- `/etc/waf/nginx/nginx.conf`：主包装文件，加载模块、设置临时目录与 1 MiB `client_body_buffer_size`、关闭 access log、设置 `waf_config_file` 与 `waf_config_dir`，并 `include` 全局配置与站点配置；
 - `/etc/waf/nginx/active.conf`：全局指令、未绑定监听器的占位 `404` server 与专用回环诊断 server；
 - `/etc/waf/nginx/sites/<site-id>.conf`：每个站点一个文件，包含上游块与该站点的 `server`/`location /`；
 - `/etc/waf/packs/sha256-<id>.pack`：确定性 Pack v2，包含各站点策略、通用检测开关、规则与覆盖。
 
 具体路径、权限与备份见 [deploy/README.md](../deploy/README.md)。
+
+> 版本说明：包装文件里的 `client_body_buffer_size 1m` 自 `0waf/0waf:v0.1.1` 镜像起生效；`v0.1.0` 镜像使用 Nginx 默认值。该限制按每个活跃请求分配，处理 N 个并发大请求时最多占用约 N × 1 MiB 的请求体缓冲，超过 1 MiB 的部分仍会写入临时文件。对外性能报告中的 `20m` 是用于隔离 WAF 检测与临时文件 I/O 的基准配置，不是生产默认建议。
 
 ## 3. 指令参考
 
@@ -51,7 +53,7 @@
 | `waf_body_mode header_only\|stream\|buffer` | `location` | `stream` | Body 检测模式 |
 | `waf_body_window <size>` | `location` | 默认 `64k`；策略范围 `8k`–`1m` | 滑动窗口大小 |
 | `waf_body_overlap <size>` | `location` | 默认 `4k`；至少 `1k` 且小于 window | 窗口重叠，避免跨边界漏检 |
-| `waf_body_stream_limit <size>` | `location` | 默认 `16m`；`1`–`1g` | 参与检测的最大 Body 字节数；控制面同时写入 `client_max_body_size` |
+| `waf_body_stream_limit <size>` | `location` | 默认 `16m`；`1`–`1g` | 参与检测的最大 Body 字节数；不决定 `client_max_body_size`（由站点的 `client_max_body_size` 单独渲染，缺省等于该值） |
 | `waf_stream_forward on\|off` | `location` | 默认 `off`；仅 `stream` 模式可用 | 开启后判定前可向上游转发前缀；事件记录已转发字节数 |
 | `waf_block_page default\|ban\|cc <path>` | `location` | 可选 | 指定场景的静态拦截页面；路径必须为内容寻址文件 |
 | `waf_status` | `location` | 仅诊断 server | 返回 `/__waf/status` JSON |
@@ -74,6 +76,7 @@
 load_module /usr/local/nginx/modules/ngx_http_waf_module.so;
 
 http {
+    client_body_buffer_size 1m;
     access_log off;
     waf_pack /etc/waf/packs/sha256-<pack-id>.pack;
     waf_config_file /etc/waf/nginx/active.conf;
@@ -81,10 +84,10 @@ http {
     waf_metrics_zone waf_metrics 1m;
     waf_cc_zone waf_cc 16m;
     waf_ban_zone waf_ban 16m;
-    waf_ban_sock /run/waf/ban.sock;
-    waf_ban_state /run/waf/ban-state.bin;
+    waf_ban_sock /run/waf-ban/ban.sock;
+    waf_ban_state /var/lib/waf/ban-state.bin;
     waf_ban_event_interval 60;
-    waf_event_socket /run/waf/events.sock;
+    waf_event_socket /run/waf-events/events.sock;
     waf_geoip /etc/waf/geoip/ip-country.mmdb;
     waf_trusted_proxy 10.0.0.0/8;
 
@@ -114,12 +117,17 @@ http {
             waf_body_overlap 4k;
             waf_body_stream_limit 16m;
             waf_stream_forward off;
+            # 缺省时等于 stream_limit；站点显式配置为 0 时输出 client_max_body_size 0;
             client_max_body_size 16m;
             proxy_request_buffering on;
             proxy_http_version 1.1;
             proxy_set_header Host $host;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $waf_connection_upgrade;
+            # 来自站点的 request_headers；字段缺省时输出以下默认三项
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto $scheme;
             proxy_buffering off;
             proxy_read_timeout 3600s;
             proxy_send_timeout 3600s;
@@ -152,6 +160,8 @@ http {
 
 - `proxy_set_header Host` 默认使用 `$host`，站点设置 `upstream_host` 时使用该值；
 - `Upgrade`/`Connection` 转发与 `proxy_buffering off`，支持 WebSocket 与 SSE；
+- `proxy_set_header` 请求头由站点 `request_headers` 列表配置（最多 32 项、名称大小写不敏感唯一，保留 `Host`/`Connection`/`Upgrade`/`Content-Length`/`Transfer-Encoding`）；字段缺省时输出 `X-Real-IP $remote_addr`、`X-Forwarded-For $remote_addr`、`X-Forwarded-Proto $scheme`；
+- `client_max_body_size` 由站点 `client_max_body_size` 渲染，允许 `0`（NGINX 不限制）或 `1`–`1 GiB`；字段缺省时等于 `waf_body_stream_limit`；WAF 检测仍以 `waf_body_stream_limit` 为预算；
 - 上游读/写超时为 `3600s`；
 - `header_only` 与 `stream_forward=on` 生成 `proxy_request_buffering off`；缓冲的 `stream` 与 `buffer` 生成 `proxy_request_buffering on`；
 - HTTPS 回源生成 `proxy_ssl_server_name`、`proxy_ssl_verify` 与可选 `proxy_ssl_name`；
@@ -195,7 +205,7 @@ Body 策略边界：
 - 自动封禁只统计 `enforce` 站点中 `waf_common`/`waf_vuln` 的**实际阻断**，不统计 CC、手动封禁、`observe` 或 fail-open/fail-closed 内部错误。
 - 自动封禁策略按 `Asia/Shanghai` 自然日计算当日第 N 次触发并选择分档时长，超过最高档仍按最高档；`ban_scope` 为 `site` 或 `global`。
 - 关闭自动封禁会清除自动运行态，但手动规则继续生效。
-- 封禁热更新通过 `waf_ban_sock`（`0660`）和 peer credentials 校验完成，不触发 reload；自动封禁表满时 fail-open 并递增 `waf_ban_zone_full_total`。
+- 封禁热更新通过 `waf_ban_sock`（`0660`）和 peer credentials 校验完成，不触发 reload；容器中该 socket 由 NGINX master 在 `/run/waf-ban`（`root:waf 0750`）中创建并监听，worker 0 继承监听 fd 后运行接收线程，worker 自身不绑定 socket；控制面客户端另外校验服务端 peer UID 与 socket 属主一致、peer PID 等于受信 NGINX master PID；自动封禁表满时 fail-open 并递增 `waf_ban_zone_full_total`。
 
 ## 7. GeoIP 语义
 
@@ -240,7 +250,7 @@ Body 策略边界：
 
 ## 10. 事件出口
 
-- NGINX worker 向 `/run/waf/events.sock` 发送非阻塞 Unix datagram，单事件最大 `32 KiB`；
+- NGINX worker 向 `/run/waf-events/events.sock`（容器内由专用 `waf-events` 组授权）发送非阻塞 Unix datagram，单事件最大 `32 KiB`；
 - 每个请求最多一条攻击/观察事件；被例外抑制的命中发送 `event_type=waf_exception_hit`；
 - 事件发送失败不改变 verdict；`EAGAIN`/`ENOBUFS` 等情况丢弃并增加 `waf_event_dropped_total{reason}`；
 - 事件只包含 schema v1 字段、安全 Header 白名单、脱敏 Query、有界 `body_excerpt` 与命中摘要，不记录完整 Body、Cookie、Authorization 或完整原始 Header；

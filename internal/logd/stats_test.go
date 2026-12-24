@@ -262,6 +262,142 @@ func TestQueryEventStatsMathBucketsAndBounds(t *testing.T) {
 	}
 }
 
+func TestQueryEventStatsPreviousAndBySite(t *testing.T) {
+	base := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	withFields := func(
+		event Event,
+		action string,
+		wouldBlock bool,
+	) Event {
+		event.Action = action
+		event.WouldBlock = wouldBlock
+		event.Stage = "waf_common"
+		event.Family = "sqli"
+		event.RuleID = "rule_1"
+		return event
+	}
+	events := []Event{
+		withFields(queryTestEvent("evt_prev_01", base.Add(-90*time.Minute), "site_a", "block", "r1", "attack"), "block", false),
+		withFields(queryTestEvent("evt_prev_02", base.Add(-30*time.Minute), "site_b", "allow", "r1", "attack"), "allow", false),
+		withFields(queryTestEvent("evt_curr_00", base, "site_a", "allow", "r1", "attack"), "allow", false),
+		withFields(queryTestEvent("evt_curr_01", base.Add(10*time.Minute), "site_a", "block", "r1", "attack"), "block", false),
+		withFields(queryTestEvent("evt_curr_02", base.Add(20*time.Minute), "site_b", "block", "r1", "attack"), "block", false),
+		withFields(queryTestEvent("evt_curr_03", base.Add(30*time.Minute), "site_a", "allow", "r1", "attack"), "allow", true),
+		withFields(queryTestEvent("evt_curr_04", base.Add(40*time.Minute), "site_b", "allow", "r1", "attack"), "allow", false),
+		withFields(queryTestEvent("evt_curr_05", base.Add(50*time.Minute), "site_c", "block", "r1", "attack"), "block", false),
+		withFields(queryTestEvent("evt_outside", base.Add(2*time.Hour), "site_z", "block", "r1", "attack"), "block", false),
+	}
+	path := seedQueryEventStore(t, events...)
+	reader, err := OpenEventReader(path)
+	if err != nil {
+		t.Fatalf("OpenEventReader: %v", err)
+	}
+	defer reader.Close()
+
+	query, err := NormalizeEventStatsQuery(EventStatsQuery{
+		From: base,
+		To:   base.Add(2 * time.Hour),
+	}, base)
+	if err != nil {
+		t.Fatalf("NormalizeEventStatsQuery: %v", err)
+	}
+	stats, err := reader.QueryEventStats(t.Context(), query)
+	if err != nil {
+		t.Fatalf("QueryEventStats: %v", err)
+	}
+
+	if stats.TotalEvents != 6 || stats.Blocked != 3 || stats.Observed != 1 ||
+		stats.Allowed != 2 || stats.WouldBlock != 1 {
+		t.Fatalf("current totals = %+v", stats)
+	}
+	wantPrevious := EventStatsPrevious{
+		From:        base.Add(-2 * time.Hour),
+		To:          base,
+		TotalEvents: 2,
+		Blocked:     1,
+		Observed:    0,
+		Allowed:     1,
+		WouldBlock:  0,
+	}
+	if stats.Previous != wantPrevious {
+		t.Fatalf("previous = %+v, want %+v", stats.Previous, wantPrevious)
+	}
+	wantSites := []EventSiteCount{
+		{SiteID: "site_a", Total: 3, Blocked: 1, Observed: 1, Allowed: 1, WouldBlock: 1},
+		{SiteID: "site_b", Total: 2, Blocked: 1, Observed: 0, Allowed: 1, WouldBlock: 0},
+		{SiteID: "site_c", Total: 1, Blocked: 1, Observed: 0, Allowed: 0, WouldBlock: 0},
+	}
+	assertEventSiteCounts(t, stats.BySite, wantSites)
+
+	// Site-scoped query applies the site filter to both windows and by_site.
+	siteQuery, err := NormalizeEventStatsQuery(EventStatsQuery{
+		SiteID: "site_a",
+		From:   base,
+		To:     base.Add(2 * time.Hour),
+	}, base)
+	if err != nil {
+		t.Fatalf("NormalizeEventStatsQuery site: %v", err)
+	}
+	siteStats, err := reader.QueryEventStats(t.Context(), siteQuery)
+	if err != nil {
+		t.Fatalf("QueryEventStats site: %v", err)
+	}
+	if siteStats.TotalEvents != 3 || siteStats.Previous.TotalEvents != 1 ||
+		siteStats.Previous.Blocked != 1 {
+		t.Fatalf("site-scoped stats = %+v", siteStats)
+	}
+	assertEventSiteCounts(t, siteStats.BySite, []EventSiteCount{
+		{SiteID: "site_a", Total: 3, Blocked: 1, Observed: 1, Allowed: 1, WouldBlock: 1},
+	})
+
+	// by_site is bounded to MaxEventStatsTopN with deterministic ordering.
+	many := make([]Event, 0, MaxEventStatsTopN+1)
+	for i := 0; i < MaxEventStatsTopN+1; i++ {
+		many = append(many, withFields(
+			queryTestEvent(
+				fmt.Sprintf("evt_many_%02d", i),
+				base.Add(time.Duration(i)*time.Second),
+				fmt.Sprintf("site_%02d", i),
+				"block", "r1", "attack",
+			),
+			"block", false,
+		))
+	}
+	manyPath := seedQueryEventStore(t, many...)
+	manyReader, err := OpenEventReader(manyPath)
+	if err != nil {
+		t.Fatalf("OpenEventReader many: %v", err)
+	}
+	defer manyReader.Close()
+	manyStats, err := manyReader.QueryEventStats(t.Context(), EventStatsQuery{
+		From:   base,
+		To:     base.Add(time.Hour),
+		Bucket: EventStatsBucketHour,
+	})
+	if err != nil {
+		t.Fatalf("QueryEventStats many: %v", err)
+	}
+	if len(manyStats.BySite) != MaxEventStatsTopN {
+		t.Fatalf("by_site len = %d, want %d", len(manyStats.BySite), MaxEventStatsTopN)
+	}
+	if manyStats.BySite[0].SiteID != "site_00" ||
+		manyStats.BySite[MaxEventStatsTopN-1].SiteID != fmt.Sprintf("site_%02d", MaxEventStatsTopN-1) {
+		t.Fatalf("by_site ordering = %+v", manyStats.BySite)
+	}
+}
+
+func assertEventSiteCounts(t *testing.T, got []EventSiteCount, want []EventSiteCount) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("site counts = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("site counts = %+v, want %+v", got, want)
+		}
+	}
+}
+
 func TestQueryEventStatsTopNBoundAndDefaultWindow(t *testing.T) {
 	base := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	events := make([]Event, 0, 12)

@@ -31,6 +31,8 @@ flowchart TB
         MOD -. 非阻塞 Unix datagram .-> LOGD
         LOGD --> EDB
         LOGD --> ARC
+        LOGD -->|RFC 5424 / JSON: UDP、TCP、TLS| SIEM[远程 Syslog / SIEM]
+        CTRLLOG[wafd control / deployer / 入口 / NGINX 错误日志] -. 审计与运维日志 .-> LOGD
     end
 
     subgraph Control[wafd control 进程]
@@ -51,6 +53,8 @@ flowchart TB
     APPLY -->|Unix socket apply| DEP
     EDB -->|只读查询| API
     API -. 只读回读 .-> NG
+    API -->|本地 control.sock 状态/应用/测试| LOGD
+    UI -->|/syslog 配置与状态| API
     RULE[官方托管规则服务] -. 签名 feed / 离线规则包 .-> API
     CLIENT[客户端] -->|HTTP/HTTPS| NG
     NG -->|受保护请求| ORIGIN[源站]
@@ -87,9 +91,9 @@ flowchart TB
 
 | 子命令 | 职责 |
 | --- | --- |
-| `wafd control` | HTTP API、Web 控制台托管、领域服务、编译与生效协调、规则更新客户端、审计与事件查询 |
+| `wafd control` | HTTP API、Web 控制台托管（含 `/syslog`）、领域服务、编译与生效协调、规则更新客户端、审计与事件查询；经本地 `control.sock` 管理 syslog 外发并向 `forward.sock` 投递审计/运维日志 |
 | `wafd deployer` | 本地特权部署器：制品校验、`nginx -t`、原子安装、reload 与 `/__waf/status` 回读 |
-| `wafd logd` | 事件接收、校验、脱敏、事件 SQLite、JSONL.zstd 归档、保留与磁盘水位 |
+| `wafd logd` | 事件接收、校验、脱敏、事件 SQLite、JSONL.zstd 归档、保留与磁盘水位；同时作为日志汇聚节点，接收审计/运维日志并异步外发 syslog |
 | `wafd validate` | 只读配置预检并输出安全 JSON 摘要 |
 | `wafd pack` | 确定性 Pack v2 编译 CLI |
 | `wafd hash-password` / `rotate-master-key` / `prune-sessions` / `revoke-sessions` | 离线运维命令 |
@@ -101,7 +105,7 @@ flowchart TB
 `wafd deployer` 负责把控制面的期望状态安全地落到 NGINX：
 
 1. 只监听本地 Unix socket `/run/waf/deployer.sock`，不提供 TCP 接口；
-2. 通过 socket 权限与 `SO_PEERCRED` 校验调用方；
+2. 通过 socket 权限与 `SO_PEERCRED` 校验调用方，并通过共享密钥对响应做 HMAC-SHA256 认证供控制面校验服务端身份；
 3. 校验候选路径、大小与 SHA-256，暂存 `active.conf`、站点配置、Pack 与证书；
 4. 执行 `nginx -t`，原子替换站点配置与 `active.conf`，发送 reload；
 5. 回读 `/__waf/status` 的组合 `config_sha256` 与 Pack 身份；
@@ -111,18 +115,21 @@ flowchart TB
 
 ### 2.5 事件服务 `wafd logd`
 
-- 通过 `/run/waf/events.sock` 接收非阻塞 Unix datagram 事件；
+- 通过 `/run/waf-events/events.sock` 接收非阻塞 Unix datagram 事件；
 - 严格校验 schema v1 字段与体量边界，执行敏感信息脱敏；
 - 按 `request_samples` 与 `max_request_sample_bytes` 控制可选 `body_excerpt`；
 - 异步写入有界队列、事件 SQLite 与按站点/UTC 日期划分的 JSONL.zstd 归档；
-- 执行事件保留、归档保留与磁盘水位保护；事件丢失不改变请求判定。
+- 执行事件保留、归档保留与磁盘水位保护；事件丢失不改变请求判定；
+- 可选 syslog 外发：经 `/run/waf-log/forward.sock` 接收审计（审计事务提交后）与运维日志，并 tail `/etc/waf/nginx/error.log`；按 `events`/`audit`/`ops` 分来源有界队列，经单个公平发送器以 RFC 5424 + JSON 发往远程 Syslog（UDP/TCP/TLS）。三类来源独立开关：全局默认关闭，启用后默认仅 WAF 安全事件开启，审计与运维默认关闭；
+- `/run/waf-log/control.sock`（`waf:waf 0600`）供控制面查询状态、实时应用 UI 配置和发送测试日志；审计/运维入口 `forward.sock` 不授予 NGINX worker；
+- 外发故障、队列满、超长消息或 TLS 失败只计数/限频告警，不影响事件入库、归档、审计写入或请求判定；首期不做持久化 spool 或历史回补。TLS 默认校验服务端证书与主机名，支持可选自定义 CA/mTLS；`insecure_skip_verify` 默认关闭，显式开启时在 UI 与日志告警。
 
 ### 2.6 规则服务边界
 
 - 规则由官方托管的闭源 `waf-rule-manager` 维护、发布与订阅；不发布自托管镜像或源码；
 - 0waf 只作为客户端：通过 `WAF_RULE_FEED_URL` 配置 feed，使用可选 `Authorization: Bearer` token 拉取完整签名快照，或通过 `/api/v1/rule-catalog` 离线导入最小全量规则包或签名 feed 规则包（签名包需配置公钥并校验签名/`sequence`）；
 - 在线验签公钥通过 `WAF_RULE_FEED_PUBLIC_KEY`/`WAF_RULE_FEED_PUBLIC_KEYS`、`control.rule_feed` 或发布构建注入；公开构建无默认公钥，未配置时 fail-closed；
-- 规则服务地址不硬编码在 0waf 中；未配置时不自动联网；
+- 规则服务地址默认使用内置官方地址 `https://0waf.seclover.com/api/v1/feed/latest`，可由 `WAF_RULE_FEED_URL` 或控制面配置覆盖；
 - 规则校验发生在控制面，不在 NGINX 请求路径；规则更新成功后重组 Pack 并通过同一部署链路生效。
 
 ## 3. 交付物与镜像布局
@@ -170,7 +177,11 @@ Linux 主机（单容器，network_mode: host）
 ├── /etc/waf/           生成的配置、Pack、站点配置、证书、GeoIP
 ├── /var/lib/waf/       控制库、事件库、产物、密码哈希、备份
 ├── /var/log/waf/       事件归档
-└── /run/waf/           本地 Unix socket 与运行时文件
+├── /run/waf/           控制面 Unix socket、部署器认证密钥与 master PID
+├── /run/waf-events/    隔离的 logd 事件 socket 目录
+├── /run/waf-log/       logd 内部审计/运维入口 forward.sock 与控制 socket（waf 专属）
+├── /run/waf-ban/       NGINX master 绑定、worker 0 继承接收的封禁管理 socket 目录
+└── /run/waf-nginx/     NGINX worker 可写的临时目录
 ```
 
 限制：
@@ -329,6 +340,6 @@ sequenceDiagram
 
 - **低延迟**：Pack 在 NGINX master 启动/reload 时加载并共享；请求路径无数据库、网络规则服务或文件下载；事件发送非阻塞。
 - **内存安全**：字段、解码输出、命中数与 Body 检测字节数均有上限；Body 流式模式只保留窗口与重叠；解码/压缩有输出上限。
-- **安全边界**：控制面仅通过受保护 API 暴露管理操作；部署器仅本地 Unix socket 并校验 peer credentials；NGINX worker 非 root；证书私钥加密存储且不进入 API/事件/日志；规则包必须验签。
+- **安全边界**：控制面仅通过受保护 API 暴露管理操作；部署器仅本地 Unix socket，校验调用方 peer credentials 并由控制面校验服务端 UID 与响应 HMAC；封禁通道校验服务端 UID 与受信 NGINX master 父子关系；NGINX worker 非 root 且不属于控制面组 `waf`；证书私钥加密存储且不进入 API/事件/日志；规则包必须验签。
 - **可观测性**：`/__waf/status` 与 `/__waf/metrics` 仅回环；事件由 `logd` 统一脱敏与查询；关键指标不使用规则 ID、路径、客户端 IP 等高基数标签。
 - **运维可恢复**：控制面、事件库、配置、证书与规则包均可本地备份；SQLite 在线备份与完整性检查由脚本提供；配置生效失败自动回滚。

@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -18,7 +20,11 @@ import (
 	"github.com/0waf/0waf/internal/config"
 	"github.com/0waf/0waf/internal/deployer"
 	"github.com/0waf/0waf/internal/nginxconf"
+	"github.com/0waf/0waf/internal/securityheaders"
 	"github.com/0waf/0waf/internal/store"
+	"github.com/0waf/0waf/internal/syslogfwd"
+	"github.com/0waf/0waf/internal/traffic"
+	"github.com/0waf/0waf/internal/trustproxy"
 	"github.com/0waf/0waf/internal/webui"
 	"github.com/0waf/0waf/pkg/banadmin"
 	"github.com/0waf/0waf/pkg/wafeval"
@@ -79,6 +85,43 @@ func buildControlHandler(
 	return webui.Wrap(apiHandler, webui.Options{Dir: uiDir, Logger: logger}), uiAvailable
 }
 
+// wrapControlHandler enforces the external-exposure contract for both API and
+// web console requests. Loopback peers remain usable as the local recovery
+// path; remote peers must present TLS or arrive through a trusted proxy that
+// reports HTTPS. Security headers (including HSTS for HTTPS) are applied here
+// for the combined API and UI surface.
+func wrapControlHandler(
+	next http.Handler,
+	trustedProxyValues []string,
+	requireSecureTransport bool,
+) (http.Handler, error) {
+	prefixes, err := trustproxy.ParseCIDRs(trustedProxyValues)
+	if err != nil {
+		return nil, fmt.Errorf("control trusted proxies: %w", err)
+	}
+	localAddrs := trustproxy.LocalAddresses()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secure := trustproxy.RequestIsHTTPS(r, prefixes)
+		securityheaders.Apply(w.Header(), secure)
+		if requireSecureTransport && !secure {
+			peer, _ := trustproxy.ParseRemoteAddr(r.RemoteAddr)
+			if !trustproxy.IsLocalAddress(peer, localAddrs) {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Content-Type", "application/problem+json; charset=utf-8")
+				w.WriteHeader(http.StatusUpgradeRequired)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"type":   "about:blank",
+					"title":  http.StatusText(http.StatusUpgradeRequired),
+					"status": http.StatusUpgradeRequired,
+					"detail": "控制面仅接受 HTTPS 或受信反向代理转发的请求",
+				})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	}), nil
+}
+
 func runControl(args []string, stderr io.Writer) error {
 	opts, err := parseControlFlags(args, stderr)
 	if err != nil {
@@ -92,7 +135,27 @@ func runControl(args []string, stderr io.Writer) error {
 
 	ctx, stop := commandContext()
 	defer stop()
-	logger := newLogger(stderr)
+	localLogs := syslogfwd.NewLocalClient(cfg.Logd.ForwardSocket)
+	defer localLogs.Close()
+	logger := newDaemonLogger(stderr, syslogfwd.SourceControl, localLogs)
+	if !cfg.Control.Auth.Enabled {
+		logger.Warn(
+			"control authentication is disabled; keep control.listen on loopback only",
+			"listen", cfg.Control.Listen,
+		)
+	}
+	if !cfg.Control.Auth.CookieSecure {
+		logger.Warn(
+			"control session cookies are not marked Secure; use only for plain loopback HTTP testing",
+			"listen", cfg.Control.Listen,
+		)
+	}
+	if cfg.Control.AllowInsecure && !config.ControlListenIsLoopback(cfg.Control.Listen) {
+		logger.Warn(
+			"control.allow_insecure is enabled on a non-loopback listener: the control plane is served over plain HTTP; use only on a trusted network",
+			"listen", cfg.Control.Listen,
+		)
+	}
 	authOptions, err := buildAuthOptions(cfg.Control.Auth)
 	if err != nil {
 		return fmt.Errorf("control: %w", err)
@@ -116,13 +179,48 @@ func runControl(args []string, stderr io.Writer) error {
 			logger.Error("close control database", "error", err)
 		}
 	}()
+	st.SetAuditSink(func(entry store.AuditEntry) {
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			return
+		}
+		ts, _ := time.Parse(time.RFC3339Nano, entry.TS)
+		localLogs.SendAudit(raw, ts)
+	})
+	syslogAdmin := syslogfwd.NewAdminClient(cfg.Logd.ControlSocket)
+	reconcileSyslogConfig(
+		ctx,
+		st,
+		cfg.Syslog,
+		cfg.Logd.ControlSocket,
+		syslogAdmin,
+		logger,
+	)
+	eventRetentionBaseline := baselineEventRetention(cfg)
+	reconcileEventRetentionConfig(
+		ctx,
+		st,
+		eventRetentionBaseline,
+		cfg.Logd.ControlSocket,
+		syslogAdmin,
+		logger,
+	)
 
-	deployerClient, err := deployer.NewClient(deployer.ClientOptions{
+	deployerClientOptions := deployer.ClientOptions{
 		SocketPath:                 cfg.Deployer.Socket,
 		ArtifactsRoot:              cfg.Deployer.ArtifactsRoot,
 		InstallRoot:                installRoot,
 		CertificateMaterializeRoot: certificateOptions.MaterializeDir,
-	})
+		AllowedServerUIDs:          cfg.Deployer.AllowedServerUIDs,
+	}
+	if cfg.Deployer.AuthSecretFile != "" {
+		secret, err := deployer.LoadAuthSecretFile(cfg.Deployer.AuthSecretFile)
+		if err != nil {
+			return fmt.Errorf("control: load deployer auth secret: %w", err)
+		}
+		deployerClientOptions.AuthSecret = secret
+	}
+	deployerClient, err := deployer.NewClient(deployerClientOptions)
 	if err != nil {
 		return fmt.Errorf("control: configure local deployer client: %w", err)
 	}
@@ -132,14 +230,34 @@ func runControl(args []string, stderr io.Writer) error {
 		deployerStatusHTTPClient = deployer.NewStatusHTTPClient()
 	}
 
+	var banServerUIDs []uint32
+	if cfg.Nginx.BanServerUID != nil {
+		banServerUIDs = []uint32{*cfg.Nginx.BanServerUID}
+	}
 	banService, err := banadmin.New(banadmin.Options{
-		Store:      st,
-		SocketPath: cfg.Nginx.BanSocket,
-		StatePath:  cfg.Nginx.BanState,
-		Logger:     logger,
+		Store:             st,
+		SocketPath:        cfg.Nginx.BanSocket,
+		StatePath:         cfg.Nginx.BanState,
+		Logger:            logger,
+		AllowedServerUIDs: banServerUIDs,
+		MasterPIDFile:     cfg.Nginx.BanMasterPIDFile,
 	})
 	if err != nil {
 		return fmt.Errorf("control: configure ban sync: %w", err)
+	}
+
+	trafficSampler, trafficErr := traffic.NewSampler(traffic.SamplerOptions{
+		MetricsURL: buildTrafficMetricsURL(cfg),
+		Store:      st,
+		Interval:   traffic.DefaultSampleInterval,
+		Retention:  traffic.DefaultRetention,
+		Logger:     logger,
+	})
+	if trafficErr != nil {
+		logger.Warn(
+			"traffic metrics sampler is unavailable; request traffic charts will have no samples",
+			"error", trafficErr,
+		)
 	}
 
 	apiService := api.NewAPIWithOptions(st, logger, api.Options{
@@ -153,16 +271,35 @@ func runControl(args []string, stderr io.Writer) error {
 			Deployer:                deployerClient,
 		},
 		Events: api.EventQueryOptions{
-			Database: cfg.Logd.EventDatabase,
+			Database:   cfg.Logd.EventDatabase,
+			ArchiveDir: cfg.Logd.ArchiveDir,
 		},
 		DeployerStatus: api.DeployerStatusOptions{
 			URL:        cfg.Deployer.StatusURL,
 			HTTPClient: deployerStatusHTTPClient,
 		},
-		Auth:         authOptions,
+		Auth: authOptions,
+		Audit: api.AuditOptions{
+			RetentionDays: cfg.Control.Audit.RetentionDays,
+			MaxRows:       cfg.Control.Audit.MaxRows,
+		},
 		Certificates: certificateOptions,
 		Bans:         banService,
 		RuleFeed:     ruleFeedOptions,
+		Syslog: api.SyslogOptions{
+			Baseline: cfg.Syslog,
+			Admin:    syslogAdmin,
+		},
+		EventRetention: api.EventRetentionOptions{
+			Baseline: eventRetentionBaseline,
+			Admin:    syslogAdmin,
+		},
+		Traffic: api.TrafficOptions{
+			SampleInterval: traffic.DefaultSampleInterval,
+			Retention:      traffic.DefaultRetention,
+		},
+		TrustedProxies:         cfg.Control.TrustedProxies,
+		RequireSecureTransport: cfg.Control.RequiresSecureTransport(),
 	})
 	if err := apiService.BootstrapRuleFeed(ctx); err != nil {
 		logger.Error(
@@ -171,6 +308,14 @@ func runControl(args []string, stderr io.Writer) error {
 		)
 	}
 	handler, uiAvailable := buildControlHandler(apiService, opts.uiDir, logger)
+	handler, err = wrapControlHandler(
+		handler,
+		cfg.Control.TrustedProxies,
+		cfg.Control.RequiresSecureTransport(),
+	)
+	if err != nil {
+		return fmt.Errorf("control: %w", err)
+	}
 	ruleFeedIntervalLabel := "off"
 	if ruleFeedOptions.Interval > 0 {
 		ruleFeedIntervalLabel = ruleFeedOptions.Interval.String()
@@ -213,23 +358,50 @@ func runControl(args []string, stderr io.Writer) error {
 		"rule_feed_allow_insecure", ruleFeedOptions.AllowInsecure,
 		"waf_eval", cfg.Control.WAFEval,
 		"waf_eval_ready", wafEvalErr == nil,
+		"traffic_sampler_configured", trafficSampler != nil,
+		"traffic_sampler_interval", traffic.DefaultSampleInterval.String(),
 		"ui_dir", opts.uiDir,
 		"ui_available", uiAvailable,
 	)
 
 	errCh := make(chan error, 1)
 	feedDone := make(chan struct{})
+	auditDone := make(chan struct{})
+	trafficDone := make(chan struct{})
 	go banService.Run(ctx)
+	go func() {
+		apiService.RunAuditMaintenance(ctx)
+		close(auditDone)
+	}()
 	go func() {
 		apiService.RunRuleFeed(ctx)
 		close(feedDone)
 	}()
+	if trafficSampler != nil {
+		go func() {
+			trafficSampler.Run(ctx)
+			close(trafficDone)
+		}()
+	} else {
+		close(trafficDone)
+	}
 	go func() {
 		errCh <- server.ListenAndServe()
 	}()
 
 	select {
 	case err := <-errCh:
+		stop()
+		select {
+		case <-auditDone:
+		case <-time.After(2 * time.Second):
+			logger.Warn("audit maintenance did not stop before shutdown timeout")
+		}
+		select {
+		case <-trafficDone:
+		case <-time.After(2 * time.Second):
+			logger.Warn("traffic sampler did not stop before shutdown timeout")
+		}
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
@@ -256,6 +428,16 @@ func runControl(args []string, stderr io.Writer) error {
 		case <-shutdownCtx.Done():
 			logger.Warn("rule feed scheduler did not stop before shutdown timeout")
 		}
+		select {
+		case <-auditDone:
+		case <-shutdownCtx.Done():
+			logger.Warn("audit maintenance did not stop before shutdown timeout")
+		}
+		select {
+		case <-trafficDone:
+		case <-shutdownCtx.Done():
+			logger.Warn("traffic sampler did not stop before shutdown timeout")
+		}
 		err := <-errCh
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("control: serve: %w", err)
@@ -263,6 +445,18 @@ func runControl(args []string, stderr io.Writer) error {
 		logger.Info("control stopped")
 		return nil
 	}
+}
+
+func buildTrafficMetricsURL(cfg config.Config) string {
+	listen := cfg.Nginx.StatusListen
+	if listen == "" {
+		listen = nginxconf.DefaultStatusListen
+	}
+	return (&url.URL{
+		Scheme: "http",
+		Host:   listen,
+		Path:   nginxconf.DefaultMetricsPath,
+	}).String()
 }
 
 // buildCertificateOptions loads the optional certificate master key. An
@@ -311,12 +505,13 @@ func buildAuthOptions(cfg config.AuthConfig) (api.AuthOptions, error) {
 	}
 
 	return api.AuthOptions{
-		Enabled:           true,
-		AdminUsername:     cfg.AdminUsername,
-		PasswordHash:      passwordHash,
-		SessionTTL:        time.Duration(cfg.SessionTTLSeconds) * time.Second,
-		CookieSecure:      cfg.CookieSecure,
-		MaxFailedAttempts: cfg.MaxFailedAttempts,
-		LockoutDuration:   time.Duration(cfg.LockoutSeconds) * time.Second,
+		Enabled:             true,
+		AdminUsername:       cfg.AdminUsername,
+		PasswordHash:        passwordHash,
+		SessionTTL:          time.Duration(cfg.SessionTTLSeconds) * time.Second,
+		CookieSecure:        cfg.CookieSecure,
+		MaxFailedAttempts:   cfg.MaxFailedAttempts,
+		LockoutDuration:     time.Duration(cfg.LockoutSeconds) * time.Second,
+		InitialPasswordFile: cfg.InitialPasswordFile,
 	}, nil
 }

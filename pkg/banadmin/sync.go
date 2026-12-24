@@ -27,6 +27,10 @@ type Options struct {
 	Interval   time.Duration
 	Logger     *slog.Logger
 	Now        func() time.Time
+	// AllowedServerUIDs and MasterPIDFile configure server identity
+	// verification for the ban admin socket client.
+	AllowedServerUIDs []uint32
+	MasterPIDFile     string
 }
 
 // Service coordinates control-plane persistence with the NGINX ban shared
@@ -69,7 +73,10 @@ func New(opts Options) (*Service, error) {
 		now:       opts.Now,
 	}
 	if opts.SocketPath != "" {
-		s.client = NewClient(opts.SocketPath)
+		s.client = NewClientWithOptions(opts.SocketPath, ClientOptions{
+			AllowedServerUIDs: opts.AllowedServerUIDs,
+			MasterPIDFile:     opts.MasterPIDFile,
+		})
 	}
 	return s, nil
 }

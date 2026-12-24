@@ -87,7 +87,12 @@ function EventRow({
         <EventConfidenceTag confidence={confidence} />
       </td>
       <td className="row-action">
-        <Link className="button small" to={detailTo}>
+        <Link
+          className="button small"
+          to={detailTo}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           查看详情 <ArrowRight size={13} aria-hidden="true" />
         </Link>
       </td>

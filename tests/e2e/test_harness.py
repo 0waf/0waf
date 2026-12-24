@@ -146,6 +146,23 @@ class HarnessUnitTests(unittest.TestCase):
         self.assertEqual(result.text, "upstream-ok\n")
         self.assertEqual(result.header("content-type"), "text/plain")
 
+    def test_local_upstream_echo_reports_headers_and_body_length(self) -> None:
+        ports = harness.allocate_ports(1)
+        url = f"http://127.0.0.1:{ports[0]}/__waf/echo"
+        with harness.LocalUpstream(ports[0]):
+            result = harness.http_request(
+                "POST",
+                url,
+                headers={"X-Test": "value", "Host": "echo.example.test"},
+                body=b"abcdef",
+            )
+        self.assertEqual(result.status, 200)
+        payload = result.json()
+        self.assertEqual(payload["method"], "POST")
+        self.assertEqual(payload["headers"]["x-test"], "value")
+        self.assertEqual(payload["headers"]["host"], "echo.example.test")
+        self.assertEqual(payload["body_length"], 6)
+
     def test_reporter_fail_raises_and_counts(self) -> None:
         reporter = Reporter("unit")
         reporter.pass_("ok")

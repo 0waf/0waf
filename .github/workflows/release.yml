@@ -13,7 +13,21 @@ jobs:
     environment: release
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.12"
+          cache: true
+
+      - name: Install pinned govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Dependency vulnerability gate
+        run: bash scripts/check-dependencies.sh --require-govulncheck
 
       - name: Validate pinned libwaf lock and Dockerfile defaults
         id: lock
@@ -31,24 +45,32 @@ jobs:
           test -n "$WAF_RULE_FEED_DEFAULT_KEY_ID" || echo "WAF_RULE_FEED_DEFAULT_KEY_ID is empty; defaulting to v1"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and push linux/amd64 image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: docker/Dockerfile
           platforms: linux/amd64
           push: true
           tags: 0waf/0waf:${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max,ignore-error=true
           build-args: |
             LIBWAF_IMAGE=${{ steps.lock.outputs.libwaf_image }}
             LIBWAF_TOOLS_IMAGE=${{ steps.lock.outputs.libwaf_tools_image }}
             WAF_RULE_FEED_DEFAULT_PUBLIC_KEY=${{ vars.WAF_RULE_FEED_DEFAULT_PUBLIC_KEY }}
             WAF_RULE_FEED_DEFAULT_KEY_ID=${{ vars.WAF_RULE_FEED_DEFAULT_KEY_ID || 'v1' }}
+
+      - name: Sync Docker Hub description and overview
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: python3 scripts/sync-dockerhub.py

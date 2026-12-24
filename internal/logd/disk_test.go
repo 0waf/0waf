@@ -1,9 +1,13 @@
 package logd
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestDiskUsageAndWatermark(t *testing.T) {
@@ -102,5 +106,161 @@ func TestArchiveFailureIsCountedAndNonFatal(t *testing.T) {
 	stats = srv.Stats()
 	if stats.ArchiveErrors != 1 || stats.ArchiveSkippedBackoff != 1 {
 		t.Fatalf("stats after backoff = %+v", stats)
+	}
+}
+
+func TestDatabaseWatermarkDropsBeforeWrite(t *testing.T) {
+	base := t.TempDir()
+	dbPath := filepath.Join(base, "events.db")
+	archiveDir := filepath.Join(base, "archive")
+	srv, err := Listen(Options{
+		SocketPath:           filepath.Join(base, "events.sock"),
+		EventDBPath:          dbPath,
+		ArchiveDir:           archiveDir,
+		DiskWatermarkPercent: 90,
+		diskUsage: func(string) (float64, error) {
+			return 95, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer srv.Close()
+
+	srv.processEvent(testEvent("evt_db_watermark"))
+	stats := srv.Stats()
+	if stats.Persisted != 0 || stats.Archived != 0 ||
+		stats.DBWatermarkDropped != 1 ||
+		stats.ArchiveSkippedWatermark != 1 ||
+		stats.DatabaseRows != 0 {
+		t.Fatalf("watermark stats = %+v", stats)
+	}
+	count, err := srv.store.count(context.Background())
+	if err != nil || count != 0 {
+		t.Fatalf("event DB count = %d, %v; want 0", count, err)
+	}
+}
+
+func TestDatabaseRowQuotaEvictsOldestEvents(t *testing.T) {
+	base := t.TempDir()
+	srv, err := Listen(Options{
+		SocketPath:   filepath.Join(base, "events.sock"),
+		EventDBPath:  filepath.Join(base, "events.db"),
+		MaxEventRows: 3,
+	})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer srv.Close()
+
+	start := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	for i := 1; i <= 5; i++ {
+		event := testEvent("evt_row_quota_" + string(rune('0'+i)))
+		event.Timestamp = start.Add(time.Duration(i) * time.Minute).Format(time.RFC3339Nano)
+		srv.processEvent(event)
+	}
+	stats := srv.Stats()
+	if stats.Persisted != 5 || stats.DBQuotaDropped != 0 ||
+		stats.DBCapacityEvicted < 2 || stats.DatabaseRows != 3 {
+		t.Fatalf("row quota stats = %+v", stats)
+	}
+	count, err := srv.store.count(context.Background())
+	if err != nil || count != 3 {
+		t.Fatalf("event DB count = %d, %v; want 3", count, err)
+	}
+	for _, id := range []string{"evt_row_quota_3", "evt_row_quota_4", "evt_row_quota_5"} {
+		if _, err := srv.store.payload(context.Background(), id); err != nil {
+			t.Fatalf("newest event %s missing: %v", id, err)
+		}
+	}
+	for _, id := range []string{"evt_row_quota_1", "evt_row_quota_2"} {
+		if _, err := srv.store.payload(context.Background(), id); err == nil {
+			t.Fatalf("oldest event %s was not evicted", id)
+		}
+	}
+}
+
+func TestDatabaseByteQuotaDropsAndCounts(t *testing.T) {
+	base := t.TempDir()
+	const maxBytes = int64(512 << 10)
+	srv, err := Listen(Options{
+		SocketPath:       filepath.Join(base, "events.sock"),
+		EventDBPath:      filepath.Join(base, "events.db"),
+		MaxDatabaseBytes: maxBytes,
+	})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer srv.Close()
+
+	for i := 0; i < 120; i++ {
+		event := testEvent(fmt.Sprintf("evt_byte_quota_%03d", i))
+		hits := make([]Hit, 0, 24)
+		for hitIndex := 0; hitIndex < 24; hitIndex++ {
+			hits = append(hits, Hit{
+				RuleID:      fmt.Sprintf("rule.%02d", hitIndex),
+				Family:      "sqli",
+				Confidence:  "high",
+				Field:       "query",
+				MatchedText: strings.Repeat("m", 200),
+			})
+		}
+		event.Hits = hits
+		event.Request = &Request{
+			Scheme:      "https",
+			Method:      "GET",
+			Host:        "example.test",
+			Path:        "/search",
+			Query:       "q=" + strings.Repeat("z", 512),
+			BodyExcerpt: strings.Repeat("b", 2048),
+			ClientIP:    "203.0.113.10",
+		}
+		srv.processEvent(event)
+	}
+	stats := srv.Stats()
+	if stats.DBCapacityEvicted == 0 {
+		t.Fatalf("byte quota did not evict oldest rows: %+v", stats)
+	}
+	// The main database is capped by maxBytes and WAL checkpointing bounds WAL
+	// growth to roughly 1/8 of the cap.
+	walSlack := maxBytes / 8
+	if walSlack < 16<<10 {
+		walSlack = 16 << 10
+	}
+	if stats.DatabaseBytes > maxBytes+walSlack+16<<10 {
+		t.Fatalf("event database grew past quota: bytes=%d max=%d", stats.DatabaseBytes, maxBytes)
+	}
+	if stats.DBErrors != 0 {
+		t.Fatalf("event database quota produced errors: %+v", stats)
+	}
+	count, err := srv.store.count(context.Background())
+	if err != nil || count != stats.DatabaseRows {
+		t.Fatalf("event DB count = %d, stats rows = %d, err=%v", count, stats.DatabaseRows, err)
+	}
+	if err := srv.store.refreshDiskStats(); err != nil {
+		t.Fatalf("refreshDiskStats: %v", err)
+	}
+	if got := srv.store.bytes.Load(); got > maxBytes+walSlack+16<<10 {
+		t.Fatalf("actual db+wal bytes = %d, max = %d", got, maxBytes)
+	}
+}
+
+func TestDatabaseByteQuotaDropsWhenEventCannotFit(t *testing.T) {
+	base := t.TempDir()
+	srv, err := Listen(Options{
+		SocketPath:       filepath.Join(base, "events.sock"),
+		EventDBPath:      filepath.Join(base, "events.db"),
+		MaxDatabaseBytes: 8 << 10,
+	})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer srv.Close()
+
+	srv.processEvent(testEvent("evt_quota_too_small"))
+	stats := srv.Stats()
+	if stats.Persisted != 0 || stats.DBQuotaDropped != 1 ||
+		stats.DBErrors != 0 || stats.DatabaseRows != 0 {
+		t.Fatalf("quota-drop stats = %+v", stats)
 	}
 }

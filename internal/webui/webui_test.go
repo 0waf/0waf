@@ -2,6 +2,7 @@ package webui
 
 import (
 	"bytes"
+	"crypto/tls"
 	"io"
 	"log/slog"
 	"net/http"
@@ -882,6 +883,59 @@ func TestLoggerReceivesDiagnosticsForUnavailableDirectory(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "web console directory is unavailable") {
 		t.Fatalf("logs = %q, want unavailable diagnostic", logs.String())
+	}
+}
+
+func TestUIResponseSecurityHeadersAndHTTPSHSTS(t *testing.T) {
+	t.Parallel()
+
+	dir := newUIFixture(t)
+	h := Wrap(&stubAPI{}, Options{Dir: dir})
+
+	for _, target := range []string{"/", "/assets/app.js", "/assets/missing.js"} {
+		rec := serveRequest(h, http.MethodGet, target)
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Fatalf("%s X-Content-Type-Options = %q", target, got)
+		}
+		if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+			t.Fatalf("%s X-Frame-Options = %q", target, got)
+		}
+		if got := rec.Header().Get("Referrer-Policy"); got != "no-referrer" {
+			t.Fatalf("%s Referrer-Policy = %q", target, got)
+		}
+		csp := rec.Header().Get("Content-Security-Policy")
+		for _, want := range []string{"default-src 'self'", "script-src 'self'", "frame-ancestors 'none'"} {
+			if !strings.Contains(csp, want) {
+				t.Fatalf("%s CSP %q missing %q", target, csp, want)
+			}
+		}
+		if got := rec.Header().Get("Strict-Transport-Security"); got != "" {
+			t.Fatalf("%s plain HTTP response set HSTS %q", target, got)
+		}
+	}
+
+	// Method errors and unavailable UI responses keep the headers too.
+	rec := serveRequest(h, http.MethodPost, "/")
+	if rec.Code != http.StatusMethodNotAllowed ||
+		rec.Header().Get("X-Frame-Options") != "DENY" ||
+		rec.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("POST / response = %d headers=%v", rec.Code, rec.Header())
+	}
+
+	// Direct TLS and an HTTPS-forwarding hint enable HSTS.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.TLS = &tls.ConnectionState{}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if got := rec.Header().Get("Strict-Transport-Security"); got == "" {
+		t.Fatal("HTTPS UI response missing Strict-Transport-Security")
+	}
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if got := rec.Header().Get("Strict-Transport-Security"); got == "" {
+		t.Fatal("forwarded HTTPS UI response missing Strict-Transport-Security")
 	}
 }
 

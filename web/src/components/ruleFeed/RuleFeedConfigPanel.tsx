@@ -1,5 +1,6 @@
 import { KeyRound, Save, Trash2 } from 'lucide-react';
 import type { RuleFeedStatus } from '../../api/types';
+import { redactURLSecrets } from '../../lib/ruleFeed';
 import {
   Field,
   InlineNote,
@@ -37,7 +38,7 @@ export function RuleFeedConfigPanel({
   const tokenDirty = tokenInput.length > 0;
   const canSave = !busy && !disabled && (urlDirty || tokenDirty);
   const defaultHint = status.url && !status.url_override
-    ? `；当前默认地址：${status.url}`
+    ? `；当前默认地址：${redactURLSecrets(status.url)}`
     : '';
 
   return (

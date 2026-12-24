@@ -11,6 +11,7 @@ import (
 
 	"github.com/0waf/0waf/internal/config"
 	"github.com/0waf/0waf/internal/deployer"
+	"github.com/0waf/0waf/internal/syslogfwd"
 )
 
 const maxDeployerTimeout = 5 * time.Minute
@@ -21,6 +22,8 @@ type deployerCLIOptions struct {
 	installRootSet    bool
 	nginxBinary       string
 	nginxRoot         string
+	nginxTempRoot     string
+	nginxTempRootSet  bool
 	nginxModule       string
 	nginxModuleSet    bool
 	nginxMainConfig   string
@@ -43,7 +46,9 @@ func runDeployer(args []string, stderr io.Writer) error {
 	}
 	opts = resolveDeployerCLIConfig(cfg, opts)
 
-	logger := newLogger(stderr)
+	localLogs := syslogfwd.NewLocalClient(cfg.Logd.ForwardSocket)
+	defer localLogs.Close()
+	logger := newDaemonLogger(stderr, syslogfwd.SourceDeployer, localLogs)
 	root := opts.nginxRoot
 	if root == "" {
 		root = filepath.Join(opts.installRoot, "nginx")
@@ -51,6 +56,7 @@ func runDeployer(args []string, stderr io.Writer) error {
 	runner, err := deployer.NewExecRunner(deployer.ExecRunnerOptions{
 		NginxBinary:    opts.nginxBinary,
 		NginxRoot:      root,
+		TempRoot:       opts.nginxTempRoot,
 		InstallRoot:    opts.installRoot,
 		ModulePath:     opts.nginxModule,
 		MainConfigPath: opts.nginxMainConfig,
@@ -60,7 +66,15 @@ func runDeployer(args []string, stderr io.Writer) error {
 		return fmt.Errorf("deployer: configure runner: %w", err)
 	}
 
-	srv, err := deployer.Listen(deployerListenOptions(cfg, opts, runner, logger))
+	listenOptions := deployerListenOptions(cfg, opts, runner, logger)
+	if cfg.Deployer.AuthSecretFile != "" {
+		secret, err := deployer.LoadAuthSecretFile(cfg.Deployer.AuthSecretFile)
+		if err != nil {
+			return fmt.Errorf("deployer: load auth secret: %w", err)
+		}
+		listenOptions.AuthSecret = secret
+	}
+	srv, err := deployer.Listen(listenOptions)
 	if err != nil {
 		return fmt.Errorf("deployer: %w", err)
 	}
@@ -102,6 +116,7 @@ func parseDeployerFlags(args []string, stderr io.Writer) (deployerCLIOptions, er
 	fs.StringVar(&opts.installRoot, "install-root", "", "local install root for versioned artifacts, active.conf, and installed certificates (default config deployer.install_root or /etc/waf)")
 	fs.StringVar(&opts.nginxBinary, "nginx-binary", "nginx", "nginx executable used for -t and -s reload")
 	fs.StringVar(&opts.nginxRoot, "nginx-root", "", "nginx prefix (default <install-root>/nginx)")
+	fs.StringVar(&opts.nginxTempRoot, "nginx-temp-root", "", "directory for worker-writable NGINX temp paths (default config deployer.nginx_temp_root or <nginx-root>)")
 	fs.StringVar(&opts.nginxModule, "nginx-module", "", "absolute path to ngx_http_waf_module.so; enables the NGINX main-config wrapper")
 	fs.StringVar(&opts.nginxMainConfig, "nginx-main-config", "", "NGINX main wrapper path (default <install-root>/nginx/nginx.conf)")
 	fs.StringVar(&opts.nginxStatusURL, "nginx-status-url", "http://127.0.0.1/__waf/status", "loopback URL for observed /__waf/status")
@@ -118,6 +133,8 @@ func parseDeployerFlags(args []string, stderr io.Writer) (deployerCLIOptions, er
 		switch f.Name {
 		case "install-root":
 			opts.installRootSet = true
+		case "nginx-temp-root":
+			opts.nginxTempRootSet = true
 		case "nginx-module":
 			opts.nginxModuleSet = true
 		case "nginx-status-url":
@@ -154,6 +171,9 @@ func resolveDeployerCLIConfig(
 	}
 	if !opts.nginxModuleSet {
 		opts.nginxModule = cfg.Deployer.NginxModule
+	}
+	if !opts.nginxTempRootSet {
+		opts.nginxTempRoot = cfg.Deployer.NginxTempRoot
 	}
 	if !opts.nginxStatusURLSet && cfg.Deployer.NginxStatusURL != "" {
 		opts.nginxStatusURL = cfg.Deployer.NginxStatusURL

@@ -7,6 +7,7 @@ import {
   RefreshCw,
   Rocket,
   ScrollText,
+  Send,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
@@ -23,6 +24,7 @@ import {
   publishState,
   overallSystemState,
   serviceState,
+  syslogState,
   type StatusPresentation,
 } from '../lib/systemPresentation';
 import {
@@ -65,6 +67,7 @@ export function SystemPage() {
   const certificates = certificateSummary(statusData?.certificates);
   const auth = authState(statusData?.auth);
   const audit = auditState(statusData?.audit);
+  const syslog = syslogState(statusData?.syslog?.status);
 
   const refreshAll = () => {
     health.reload();
@@ -79,7 +82,7 @@ export function SystemPage() {
           <p className="eyebrow">运行状态</p>
           <h1 className="page-title">系统状态</h1>
           <p className="page-subtitle">
-            查看服务运行、存储、规则数据、证书、认证、审计与本地部署器的当前状态。
+            查看服务运行、存储、规则数据、证书、认证、审计、日志外发与本地部署器的当前状态。
           </p>
         </div>
         <div className="actions">
@@ -277,6 +280,41 @@ export function SystemPage() {
                 <dl className="kv">
                   <KvRow label="原始状态"><span className="mono">{data.status}</span></KvRow>
                   <KvRow label="服务返回说明"><span>{data.detail}</span></KvRow>
+                </dl>
+              )}
+            />
+
+            <StatusSectionPanel
+              title="日志外发"
+              subtitle="Syslog 外发连接与来源队列状态"
+              icon={<Send size={16} aria-hidden="true" />}
+              data={statusData ? statusData.syslog ?? null : undefined}
+              missingNote="服务未提供日志外发状态。"
+              summary={(data) => (
+                <dl className="kv">
+                  <KvRow label="运行状态">
+                    <Tag tone={syslog.tone}>{syslog.label}</Tag>
+                  </KvRow>
+                  <KvRow label="来源开关">
+                    <span>{data.enabled ? '已启用' : '已关闭'}</span>
+                  </KvRow>
+                  {data.has_override && (
+                    <KvRow label="配置来源"><Tag tone="info">UI 覆盖</Tag></KvRow>
+                  )}
+                </dl>
+              )}
+              actions={() => (
+                <div>
+                  <Link className="button small" to="/syslog">配置日志外发</Link>
+                </div>
+              )}
+              details={(data) => (
+                <dl className="kv">
+                  <KvRow label="原始状态"><span className="mono">{data.status}</span></KvRow>
+                  <KvRow label="已配置目标"><span className="mono">{String(data.configured)}</span></KvRow>
+                  <KvRow label="已连接"><span className="mono">{String(data.connected)}</span></KvRow>
+                  <KvRow label="累计丢弃"><span>{data.dropped}</span></KvRow>
+                  <KvRow label="服务返回说明"><span>{data.detail || '—'}</span></KvRow>
                 </dl>
               )}
             />

@@ -125,6 +125,8 @@ def verify_pressure(args):
     db_errors = int(stats.get("db_errors", 0))
     archive_errors = int(stats.get("archive_errors", 0))
     watermark_skips = int(stats.get("archive_skipped_watermark", 0))
+    db_watermark_drops = int(stats.get("db_watermark_dropped", 0))
+    db_quota_drops = int(stats.get("db_quota_dropped", 0))
     errors = []
     if int(stats.get("datagrams", 0)) < total_datagrams:
         errors.append(
@@ -142,10 +144,20 @@ def verify_pressure(args):
         errors.append(
             f"archive_skipped_watermark={watermark_skips}, want >= {total_valid}"
         )
-    if file_limit_ok and db_errors == 0 and archive_errors == 0:
+    if (
+        file_limit_ok
+        and db_errors == 0
+        and archive_errors == 0
+        and db_watermark_drops == 0
+        and db_quota_drops == 0
+        and watermark_skips == 0
+    ):
         errors.append(
             "file-size pressure produced no write errors "
-            f"(db_errors={db_errors}, archive_errors={archive_errors})"
+            f"(db_errors={db_errors}, archive_errors={archive_errors}, "
+            f"db_watermark_dropped={db_watermark_drops}, "
+            f"db_quota_dropped={db_quota_drops}, "
+            f"archive_skipped_watermark={watermark_skips})"
         )
     if watermark_expected:
         archived = glob.glob(
@@ -182,6 +194,7 @@ def verify_pressure(args):
     print(
         f"datagrams={stats.get('datagrams')} accepted={stats.get('accepted')} "
         f"persisted={count} db_errors={db_errors} archive_errors={archive_errors} "
+        f"db_watermark_dropped={db_watermark_drops} "
         f"archive_skipped_watermark={watermark_skips} db_integrity=ok"
     )
     return 0

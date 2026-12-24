@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -16,6 +17,7 @@ const (
 	maxLoginRequestBytes = 8 << 10
 	maxSessionTokenBytes = 256
 	maxLoginFieldBytes   = 1024
+	loginStoreTimeout    = 5 * time.Second
 
 	localActor     = "local"
 	anonymousActor = "anonymous"
@@ -31,17 +33,33 @@ type AuthOptions struct {
 	CookieSecure      bool
 	MaxFailedAttempts int
 	LockoutDuration   time.Duration
+	// InitialPasswordFile, when set by the container entrypoint, is removed
+	// after the first successful login so the one-time plaintext bootstrap
+	// password is not retained for the lifetime of the volume.
+	InitialPasswordFile string
+	// MaxConcurrentKDF bounds concurrent Argon2id verifications globally.
+	// Zero or negative values use the bounded default.
+	MaxConcurrentKDF int
+	// MaxConcurrentKDFPerClient bounds concurrent Argon2id verifications for
+	// one client key (usually the peer IP).
+	MaxConcurrentKDFPerClient int
+	// MaxConcurrentKDFPerAccount bounds concurrent Argon2id verifications for
+	// one submitted account name.
+	MaxConcurrentKDFPerAccount int
 }
 
 type authRuntime struct {
-	enabled           bool
-	available         bool
-	adminUsername     string
-	passwordHash      string
-	sessionTTL        time.Duration
-	cookieSecure      bool
-	maxFailedAttempts int
-	lockoutDuration   time.Duration
+	enabled             bool
+	available           bool
+	adminUsername       string
+	passwordHash        string
+	sessionTTL          time.Duration
+	cookieSecure        bool
+	maxFailedAttempts   int
+	lockoutDuration     time.Duration
+	initialPasswordFile string
+	kdfLimiter          *loginKDFLimiter
+	verifyPassword      passwordVerifier
 }
 
 type authContext struct {
@@ -60,14 +78,21 @@ const (
 
 func newAuthRuntime(options AuthOptions) authRuntime {
 	runtime := authRuntime{
-		enabled:           options.Enabled,
-		available:         true,
-		adminUsername:     options.AdminUsername,
-		passwordHash:      options.PasswordHash,
-		sessionTTL:        options.SessionTTL,
-		cookieSecure:      options.CookieSecure,
-		maxFailedAttempts: options.MaxFailedAttempts,
-		lockoutDuration:   options.LockoutDuration,
+		enabled:             options.Enabled,
+		available:           true,
+		adminUsername:       options.AdminUsername,
+		passwordHash:        options.PasswordHash,
+		sessionTTL:          options.SessionTTL,
+		cookieSecure:        options.CookieSecure,
+		maxFailedAttempts:   options.MaxFailedAttempts,
+		lockoutDuration:     options.LockoutDuration,
+		initialPasswordFile: options.InitialPasswordFile,
+		kdfLimiter: newLoginKDFLimiter(
+			options.MaxConcurrentKDF,
+			options.MaxConcurrentKDFPerClient,
+			options.MaxConcurrentKDFPerAccount,
+		),
+		verifyPassword: auth.VerifyPassword,
 	}
 	if !runtime.enabled {
 		return runtime
@@ -117,6 +142,22 @@ func (a *API) enforceCertificateAPIKey(
 	r *http.Request,
 	required bool,
 ) (*http.Request, authDecision) {
+	values := r.Header.Values(certificateAPIKeyHeader)
+	if len(values) == 0 {
+		if required {
+			a.writeProblem(w, r, http.StatusUnauthorized, "API Key 无效")
+			return r, authRejected
+		}
+		return r, authNotApplicable
+	}
+	meta := requestMetaFrom(r.Context())
+	now := a.now()
+	allowed, retryAfter := a.certKeys.allow(meta.ClientIP, now)
+	if !allowed {
+		setRetryAfter(w.Header(), retryAfter)
+		a.writeProblem(w, r, http.StatusTooManyRequests, "API Key 验证失败次数过多，请稍后重试")
+		return r, authRejected
+	}
 	present, valid, err := a.verifyCertificateAPIKey(r)
 	if err != nil {
 		a.logger.Error("verify certificate API key", "error", err)
@@ -124,6 +165,7 @@ func (a *API) enforceCertificateAPIKey(
 		return r, authRejected
 	}
 	if valid {
+		a.certKeys.recordSuccess(meta.ClientIP)
 		r = r.WithContext(contextWithAuth(r, authContext{
 			Session: store.AdminSession{Actor: certificateAPIKeyActor},
 			APIKey:  true,
@@ -131,10 +173,29 @@ func (a *API) enforceCertificateAPIKey(
 		return r, authAllowed
 	}
 	if required || present {
+		locked, lockDuration := a.certKeys.recordFailure(meta.ClientIP, now)
+		if locked {
+			a.logger.Warn(
+				"certificate API key verification locked out after repeated failures",
+				"client_ip", meta.ClientIP,
+				"lockout_seconds", int(lockDuration/time.Second),
+			)
+			setRetryAfter(w.Header(), lockDuration)
+			a.writeProblem(w, r, http.StatusTooManyRequests, "API Key 验证失败次数过多，请稍后重试")
+			return r, authRejected
+		}
 		a.writeProblem(w, r, http.StatusUnauthorized, "API Key 无效")
 		return r, authRejected
 	}
 	return r, authNotApplicable
+}
+
+func setRetryAfter(header http.Header, duration time.Duration) {
+	seconds := int((duration + time.Second - 1) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	header.Set("Retry-After", strconv.Itoa(seconds))
 }
 
 func (a *API) enforceAdminSession(
@@ -278,7 +339,7 @@ func (a *API) recordLoginFailure(
 	errorCode string,
 	detail map[string]any,
 ) {
-	a.recordAuthAudit(
+	a.recordRateLimitedAuthAudit(
 		r,
 		actor,
 		"auth.login",
@@ -309,36 +370,115 @@ func (a *API) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	clientKey := a.loginClientKey(r)
+	accountKey := loginAccountKey(input.Username)
+	permit, acquired := a.auth.kdfLimiter.tryAcquire(clientKey, accountKey)
+	if !acquired {
+		w.Header().Set("Retry-After", "1")
+		a.recordLoginFailure(
+			r,
+			anonymousActor,
+			"rate_limited",
+			map[string]any{"reason": "kdf_concurrency_limit"},
+		)
+		a.writeProblem(
+			w,
+			r,
+			http.StatusServiceUnavailable,
+			"登录验证并发已达上限，请稍后重试",
+		)
+		return
+	}
+	defer permit.release()
+
 	now := a.now()
-	if !a.checkLoginLockout(w, r, clientKey, now) {
+	state, reserveErr := a.store.ReserveLoginAttempt(
+		r.Context(),
+		clientKey,
+		now,
+		a.auth.maxFailedAttempts,
+		a.auth.lockoutDuration,
+	)
+	if reserveErr != nil {
+		a.writeLoginReservationError(w, r, state, reserveErr, now)
 		return
 	}
-	if !a.verifyCredentials(w, r, clientKey, now, input) {
+
+	finalized := false
+	defer func() {
+		if finalized {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), loginStoreTimeout)
+		defer cancel()
+		if err := a.store.CancelLoginAttempt(ctx, clientKey, now); err != nil {
+			a.logger.Error("cancel login attempt reservation", "error", err)
+		}
+	}()
+
+	// Always run the Argon2id verification even when the username is wrong so
+	// timing does not distinguish unknown usernames from bad passwords.
+	passwordOK, verifyErr := a.auth.verifyPassword(a.auth.passwordHash, input.Password)
+	permit.release()
+	usernameOK := auth.ConstantTimeEqual(input.Username, a.auth.adminUsername)
+	if verifyErr != nil {
+		a.logger.Error("verify configured admin password hash", "error", verifyErr)
+		a.recordLoginFailure(r, anonymousActor, "auth_unavailable", nil)
+		a.writeProblem(w, r, http.StatusServiceUnavailable, "认证服务不可用")
 		return
 	}
-	a.createSession(w, r, clientKey, now)
+	if !usernameOK || !passwordOK || input.Username == "" || input.Password == "" {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), loginStoreTimeout)
+		state, recordErr := a.store.FinalizeLoginFailure(
+			ctx,
+			clientKey,
+			now,
+			a.auth.maxFailedAttempts,
+			a.auth.lockoutDuration,
+		)
+		cancel()
+		if recordErr == nil {
+			finalized = true
+		}
+		if recordErr != nil {
+			a.logger.Error("record login failure", "error", recordErr)
+		}
+		detail := map[string]any{}
+		if recordErr == nil && !state.LockedUntil.IsZero() {
+			detail["locked"] = true
+			a.logger.Warn(
+				"admin login locked after repeated failures",
+				"client_ip", clientKey,
+				"locked_until", state.LockedUntil.UTC().Format(time.RFC3339),
+			)
+		}
+		a.recordLoginFailure(r, anonymousActor, "invalid_credentials", detail)
+		a.writeProblem(w, r, http.StatusUnauthorized, "用户名或密码错误")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), loginStoreTimeout)
+	resetErr := a.store.FinalizeLoginSuccess(ctx, clientKey)
+	cancel()
+	if resetErr == nil {
+		finalized = true
+	} else {
+		a.logger.Warn("reset login failures after success", "error", resetErr)
+	}
+	a.createSession(w, r, now)
 }
 
-// checkLoginLockout writes a response and returns false when the client is
-// locked out or the lockout status cannot be read.
-func (a *API) checkLoginLockout(
+// writeLoginReservationError writes the fast rejection response for a locked
+// client or a fully reserved failure budget.
+func (a *API) writeLoginReservationError(
 	w http.ResponseWriter,
 	r *http.Request,
-	clientKey string,
+	state store.LoginFailureState,
+	err error,
 	now time.Time,
-) bool {
-	lockedUntil, locked, err := a.store.LoginLockStatus(r.Context(), clientKey, now)
-	if err != nil {
-		a.logger.Error("read login lockout", "error", err)
-		a.recordLoginFailure(r, anonymousActor, "internal_error", nil)
-		a.writeProblem(w, r, http.StatusInternalServerError, "无法校验登录状态")
-		return false
-	}
-	if locked {
-		retryAfter := int((lockedUntil.Sub(now) + time.Second - 1) / time.Second)
-		if retryAfter < 1 {
-			retryAfter = 1
-		}
+) {
+	switch {
+	case errors.Is(err, store.ErrLoginLocked):
+		retryAfter := loginRetryAfterSeconds(state.LockedUntil, now)
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		a.recordLoginFailure(
 			r,
@@ -347,50 +487,28 @@ func (a *API) checkLoginLockout(
 			map[string]any{"retry_after_seconds": retryAfter},
 		)
 		a.writeProblem(w, r, http.StatusTooManyRequests, "登录失败次数过多，请稍后重试")
-		return false
+	case errors.Is(err, store.ErrLoginBusy):
+		w.Header().Set("Retry-After", "1")
+		a.recordLoginFailure(
+			r,
+			anonymousActor,
+			"rate_limited",
+			map[string]any{"reason": "failure_budget_reserved"},
+		)
+		a.writeProblem(w, r, http.StatusTooManyRequests, "登录尝试过于频繁，请稍后重试")
+	default:
+		a.logger.Error("reserve login attempt", "error", err)
+		a.recordLoginFailure(r, anonymousActor, "internal_error", nil)
+		a.writeProblem(w, r, http.StatusInternalServerError, "无法校验登录状态")
 	}
-	return true
 }
 
-// verifyCredentials writes a response and returns false when the credentials
-// are invalid or verification is unavailable.
-func (a *API) verifyCredentials(
-	w http.ResponseWriter,
-	r *http.Request,
-	clientKey string,
-	now time.Time,
-	input loginRequest,
-) bool {
-	// Always run the Argon2id verification even when the username is wrong so
-	// timing does not distinguish unknown usernames from bad passwords.
-	passwordOK, verifyErr := auth.VerifyPassword(a.auth.passwordHash, input.Password)
-	usernameOK := auth.ConstantTimeEqual(input.Username, a.auth.adminUsername)
-	if verifyErr != nil {
-		a.logger.Error("verify configured admin password hash", "error", verifyErr)
-		a.recordLoginFailure(r, anonymousActor, "auth_unavailable", nil)
-		a.writeProblem(w, r, http.StatusServiceUnavailable, "认证服务不可用")
-		return false
+func loginRetryAfterSeconds(lockedUntil, now time.Time) int {
+	retryAfter := int((lockedUntil.Sub(now) + time.Second - 1) / time.Second)
+	if retryAfter < 1 {
+		retryAfter = 1
 	}
-	if !usernameOK || !passwordOK || input.Username == "" || input.Password == "" {
-		state, recordErr := a.store.RecordLoginFailure(
-			r.Context(),
-			clientKey,
-			now,
-			a.auth.maxFailedAttempts,
-			a.auth.lockoutDuration,
-		)
-		if recordErr != nil {
-			a.logger.Error("record login failure", "error", recordErr)
-		}
-		detail := map[string]any{}
-		if recordErr == nil && !state.LockedUntil.IsZero() {
-			detail["locked"] = true
-		}
-		a.recordLoginFailure(r, anonymousActor, "invalid_credentials", detail)
-		a.writeProblem(w, r, http.StatusUnauthorized, "用户名或密码错误")
-		return false
-	}
-	return true
+	return retryAfter
 }
 
 // createSession creates a session for the admin and writes the success
@@ -398,7 +516,6 @@ func (a *API) verifyCredentials(
 func (a *API) createSession(
 	w http.ResponseWriter,
 	r *http.Request,
-	clientKey string,
 	now time.Time,
 ) {
 	token, tokenHash, err := auth.NewSessionToken()
@@ -421,9 +538,7 @@ func (a *API) createSession(
 		a.writeProblem(w, r, http.StatusInternalServerError, "无法创建会话")
 		return
 	}
-	if err := a.store.ResetLoginFailures(r.Context(), clientKey); err != nil {
-		a.logger.Warn("reset login failures after success", "error", err)
-	}
+	a.removeInitialPasswordFile()
 
 	csrfToken := auth.CSRFToken(token)
 	a.setSessionCookie(w, token, expiresAt)
@@ -445,10 +560,39 @@ func (a *API) createSession(
 	})
 }
 
+// removeInitialPasswordFile deletes the one-time plaintext bootstrap password
+// after the first successful login. The file is created by the container
+// entrypoint as root-only and lives in a directory owned by the control user,
+// so removal does not require reading its contents.
+func (a *API) removeInitialPasswordFile() {
+	path := a.auth.initialPasswordFile
+	if path == "" {
+		return
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		a.logger.Warn("inspect initial admin password file", "error", err)
+		return
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		a.logger.Warn(
+			"initial admin password path is not a regular file; leaving it in place",
+			"path", path,
+		)
+		return
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		a.logger.Warn("remove initial admin password file", "error", err, "path", path)
+	}
+}
+
 func (a *API) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	if !a.auth.enabled {
 		a.clearSessionCookie(w)
-		a.recordAuthAudit(
+		a.recordRateLimitedAuthAudit(
 			r,
 			localActor,
 			"auth.logout",
@@ -464,7 +608,7 @@ func (a *API) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	session, ok := authContextFrom(r)
 	if !ok {
 		a.clearSessionCookie(w)
-		a.recordAuthAudit(
+		a.recordRateLimitedAuthAudit(
 			r,
 			anonymousActor,
 			"auth.logout",

@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,11 +19,17 @@ import (
 
 	"github.com/0waf/0waf/internal/buildinfo"
 	"github.com/0waf/0waf/internal/certificate"
+	"github.com/0waf/0waf/internal/config"
 	"github.com/0waf/0waf/internal/deployer"
+	"github.com/0waf/0waf/internal/domain"
 	"github.com/0waf/0waf/internal/logd"
 	"github.com/0waf/0waf/internal/nginxconf"
 	"github.com/0waf/0waf/internal/rulefeed"
+	"github.com/0waf/0waf/internal/securityheaders"
 	"github.com/0waf/0waf/internal/store"
+	"github.com/0waf/0waf/internal/syslogfwd"
+	"github.com/0waf/0waf/internal/traffic"
+	"github.com/0waf/0waf/internal/trustproxy"
 	"github.com/0waf/0waf/pkg/banadmin"
 	"github.com/0waf/0waf/pkg/pack"
 )
@@ -45,6 +52,7 @@ type applyCoordinator struct {
 
 type eventQueryService struct {
 	database   string
+	archiveDir string
 	mu         sync.Mutex
 	reader     *logd.EventReader
 	readerInfo os.FileInfo
@@ -62,21 +70,69 @@ type certificateRuntime struct {
 	materializeDir string
 }
 
+type auditRuntime struct {
+	retentionDays int
+	maxRows       int
+	mu            sync.Mutex
+	lastAlert     time.Time
+}
+
+type syslogRuntime struct {
+	baseline config.SyslogConfig
+	admin    SyslogAdmin
+	testMu   sync.Mutex
+	lastTest time.Time
+}
+
+type eventRetentionRuntime struct {
+	baseline config.EventRetentionConfig
+	admin    EventRetentionAdmin
+}
+
+type trafficRuntime struct {
+	sampleInterval time.Duration
+	retention      time.Duration
+}
+
+// SyslogAdmin is the local logd syslog control client used by the API.
+type SyslogAdmin interface {
+	Status(ctx context.Context) (syslogfwd.RuntimeStatus, error)
+	Apply(ctx context.Context, cfg config.SyslogConfig) (syslogfwd.RuntimeStatus, error)
+	Test(ctx context.Context) (time.Time, error)
+}
+
+// EventRetentionAdmin is the local logd retention control client used by the
+// API.
+type EventRetentionAdmin interface {
+	RetentionStatus(ctx context.Context) (config.EventRetentionConfig, error)
+	ApplyRetention(ctx context.Context, cfg config.EventRetentionConfig) (config.EventRetentionConfig, error)
+}
+
 // API is the control-plane HTTP handler.
 type API struct {
-	store        *store.Store
-	logger       *slog.Logger
-	startedAt    time.Time
-	now          func() time.Time
-	wafEvalPath  string
-	apply        applyCoordinator
-	events       eventQueryService
-	monitor      deployerMonitor
-	certificates certificateRuntime
-	auth         authRuntime
-	bans         *banadmin.Service
-	ruleFeed     *rulefeed.Service
-	handler      http.Handler
+	store                  *store.Store
+	logger                 *slog.Logger
+	startedAt              time.Time
+	now                    func() time.Time
+	wafEvalPath            string
+	apply                  applyCoordinator
+	events                 eventQueryService
+	monitor                deployerMonitor
+	certificates           certificateRuntime
+	auth                   authRuntime
+	audit                  auditRuntime
+	auditNoise             *auditNoiseLimiter
+	certKeys               *certificateAPIKeyLimiter
+	trustedProxies         []netip.Prefix
+	localAddrs             []netip.Addr
+	requireSecureTransport bool
+	lastTransportLog       atomic.Int64
+	bans                   *banadmin.Service
+	ruleFeed               *rulefeed.Service
+	syslog                 syslogRuntime
+	eventRetention         eventRetentionRuntime
+	traffic                trafficRuntime
+	handler                http.Handler
 }
 
 // Options configures optional control-plane wiring for immediate apply,
@@ -92,15 +148,28 @@ type API struct {
 // custom vulnerability rules; an empty or unusable path makes those operations
 // fail closed with 503.
 type Options struct {
-	Now            func() time.Time
-	WAFEvalPath    string
-	Apply          ApplyOptions
-	Events         EventQueryOptions
-	DeployerStatus DeployerStatusOptions
-	Auth           AuthOptions
-	Certificates   CertificateOptions
-	Bans           *banadmin.Service
-	RuleFeed       RuleFeedOptions
+	Now                    func() time.Time
+	WAFEvalPath            string
+	Apply                  ApplyOptions
+	Events                 EventQueryOptions
+	DeployerStatus         DeployerStatusOptions
+	Auth                   AuthOptions
+	Audit                  AuditOptions
+	Certificates           CertificateOptions
+	Bans                   *banadmin.Service
+	RuleFeed               RuleFeedOptions
+	Syslog                 SyslogOptions
+	EventRetention         EventRetentionOptions
+	Traffic                TrafficOptions
+	TrustedProxies         []string
+	RequireSecureTransport bool
+}
+
+// AuditOptions bounds the append-only audit table. Zero values use the shared
+// production defaults from internal/domain.
+type AuditOptions struct {
+	RetentionDays int
+	MaxRows       int
 }
 
 // RuleFeedOptions configures the signed online rule feed service wired into
@@ -120,6 +189,25 @@ type RuleFeedOptions struct {
 	BootstrapToken   string
 }
 
+// SyslogOptions configures UI/API syslog forwarding management.
+type SyslogOptions struct {
+	Baseline config.SyslogConfig
+	Admin    SyslogAdmin
+}
+
+// EventRetentionOptions configures UI/API attack-log retention management.
+type EventRetentionOptions struct {
+	Baseline config.EventRetentionConfig
+	Admin    EventRetentionAdmin
+}
+
+// TrafficOptions configures metadata for the sampled data-plane request
+// statistics endpoint. Sampling itself runs in a separate local goroutine.
+type TrafficOptions struct {
+	SampleInterval time.Duration
+	Retention      time.Duration
+}
+
 type ApplyOptions struct {
 	ArtifactsRoot           string
 	InstallRoot             string
@@ -130,7 +218,8 @@ type ApplyOptions struct {
 }
 
 type EventQueryOptions struct {
-	Database string
+	Database   string
+	ArchiveDir string
 }
 
 type DeployerStatusOptions struct {
@@ -186,13 +275,67 @@ func NewAPIWithOptions(st *store.Store, logger *slog.Logger, options Options) *A
 			nginxRuntime:            nginxRuntime,
 			deployer:                options.Apply.Deployer,
 		},
-		events: eventQueryService{database: options.Events.Database},
+		events: eventQueryService{
+			database:   options.Events.Database,
+			archiveDir: options.Events.ArchiveDir,
+		},
 		certificates: certificateRuntime{
 			key:            options.Certificates.MasterKey,
 			materializeDir: materializeDir,
 		},
-		auth: newAuthRuntime(options.Auth),
-		bans: options.Bans,
+		auth:                   newAuthRuntime(options.Auth),
+		auditNoise:             newAuditNoiseLimiter(),
+		certKeys:               newCertificateAPIKeyLimiter(),
+		localAddrs:             trustproxy.LocalAddresses(),
+		requireSecureTransport: options.RequireSecureTransport,
+		bans:                   options.Bans,
+	}
+	baseline := options.Syslog.Baseline
+	if baseline == (config.SyslogConfig{}) {
+		baseline = config.DefaultSyslogConfig()
+	}
+	a.syslog = syslogRuntime{
+		baseline: baseline,
+		admin:    options.Syslog.Admin,
+	}
+	a.eventRetention = eventRetentionRuntime{
+		baseline: options.EventRetention.Baseline,
+		admin:    options.EventRetention.Admin,
+	}
+	trafficSampleInterval := options.Traffic.SampleInterval
+	if trafficSampleInterval <= 0 {
+		trafficSampleInterval = traffic.DefaultSampleInterval
+	}
+	trafficRetention := options.Traffic.Retention
+	if trafficRetention <= 0 {
+		trafficRetention = traffic.DefaultRetention
+	}
+	a.traffic = trafficRuntime{
+		sampleInterval: trafficSampleInterval,
+		retention:      trafficRetention,
+	}
+	auditRetentionDays := options.Audit.RetentionDays
+	if auditRetentionDays <= 0 {
+		auditRetentionDays = domain.DefaultAuditRetentionDays
+	}
+	auditMaxRows := options.Audit.MaxRows
+	if auditMaxRows <= 0 {
+		auditMaxRows = domain.DefaultAuditMaxRows
+	}
+	a.audit = auditRuntime{
+		retentionDays: auditRetentionDays,
+		maxRows:       auditMaxRows,
+	}
+	if len(options.TrustedProxies) > 0 {
+		prefixes, err := trustproxy.ParseCIDRs(options.TrustedProxies)
+		if err != nil {
+			logger.Error(
+				"ignoring invalid control trusted proxies; forwarding headers will not be trusted",
+				"error", err,
+			)
+		} else {
+			a.trustedProxies = prefixes
+		}
 	}
 	if a.auth.enabled && !a.auth.available {
 		logger.Error("control auth is enabled but unavailable: password hash is invalid")
@@ -313,6 +456,10 @@ func (a *API) collectSystemStatus(ctx context.Context) systemStatusResponse {
 		State:  drift.State,
 		Detail: drift.Detail,
 	}
+	syslogStatus := a.syslogStatus(ctx)
+	if syslogStatus.Status == "degraded" || syslogStatus.Status == "unavailable" {
+		overallStatus = "degraded"
+	}
 
 	return systemStatusResponse{
 		Service:       buildinfo.ServiceName,
@@ -336,6 +483,7 @@ func (a *API) collectSystemStatus(ctx context.Context) systemStatusResponse {
 		Auth:         authStatus,
 		Audit:        auditStatus,
 		Certificates: a.certificateStatus(),
+		Syslog:       syslogStatus,
 	}
 }
 
@@ -367,15 +515,39 @@ func (a *API) publishStatus(ctx context.Context) publishStatusResponse {
 func (a *API) withMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		peer, _ := trustproxy.ParseRemoteAddr(r.RemoteAddr)
 		meta := requestMeta{
-			RequestID: a.newRequestID(r),
-			ClientIP:  requestClientIP(r),
+			RequestID:   a.newRequestID(r),
+			ClientIP:    trustproxy.ClientIP(r.RemoteAddr, r.Header, a.trustedProxies),
+			Secure:      trustproxy.RequestIsHTTPS(r, a.trustedProxies),
+			TrustedPeer: trustproxy.IsTrusted(peer, a.trustedProxies),
 		}
 		r = r.WithContext(context.WithValue(r.Context(), requestMetaKey{}, meta))
 
-		rec.Header().Set("X-Content-Type-Options", "nosniff")
+		securityheaders.Apply(rec.Header(), meta.Secure)
 		rec.Header().Set("Cache-Control", "no-store")
 		rec.Header().Set("X-Request-ID", meta.RequestID)
+
+		if a.requireSecureTransport && !meta.Secure &&
+			!trustproxy.IsLocalAddress(peer, a.localAddrs) {
+			nowNano := a.now().UnixNano()
+			previous := a.lastTransportLog.Load()
+			if nowNano-previous >= int64(5*time.Second) &&
+				a.lastTransportLog.CompareAndSwap(previous, nowNano) {
+				a.logger.Warn(
+					"rejected plaintext request to externally exposed control plane",
+					"client_ip", meta.ClientIP,
+					"path", r.URL.Path,
+				)
+			}
+			a.writeProblem(
+				rec,
+				r,
+				http.StatusUpgradeRequired,
+				"控制面仅接受 HTTPS 或受信反向代理转发的请求",
+			)
+			return
+		}
 
 		var auditState *auditState
 		defer func() {
@@ -482,6 +654,7 @@ type systemStatusResponse struct {
 	Auth          authStatusResponse        `json:"auth"`
 	Audit         auditStatusResponse       `json:"audit"`
 	Certificates  certificateStatusResponse `json:"certificates"`
+	Syslog        syslogStatusResponse      `json:"syslog"`
 }
 
 type storageStatusResponse struct {

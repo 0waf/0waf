@@ -137,7 +137,29 @@ func (s *Store) RecordAudit(
 	ctx context.Context,
 	entry AuditEntry,
 ) (AuditEntry, error) {
-	return recordAuditWith(ctx, s.db, entry)
+	recorded, err := recordAuditWith(ctx, s.db, entry)
+	if err != nil {
+		return AuditEntry{}, err
+	}
+	s.emitAudit(recorded)
+	return recorded, nil
+}
+
+// SetAuditSink registers a non-blocking observer called after each committed
+// audit record. The observer receives the sanitized entry and must not block.
+func (s *Store) SetAuditSink(sink func(AuditEntry)) {
+	s.auditMu.Lock()
+	s.auditSink = sink
+	s.auditMu.Unlock()
+}
+
+func (s *Store) emitAudit(entry AuditEntry) {
+	s.auditMu.RLock()
+	sink := s.auditSink
+	s.auditMu.RUnlock()
+	if sink != nil {
+		sink(entry)
+	}
 }
 
 type auditExecer interface {
@@ -347,6 +369,106 @@ func (s *Store) AuditAvailable(ctx context.Context) error {
 		return fmt.Errorf("audit log is unavailable: %w", err)
 	}
 	return nil
+}
+
+// AuditPruneResult reports how many rows a retention/capacity pass removed.
+type AuditPruneResult struct {
+	DeletedExpired  int64
+	DeletedOverflow int64
+	Remaining       int64
+}
+
+// AuditRowCount returns the current number of audit log rows.
+func (s *Store) AuditRowCount(ctx context.Context) (int64, error) {
+	var count int64
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_logs").Scan(&count); err != nil {
+		return 0, fmt.Errorf("count audit logs: %w", err)
+	}
+	return count, nil
+}
+
+// PruneAuditLogs removes rows older than before and, when maxRows is positive,
+// trims the oldest remaining rows so the table never exceeds maxRows. The
+// update/delete immutability triggers remain in place for ordinary writes; a
+// transaction-scoped retention guard permits only this maintenance path to
+// delete rows. On any error the transaction rolls back and the guard state is
+// restored.
+func (s *Store) PruneAuditLogs(
+	ctx context.Context,
+	before time.Time,
+	maxRows int,
+) (AuditPruneResult, error) {
+	if before.IsZero() && maxRows <= 0 {
+		return AuditPruneResult{}, fmt.Errorf(
+			"%w: audit retention cutoff or row cap is required",
+			ErrInvalidInput,
+		)
+	}
+	if maxRows < 0 {
+		return AuditPruneResult{}, fmt.Errorf(
+			"%w: audit max rows must not be negative",
+			ErrInvalidInput,
+		)
+	}
+
+	var result AuditPruneResult
+	err := s.withTx(ctx, "audit log retention prune", nil, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE audit_logs_retention_guard SET pruning = 1 WHERE id = 1",
+		); err != nil {
+			return fmt.Errorf("enable audit retention guard: %w", err)
+		}
+		if !before.IsZero() {
+			deleted, err := tx.ExecContext(ctx,
+				"DELETE FROM audit_logs WHERE ts < ?",
+				formatStoredTime(before),
+			)
+			if err != nil {
+				return fmt.Errorf("delete expired audit logs: %w", err)
+			}
+			result.DeletedExpired, err = deleted.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("read expired audit log count: %w", err)
+			}
+		}
+
+		var remaining int64
+		if err := tx.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM audit_logs",
+		).Scan(&remaining); err != nil {
+			return fmt.Errorf("count remaining audit logs: %w", err)
+		}
+		if maxRows > 0 && remaining > int64(maxRows) {
+			excess := remaining - int64(maxRows)
+			deleted, err := tx.ExecContext(ctx, `
+				DELETE FROM audit_logs
+				WHERE id IN (
+					SELECT id FROM audit_logs
+					ORDER BY ts ASC, id ASC
+					LIMIT ?
+				)
+			`, excess)
+			if err != nil {
+				return fmt.Errorf("trim audit logs above row cap: %w", err)
+			}
+			result.DeletedOverflow, err = deleted.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("read overflow audit log count: %w", err)
+			}
+			remaining -= result.DeletedOverflow
+		}
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE audit_logs_retention_guard SET pruning = 0 WHERE id = 1",
+		); err != nil {
+			return fmt.Errorf("disable audit retention guard: %w", err)
+		}
+		result.Remaining = remaining
+		return nil
+	})
+	if err != nil {
+		return AuditPruneResult{}, err
+	}
+	return result, nil
 }
 
 func normalizeAuditQuery(query AuditQuery) (AuditQuery, error) {
@@ -577,6 +699,12 @@ func sanitizeAuditValue(value any, depth int) any {
 
 func isSensitiveAuditKey(key string) bool {
 	lower := strings.ToLower(strings.TrimSpace(key))
+	switch lower {
+	case "has_token", "token_masked", "token_updated", "token_cleared",
+		"rule_feed_token_rotated":
+		// Non-secret metadata about token handling stays inspectable.
+		return false
+	}
 	if lower == "body" || strings.Contains(lower, "request_body") || strings.HasSuffix(lower, "_body") {
 		return true
 	}
@@ -633,5 +761,6 @@ func sanitizeAuditString(value string, maxBytes int) string {
 	value = sensitiveHeaderPattern.ReplaceAllString(value, "${1}: [REDACTED]")
 	value = sensitiveAssignPattern.ReplaceAllString(value, "${1}=[REDACTED]")
 	value = bearerTokenPattern.ReplaceAllString(value, "Bearer [REDACTED]")
+	value = textutil.RedactURLSecrets(value)
 	return textutil.TruncateUTF8(value, maxBytes)
 }

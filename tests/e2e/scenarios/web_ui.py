@@ -22,7 +22,8 @@ def _build_parser() -> argparse.ArgumentParser:
             "Launch the containerized appliance console and drive it with "
             "Python Playwright on the host: login, SPA routes, site creation, "
             "global and site block pages, ban list/config and event-detail "
-            "bans, events, audit, and system pages."
+            "bans, events, archive downloads, retention settings, audit, "
+            "syslog forwarding, and system pages."
         ),
         epilog=(
             "SKIP semantics: missing Docker or Playwright browser prerequisites "
@@ -169,7 +170,7 @@ def _run(
                 image=image.image,
                 control_port=control_port,
                 status_port=status_port,
-                extra_volumes=[f"{state_dir}:/run/waf"],
+                extra_volumes=[f"{state_dir}:/run/waf-events"],
                 tmp_prefix="waf-web-ui-work",
             ) as appliance:
                 password = appliance.read_initial_password()
@@ -178,6 +179,7 @@ def _run(
                     reporter,
                 )
                 client.login(password)
+                _import_test_rule_catalog(reporter, client)
                 _verify_spa_shell(reporter, control_port)
                 _create_listener(reporter, client, listener_port)
                 _seed_event(
@@ -273,6 +275,24 @@ def _verify_spa_shell(reporter: Reporter, control_port: int) -> None:
     )
 
 
+def _import_test_rule_catalog(
+    reporter: Reporter,
+    client: harness.ControlClient,
+) -> None:
+    """Load the public test catalog so vulnerability-family UI has rules."""
+
+    package_path = harness.repo_root() / "rules" / "testdata" / "rule-package.json"
+    package_json = package_path.read_text(encoding="utf-8")
+    client.request(
+        "PUT",
+        "/api/v1/rule-catalog",
+        body=package_json,
+        headers={"Content-Type": "application/json"},
+        expect=200,
+    )
+    reporter.pass_("imported public test rule catalog for vulnerability policy UI")
+
+
 def _create_listener(
     reporter: Reporter,
     client: harness.ControlClient,
@@ -314,7 +334,7 @@ def _seed_event(
             lambda: appliance.exec(
                 "test",
                 "-S",
-                "/run/waf/events.sock",
+                "/run/waf-events/events.sock",
                 check=False,
             ).returncode
             == 0,
@@ -323,8 +343,8 @@ def _seed_event(
         )
     except TimeoutError:
         reporter.fail("container logd event socket was not created")
-    appliance.exec("chmod", "0777", "/run/waf")
-    appliance.exec("chmod", "0666", "/run/waf/events.sock")
+    appliance.exec("chmod", "0777", "/run/waf-events")
+    appliance.exec("chmod", "0666", "/run/waf-events/events.sock")
     socket_path = state_dir / "events.sock"
     reporter.require(socket_path.exists(), "host cannot see container event socket")
     payload = fixtures.seed_event_payload(
@@ -354,6 +374,18 @@ def _seed_event(
         harness.wait_for(visible, timeout=15, message="seeded event visibility")
     except TimeoutError:
         reporter.fail("seeded logd event was not readable through /api/v1/events")
+    try:
+        harness.wait_for(
+            lambda: appliance.exec_shell(
+                "ls /var/log/waf/events/*/*.jsonl.zst >/dev/null 2>&1",
+                check=False,
+            ).returncode
+            == 0,
+            timeout=10,
+            message="seeded event archive file",
+        )
+    except TimeoutError:
+        reporter.fail("seeded logd event did not produce a JSONL.zst archive")
     reporter.pass_("seeded logd event persisted and is readable through /api/v1/events")
 
 
@@ -397,6 +429,24 @@ def _verify_persisted_state(
         "global block page default html",
     )
     site_detail = client.get(f"/api/v1/sites/{site['id']}").json()
+    reporter.require_eq(
+        site_detail.get("client_max_body_size"),
+        0,
+        "site client_max_body_size from Web UI",
+    )
+    reporter.require_eq(
+        site_detail.get("request_headers"),
+        [
+            {"name": "X-Real-IP", "value": "$remote_addr"},
+            {"name": "X-Forwarded-For", "value": "$remote_addr"},
+            {"name": "X-Forwarded-Proto", "value": "$scheme"},
+            {"name": "X-Custom", "value": "hello world"},
+        ],
+        "site request_headers from Web UI",
+    )
+    reporter.pass_(
+        "upstream request headers and client_max_body_size configured in Web UI persist through the API"
+    )
     site_block_page = site_detail.get("block_page") or {}
     reporter.require_eq(
         site_block_page.get("mode"),

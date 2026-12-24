@@ -347,6 +347,81 @@ var migrations = []migration{
 				END`,
 		}, applyRecordsCreateStatements()...),
 	},
+	{
+		version: 2,
+		statements: []string{
+			`ALTER TABLE login_rate_limits
+				ADD COLUMN pending_attempts INTEGER NOT NULL DEFAULT 0
+				CHECK (pending_attempts >= 0)`,
+		},
+	},
+	{
+		version: 3,
+		statements: []string{
+			`CREATE TABLE audit_logs_retention_guard (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				pruning INTEGER NOT NULL DEFAULT 0 CHECK (pruning IN (0, 1))
+			)`,
+			`INSERT INTO audit_logs_retention_guard (id, pruning) VALUES (1, 0)`,
+			`DROP TRIGGER IF EXISTS audit_logs_immutable_delete`,
+			`CREATE TRIGGER audit_logs_immutable_delete
+				BEFORE DELETE ON audit_logs
+				WHEN COALESCE((
+					SELECT pruning FROM audit_logs_retention_guard WHERE id = 1
+				), 0) = 0
+				BEGIN
+					SELECT RAISE(ABORT, 'audit logs are immutable');
+				END`,
+		},
+	},
+	{
+		version: 4,
+		statements: []string{
+			`CREATE TABLE syslog_config (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				config_json TEXT NOT NULL CHECK (config_json <> ''),
+				sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+				updated_at TEXT NOT NULL
+			)`,
+		},
+	},
+	{
+		version: 5,
+		statements: []string{
+			`CREATE TABLE event_retention_config (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				retention_days INTEGER NOT NULL CHECK (retention_days >= 0),
+				archive_retention_days INTEGER NOT NULL
+					CHECK (archive_retention_days >= 0),
+				updated_at TEXT NOT NULL
+			)`,
+		},
+	},
+	{
+		version: 6,
+		statements: []string{
+			`CREATE TABLE traffic_buckets (
+				bucket_start_unix INTEGER PRIMARY KEY
+					CHECK (bucket_start_unix >= 0 AND bucket_start_unix % 60 = 0),
+				requests INTEGER NOT NULL DEFAULT 0 CHECK (requests >= 0),
+				blocked INTEGER NOT NULL DEFAULT 0 CHECK (blocked >= 0),
+				observed INTEGER NOT NULL DEFAULT 0 CHECK (observed >= 0),
+				allowed INTEGER NOT NULL DEFAULT 0 CHECK (allowed >= 0),
+				samples INTEGER NOT NULL DEFAULT 0 CHECK (samples >= 0)
+			)`,
+			`CREATE TABLE traffic_sampler_state (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				first_success_at TEXT NOT NULL DEFAULT '',
+				last_sample_at TEXT NOT NULL DEFAULT '',
+				last_success_at TEXT NOT NULL DEFAULT '',
+				last_error TEXT NOT NULL DEFAULT ''
+					CHECK (length(last_error) <= 512),
+				consecutive_failures INTEGER NOT NULL DEFAULT 0
+					CHECK (consecutive_failures >= 0),
+				updated_at TEXT NOT NULL DEFAULT ''
+			)`,
+		},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

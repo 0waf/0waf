@@ -5,8 +5,19 @@ package deployer
 import (
 	"errors"
 	"net"
+	"os"
 )
 
-func peerCredentials(_ *net.UnixConn) (uint32, uint32, error) {
-	return 0, 0, errors.New("SO_PEERCRED is only implemented on Linux")
+type peerCredential struct {
+	UID uint32
+	GID uint32
+	PID int32
+}
+
+func peerCredentials(_ *net.UnixConn) (peerCredential, error) {
+	return peerCredential{}, errors.New("SO_PEERCRED is only implemented on Linux")
+}
+
+func socketFileOwnerUID(_ os.FileInfo) (uint32, bool) {
+	return 0, false
 }

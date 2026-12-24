@@ -41,7 +41,7 @@ func TestBuildRuleFeedOptionsDefaultsAndEnvOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildRuleFeedOptions defaults: %v", err)
 	}
-	if options.DefaultURL != "" || len(options.PublicKeys) != 0 ||
+	if options.DefaultURL != config.DefaultRuleFeedURL || len(options.PublicKeys) != 0 ||
 		options.Interval != 24*time.Hour || !options.ScheduleEnabled ||
 		options.AllowInsecure || options.BootstrapToken != "" {
 		t.Fatalf("default rule feed options = %+v", options)
