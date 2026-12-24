@@ -465,7 +465,8 @@ describe('ban route and navigation', () => {
       }
       if (url === '/healthz') return json(health);
       if (url === '/api/v1/sites') return json([]);
-      if (url === '/api/v1/bans/active?status=all&limit=500') {
+      if (url === '/api/v1/bans') return json([]);
+      if (url === '/api/v1/bans/active?kind=auto&status=active&limit=500') {
         return json({ manual: [], auto: [], next_cursor: 0, auto_total: 0 });
       }
       if (url === '/api/v1/ban-policy') {

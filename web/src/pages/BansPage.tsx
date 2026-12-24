@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Ban, Plus, RefreshCw, ShieldOff, Trash2 } from 'lucide-react';
 import type {
   ActiveBanEntry,
@@ -10,6 +10,7 @@ import type {
 import { useApiClient } from '../api/context';
 import { useAsyncAction } from '../hooks/useAsyncAction';
 import { useAsyncData } from '../hooks/useAsyncData';
+import { remainingBanSeconds, visibleActiveAutoBans } from '../lib/banDisplay';
 import { formatDateTime } from '../lib/format';
 import { missingETagError } from '../lib/problemPresentation';
 import { ResourceProblem } from '../components/ResourceProblem';
@@ -91,8 +92,9 @@ export function BansPage() {
   const client = useApiClient();
   const toast = useToast();
   const sitesQuery = useAsyncData('ban-page-sites', () => client.listSites());
-  const activeQuery = useAsyncData('ban-page-active', () =>
-    client.listActiveBans({ status: 'all', limit: 500 }),
+  const manualQuery = useAsyncData('ban-page-manual', () => client.listBans());
+  const autoQuery = useAsyncData('ban-page-auto', () =>
+    client.listActiveBans({ kind: 'auto', status: 'active', limit: 500 }),
   );
   const policyQuery = useAsyncData('ban-page-policy', () => client.getBanPolicy());
   const action = useAsyncAction<'create' | 'unban' | 'policy'>();
@@ -110,9 +112,18 @@ export function BansPage() {
   const [policyError, setPolicyError] = useState('');
 
   const sites = sitesQuery.data ?? [];
-  const manual = activeQuery.data?.manual ?? [];
-  const auto = activeQuery.data?.auto ?? [];
+  const manual = manualQuery.data ?? [];
+  const auto = autoQuery.data?.auto ?? [];
   const busy = action.busy !== null;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const autoSnapshotAt = useMemo(() => Date.now(), [autoQuery.data]);
+  const autoElapsed = Math.max(0, Math.floor((nowMs - autoSnapshotAt) / 1000));
+  const visibleAuto = visibleActiveAutoBans(auto, autoElapsed);
+  const locallyExpiredAuto = Math.max(0, auto.length - visibleAuto.length);
+  const autoTotal = Math.max(
+    visibleAuto.length,
+    (autoQuery.data?.auto_total ?? auto.length) - locallyExpiredAuto,
+  );
 
   useEffect(() => {
     if (policyQuery.data && policyForm === null) {
@@ -120,8 +131,14 @@ export function BansPage() {
     }
   }, [policyQuery.data, policyForm]);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const reloadAll = () => {
-    activeQuery.reload();
+    manualQuery.reload();
+    autoQuery.reload();
     policyQuery.reload();
   };
 
@@ -155,7 +172,7 @@ export function BansPage() {
         setCIDR('');
         setNote('');
         setShowCreate(false);
-        activeQuery.reload();
+        manualQuery.reload();
       } catch (caught) {
         const message = humanizeProblem(caught).hint;
         setFormError(message);
@@ -172,7 +189,7 @@ export function BansPage() {
         if (!current.etag) throw missingETagError();
         await client.deleteBan(rule.id, current.etag);
         toast.success('已解封手动封禁', rule.cidr);
-        activeQuery.reload();
+        manualQuery.reload();
       } catch (caught) {
         toast.error('解封失败', new Error(humanizeProblem(caught).hint));
         throw caught;
@@ -190,7 +207,7 @@ export function BansPage() {
           ip: entry.ip,
         });
         toast.success('已解除自动封禁', entry.ip);
-        activeQuery.reload();
+        autoQuery.reload();
       } catch (caught) {
         toast.error('解封失败', new Error(humanizeProblem(caught).hint));
         throw caught;
@@ -244,7 +261,7 @@ export function BansPage() {
           saved.enabled ? '自动封禁已启用' : '自动封禁已关闭，仅保留拦截',
         );
         policyQuery.reload();
-        activeQuery.reload();
+        autoQuery.reload();
       } catch (caught) {
         setPolicyError(humanizeProblem(caught).hint);
         throw caught;
@@ -276,7 +293,7 @@ export function BansPage() {
             type="button"
             className="button small"
             onClick={reloadAll}
-            disabled={activeQuery.loading || policyQuery.loading}
+            disabled={manualQuery.loading || autoQuery.loading || policyQuery.loading}
           >
             <RefreshCw size={14} /> 刷新
           </button>
@@ -404,11 +421,13 @@ export function BansPage() {
           )}
 
           {action.error && !showCreate ? (
-            <ResourceProblem error={action.error} onReload={activeQuery.reload} />
+            <ResourceProblem error={action.error} onReload={reloadAll} />
           ) : null}
 
           <Panel title="手动封禁" action={<Tag tone="info">{manual.length} 条</Tag>}>
-            {activeQuery.loading && !activeQuery.data ? (
+            {manualQuery.error ? (
+              <ResourceProblem error={manualQuery.error} onReload={manualQuery.reload} />
+            ) : manualQuery.loading && !manualQuery.data ? (
               <LoadingBlock rows={3} label="正在加载手动封禁" />
             ) : manual.length === 0 ? (
               <EmptyState title="暂无手动封禁" description="点击“添加封禁 IP”创建全局或站点级封禁。" />
@@ -421,6 +440,7 @@ export function BansPage() {
                       <th>作用域</th>
                       <th>站点</th>
                       <th>状态</th>
+                      <th>创建时间</th>
                       <th>到期时间</th>
                       <th>备注</th>
                       <th>操作</th>
@@ -439,6 +459,7 @@ export function BansPage() {
                               {active ? '生效中' : rule.expired ? '已过期' : '已禁用'}
                             </Tag>
                           </td>
+                          <td>{rule.created_at ? formatDateTime(rule.created_at) : '—'}</td>
                           <td>{rule.expires_at ? formatDateTime(rule.expires_at) : '永久'}</td>
                           <td>{rule.note || '—'}</td>
                           <td>
@@ -462,14 +483,14 @@ export function BansPage() {
 
           <Panel
             title="自动封禁"
-            subtitle="仅统计 enforce 站点中被 WAF 实际阻断的请求（CC 不参与）；当天达到最高档后仍按最高档。"
-            action={<Tag tone="info">{activeQuery.data?.auto_total ?? auto.length} 条</Tag>}
+            subtitle="仅展示当前生效中的自动封禁，到期后自动从列表移除；当日档位计数保留至次日 0 点（Asia/Shanghai）用于升级判定。"
+            action={<Tag tone="info">{autoTotal} 条</Tag>}
           >
-            {activeQuery.error ? (
-              <ResourceProblem error={activeQuery.error} onReload={activeQuery.reload} />
-            ) : activeQuery.loading && !activeQuery.data ? (
+            {autoQuery.error ? (
+              <ResourceProblem error={autoQuery.error} onReload={autoQuery.reload} />
+            ) : autoQuery.loading && !autoQuery.data ? (
               <LoadingBlock rows={3} label="正在加载自动封禁" />
-            ) : auto.length === 0 ? (
+            ) : visibleAuto.length === 0 ? (
               <EmptyState title="当前没有自动封禁" description="自动封禁由攻击请求达到阈值触发，或在封禁配置中启用。" />
             ) : (
               <div className="table-scroll" role="region" aria-label="自动封禁表格">
@@ -481,21 +502,23 @@ export function BansPage() {
                       <th>站点</th>
                       <th>档位</th>
                       <th>当日次数</th>
-                      <th>剩余时间</th>
+                      <th>开始时间</th>
                       <th>到期时间</th>
+                      <th>剩余时间</th>
                       <th>操作</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {auto.map((entry) => (
+                    {visibleAuto.map((entry) => (
                       <tr key={`${entry.scope}-${entry.site_id ?? ''}-${entry.ip}`}>
                         <td className="mono">{entry.ip}</td>
                         <td><Tag tone={entry.scope === 'global' ? 'warn' : 'info'}>{scopeLabel(entry.scope)}</Tag></td>
                         <td>{entry.scope === 'site' ? siteName(entry.site_id, sites) : '全部站点'}</td>
                         <td>第 {entry.tier_index + 1} 档</td>
                         <td>{entry.daily_ban_count}</td>
-                        <td>{formatRemaining(entry.remaining_seconds)}</td>
-                        <td>{formatDateTime(entry.ban_until)}</td>
+                        <td>{entry.ban_started_at ? formatDateTime(entry.ban_started_at) : '—'}</td>
+                        <td>{entry.ban_until ? formatDateTime(entry.ban_until) : '—'}</td>
+                        <td>{formatRemaining(remainingBanSeconds(entry, autoElapsed))}</td>
                         <td>
                           <button
                             type="button"

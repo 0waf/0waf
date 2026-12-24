@@ -185,7 +185,8 @@ waf {
 
 - **手动规则**：`id`（`ban_` 前缀）、`scope=global|site`、`site_id`（site 必填、global 为空）、规范化 CIDR/单 IP、`note`（≤256 字节）、`enabled`、可选 `expires_at`；global CIDR 唯一，site `(site_id, cidr)` 唯一；最多 4096 条；
 - **全局自动策略**（单例）：`enabled`（默认 false）、`threshold`（1–100000，默认 10）、`window_seconds`（1–86400，默认 120）、`tiers_seconds`（1–8 项，默认 `[300, 3600, 14400]`）、`ban_scope`（`site`/`global`，默认 `site`）；
-- **自动运行态**：按 `(scope, site_id, ip, family)` 保存当日 `day_key`、次数、档位、窗口计数、封禁到期等；由控制面从数据面周期拉取持久化；
+- **自动运行态**：按 `(scope, site_id, ip, family)` 保存当日 `day_key`、次数、档位、窗口计数、最近一次触发时间（封禁开始时间）与封禁到期时间；由控制面从数据面周期拉取持久化；
+- **自动封禁列表**：`GET /api/v1/bans/active` 默认只返回当前生效的自动封禁（`status=active`）；`status=all` 额外返回当日运行时计数与已到期条目，其中尚未触发封禁的条目 `ban_started_at`/`ban_until` 为空。控制台自动封禁列表只展示生效中条目，到期后自动移除；数据面仍保留当日档位计数至次日 0 点（Asia/Shanghai）用于同日升级判定；
 - **热更新**：控制面通过 `/run/waf-ban/ban.sock` 推送手动规则快照与策略，不经过 deployer、不触发 reload；客户端校验服务端 peer UID 与受信 NGINX master PID 相等；写 API 串行于应用互斥锁，数据面推送失败返回 503 且不落库；关闭自动策略时清空自动运行态，但保留手动规则；
 - **边界**：自动策略仅统计 `enforce` 站点中 `waf_common`/`waf_vuln` 的实际阻断，不含 CC/observe/内部错误；自动运行态通常每约 1 秒同步一次，非正常崩溃可能丢失最近约 1 秒自动触发；自动表满 fail-open。
 
@@ -281,7 +282,7 @@ waf {
 | POST | `/api/v1/events/{event_id}/ban` | 从事件一键封禁来源 IP |
 | GET/POST | `/api/v1/bans` | 手动封禁列表/创建 |
 | GET/PATCH/DELETE | `/api/v1/bans/{id}` | 手动封禁详情/局部更新/删除 |
-| GET | `/api/v1/bans/active` | 合并手动规则与数据面自动封禁实时列表 |
+| GET | `/api/v1/bans/active` | 合并手动规则与数据面自动封禁列表（默认仅生效中，`status=all` 含已到期/计数条目） |
 | POST | `/api/v1/bans/active/unban` | 立即解除单个自动封禁 |
 | GET/PUT | `/api/v1/ban-policy` | 读取/更新全局自动封禁策略 |
 | GET/POST | `/api/v1/sites/{site_id}/events` | 站点事件查询 |

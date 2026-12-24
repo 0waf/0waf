@@ -517,6 +517,7 @@ wafd rotate-master-key --config /etc/waf/waf.yaml --new-master-key-file /path/to
 - 自动封禁默认关闭；关闭时 WAF/CC 仍按策略拦截，但停止自动累计/触发/执行并清除自动运行态；手动封禁继续生效；
 - 仅统计 `enforce` 站点中 `waf_common`/`waf_vuln` 的实际阻断；CC、手动封禁、`observe`、内部错误不计入；
 - 按 `Asia/Shanghai` 自然日计算当日第 N 次触发，取 `tiers_seconds` 对应档位，超过最高档保持最高档，次日重置；
+- 控制台自动封禁列表只展示当前生效条目并显示开始/到期时间，到期后自动移除；数据面仍保留当日计数至次日用于同日分档升级；
 - `ban_scope=site`（默认）只封触发站点；`global` 封全部站点；
 - 白名单 `bypass_ban` 按站点跳过自动封禁判定/计数，不豁免手动封禁；手动封禁优先于白名单；
 - 封禁配置与手动规则通过 `/run/waf-ban/ban.sock` 热更新共享内存，不触发 NGINX reload；

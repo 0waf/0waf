@@ -6,6 +6,7 @@ import { ApiProvider } from '../api/context';
 import type { ActiveBanList, BanPolicy, BanRule, Site } from '../api/types';
 import { ToastProvider } from '../state/ToastContext';
 import { BansPage } from './BansPage';
+import { formatDateTime } from '../lib/format';
 import { jsonResponse as json } from '../test/http';
 
 const fetchMock = vi.fn();
@@ -67,7 +68,7 @@ const manualRules: BanRule[] = [
 ];
 
 const activeBans: ActiveBanList = {
-  manual: manualRules,
+  manual: [],
   auto: [
     {
       scope: 'site',
@@ -76,9 +77,11 @@ const activeBans: ActiveBanList = {
       family: 4,
       daily_ban_count: 2,
       tier_index: 1,
+      ban_started_at: '2026-12-19T03:30:00Z',
+      ban_started_unix: 1797651000,
       ban_until: '2026-12-19T04:15:00Z',
       ban_until_unix: 1797610500,
-      remaining_seconds: 900,
+      remaining_seconds: 7265,
       active: true,
     },
     {
@@ -87,14 +90,30 @@ const activeBans: ActiveBanList = {
       family: 6,
       daily_ban_count: 1,
       tier_index: 0,
+      ban_started_at: '2026-12-19T02:00:00Z',
+      ban_started_unix: 1797645600,
       ban_until: '2026-12-19T03:00:00Z',
       ban_until_unix: 1797601200,
       remaining_seconds: 0,
       active: false,
     },
+    {
+      scope: 'site',
+      site_id: 'site_1',
+      ip: '198.51.100.99',
+      family: 4,
+      daily_ban_count: 0,
+      tier_index: 0,
+      ban_started_at: null,
+      ban_started_unix: 0,
+      ban_until: null,
+      ban_until_unix: 0,
+      remaining_seconds: 0,
+      active: false,
+    },
   ],
   next_cursor: 0,
-  auto_total: 2,
+  auto_total: 1,
 };
 
 const initialPolicy: BanPolicy = {
@@ -117,7 +136,8 @@ function installBaseFetch(overrides?: (url: string, init?: RequestInit) => Respo
     const custom = overrides?.(url, init);
     if (custom) return custom;
     if (url === '/api/v1/sites' && method === 'GET') return json(sites);
-    if (url === '/api/v1/bans/active?status=all&limit=500' && method === 'GET') {
+    if (url === '/api/v1/bans' && method === 'GET') return json(manualRules);
+    if (url === '/api/v1/bans/active?kind=auto&status=active&limit=500' && method === 'GET') {
       return json(activeBans);
     }
     if (url === '/api/v1/ban-policy' && method === 'GET') {
@@ -133,7 +153,7 @@ beforeEach(() => {
 });
 
 describe('BansPage', () => {
-  it('renders list and config tabs with manual, active, and expired entries', async () => {
+  it('renders list and config tabs with manual rules and only active auto bans', async () => {
     installBaseFetch();
     renderPage();
 
@@ -144,16 +164,24 @@ describe('BansPage', () => {
     expect(within(manualTable).getByText('生效中')).toBeInTheDocument();
     expect(within(manualTable).getByText('已过期')).toBeInTheDocument();
     expect(within(manualTable).getByText('全部站点')).toBeInTheDocument();
+    const manualRow = within(manualTable).getByText('203.0.113.7').closest('tr');
+    expect(manualRow).not.toBeNull();
+    expect(within(manualRow!).getByText(formatDateTime(manualRules[0].created_at))).toBeInTheDocument();
 
-    const autoTable = screen.getByRole('region', { name: '自动封禁表格' });
+    const autoTable = await screen.findByRole('region', { name: '自动封禁表格' });
     expect(within(autoTable).getByText('198.51.100.5')).toBeInTheDocument();
     expect(within(autoTable).getByText('第 2 档')).toBeInTheDocument();
-    expect(within(autoTable).getByText('15 分钟 0 秒')).toBeInTheDocument();
-    expect(within(autoTable).getByText('2001:db8::5')).toBeInTheDocument();
-    expect(within(autoTable).getByText('已到期')).toBeInTheDocument();
+    expect(within(autoTable).getByText('2 小时 1 分钟')).toBeInTheDocument();
+    const autoRow = within(autoTable).getByText('198.51.100.5').closest('tr');
+    expect(autoRow).not.toBeNull();
+    expect(within(autoRow!).getByText(formatDateTime('2026-12-19T03:30:00Z'))).toBeInTheDocument();
+    expect(within(autoRow!).getByText(formatDateTime('2026-12-19T04:15:00Z'))).toBeInTheDocument();
+    expect(within(autoTable).queryByText('2001:db8::5')).not.toBeInTheDocument();
+    expect(within(autoTable).queryByText('198.51.100.99')).not.toBeInTheDocument();
+    expect(screen.queryByText('1970/01/01 08:00:00 GMT+8')).not.toBeInTheDocument();
     const autoUnban = within(autoTable).getAllByRole('button', { name: /解封/ });
+    expect(autoUnban).toHaveLength(1);
     expect(autoUnban[0]).toBeEnabled();
-    expect(autoUnban[1]).toBeDisabled();
 
     const listTab = screen.getByRole('tab', { name: '封禁列表' });
     const configTab = screen.getByRole('tab', { name: '封禁配置' });
@@ -185,12 +213,12 @@ describe('BansPage', () => {
       updated_at: '2026-12-19T04:00:00Z',
     };
     let postBody: unknown = null;
-    let activeReloads = 0;
+    let manualReloads = 0;
     installBaseFetch((url, init) => {
       const method = init?.method ?? 'GET';
-      if (url === '/api/v1/bans/active?status=all&limit=500' && method === 'GET') {
-        activeReloads += 1;
-        return json(activeBans);
+      if (url === '/api/v1/bans' && method === 'GET') {
+        manualReloads += 1;
+        return json(manualRules);
       }
       if (url === '/api/v1/bans' && method === 'POST') {
         postBody = JSON.parse(String(init?.body)) as unknown;
@@ -225,7 +253,7 @@ describe('BansPage', () => {
       ([input, init]) => String(input) === '/api/v1/bans' && (init as RequestInit).method === 'POST',
     );
     expect(headersOf(postCall?.[1] as RequestInit).get('content-type')).toBe('application/json');
-    await waitFor(() => expect(activeReloads).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(manualReloads).toBeGreaterThanOrEqual(2));
   });
 
   it('unbans manual and automatic entries with confirmation and refreshed ETags', async () => {
@@ -255,9 +283,9 @@ describe('BansPage', () => {
     expect(confirmSpy).toHaveBeenCalledWith('确定解封 203.0.113.7？');
     expect(deleteETag).toBe('"ban-1-etag"');
 
-    const autoTable = screen.getByRole('region', { name: '自动封禁表格' });
+    const autoTable = await screen.findByRole('region', { name: '自动封禁表格' });
     const autoButtons = within(autoTable).getAllByRole('button', { name: /解封/ });
-    expect(autoButtons[1]).toBeDisabled();
+    expect(autoButtons).toHaveLength(1);
     fireEvent.click(autoButtons[0]);
     expect(await screen.findByText('已解除自动封禁')).toBeInTheDocument();
     expect(unbanBody).toEqual({
