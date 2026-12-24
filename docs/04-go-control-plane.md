@@ -7,7 +7,8 @@
 ```text
 wafd control           # API、Web 控制台托管、领域服务、编码器、生效协调、规则更新客户端
 wafd deployer          # 本地部署器：nginx -t、原子安装、reload、状态回读
-wafd logd              # 事件接收、校验、脱敏、SQLite 与归档
+wafd logd              # 事件/审计/运维日志汇聚、脱敏、SQLite/归档与 syslog 外发
+wafd log-send          # 内部一次性运维日志投递辅助命令
 wafd validate          # 只读配置预检
 wafd pack              # 确定性 Pack v2 编译 CLI
 wafd rotate-master-key # 离线轮换证书主密钥
@@ -23,9 +24,9 @@ wafd help              # 用法
 
 | 进程 | 运行用户 | 权限边界 |
 | --- | --- | --- |
-| `wafd control` | `waf` | 控制 SQLite、`/var/lib/waf/artifacts`、配置模板、规则更新客户端；不直接 reload NGINX |
+| `wafd control` | `waf` | 控制 SQLite、`/var/lib/waf/artifacts`、配置模板、规则更新客户端、syslog 控制面 API；不直接 reload NGINX |
 | `wafd deployer` | `root`（主组 `waf`） | `/etc/waf`、Pack、`nginx -t`、reload、证书安装 |
-| `wafd logd` | `waf` | 事件 socket、事件 SQLite、日志归档 |
+| `wafd logd` | `waf` | 事件 socket、内部日志 ingress/control socket、事件 SQLite、归档与 syslog 外发 |
 | NGINX master | `root` | 绑定端口、加载证书与模块 |
 | NGINX worker | `www-data`（仅附加组 `waf-events`） | 处理请求、临时代理文件；不属于控制面组 `waf` |
 
@@ -68,16 +69,25 @@ wafd help              # 用法
 | `deployer.auth_secret_file` | 空 | 可选 32 字节共享密钥文件；设置后部署器响应带 HMAC-SHA256 认证，容器入口设为 `/run/waf/deployer.secret` |
 | `deployer.max_request_bytes` | `65536` | 部署器请求上限 |
 | `logd.socket` | `/run/waf-events/events.sock` | 事件 socket |
+| `logd.forward_socket` | 空（容器入口设为 `/run/waf-log/forward.sock`） | 内部审计/运维日志 Unix datagram 入口 |
+| `logd.control_socket` | 空（容器入口设为 `/run/waf-log/control.sock`） | 控制面查询/应用 syslog 与攻击日志保留设置的本地控制 socket |
 | `logd.event_database` | `/var/lib/waf/events.db` | 事件 SQLite；容器可通过 `WAF_EVENT_DATABASE` 指向独立卷中的路径 |
 | `logd.archive_dir` | `/var/log/waf/events` | JSONL.zstd 归档目录 |
 | `logd.queue_capacity` | `4096` | 有界事件队列（1–65536） |
 | `logd.request_samples` | `false` | 容器入口默认由 `WAF_LOG_REQUEST_SAMPLES` 设为 `true` |
 | `logd.max_request_sample_bytes` | `8192` | 配置上限 0–8 KiB；单事件摘录硬上限 2 KiB |
-| `logd.retention_days` | `30` | 事件库保留天数（可为 0） |
-| `logd.archive_retention_days` | `180` | 归档保留天数（可为 0） |
+| `logd.retention_days` | `30` | 事件库保留天数（0–3650，0 表示不按时间清理）；可在控制台配置并热应用，UI 覆盖持久化于 `control.db` |
+| `logd.archive_retention_days` | `180` | 归档保留天数（0–3650，0 表示不按时间清理）；可在控制台配置并热应用，UI 覆盖持久化于 `control.db` |
 | `logd.disk_watermark_percent` | `90` | 磁盘水位（1–100） |
 | `logd.max_database_bytes` | `268435456`（256 MiB） | 事件库目标字节上限（主文件 + 有界 WAL）；写入前检查并驱逐/丢弃 |
 | `logd.max_event_rows` | `200000` | 事件库行数上限；写入前超限驱逐最旧行 |
+| `syslog.enabled` | `false` | 远程 syslog 外发总开关；`WAF_SYSLOG_ENABLED` 写入容器配置 |
+| `syslog.transport` / `address` | 空 | `udp`/`tcp`/`tls` 与 `host:port`；启用时必填 |
+| `syslog.facility` | `local0` | RFC 5424 facility 名称 |
+| `syslog.sources.events` / `audit` / `ops.enabled` | `true` / `false` / `false` | 来源独立开关；启用 syslog 后默认只发送 WAF 安全事件 |
+| `syslog.queue_capacity` / `queue_max_bytes` | `2048` / `8388608` | 每个启用来源的队列条数/字节上限 |
+| `syslog.max_message_bytes` / `timeout` | `33792` / `5s` | 单条消息上限（UDP ≤65507）与 dial/TLS/write 超时 |
+| `syslog.tls.*` | 空 / `insecure_skip_verify=false` | 自定义 CA、`server_name`、可选 mTLS 客户端证书/私钥路径；显式 `insecure_skip_verify=true` 才跳过校验并告警 |
 | `nginx.event_socket` | `/run/waf-events/events.sock` | 渲染到 NGINX 的事件 socket |
 | `nginx.geoip_db` | `/etc/waf/geoip/ip-country.mmdb` | 为空表示关闭 GeoIP |
 | `nginx.status_listen` | `127.0.0.1:18080` | 必填 loopback 诊断监听地址 |
@@ -93,6 +103,7 @@ wafd help              # 用法
 ### 2.2 严格路径与校验
 
 - `deployer.socket`、`deployer.artifacts_root`、`deployer.install_root`、`deployer.nginx_temp_root`、`deployer.auth_secret_file`、`control.database`、`control.auth.initial_password_file`、`nginx.ban_master_pid_file` 与非空证书路径必须是绝对、干净、非根路径；
+- `logd.socket`、`logd.forward_socket`、`logd.control_socket` 非空时须为绝对干净路径、不超过 107 字节且只含可见 ASCII；syslog 地址为显式 `host:port`，TLS 文件路径绝对干净；
 - 拒绝包含空白、控制字符、非 ASCII 或配置注入字符的 NGINX 模块/安装路径；
 - `nginx.status_listen` 必须为 loopback 地址，且不得与业务监听器冲突；
 - 可信代理 CIDR 会规范化并排序，规范化后重复项会被拒绝；
@@ -111,7 +122,7 @@ wafd help              # 用法
 
 ### 3.2 Site
 
-- 一个站点是一份完整配置文档：`listener_ids`（0–64 个）、精确 `host`、可选 `upstream_host`、可选 `certificate_id`、可选 `custom_config`、可选 `block_page` 覆盖、单一 `upstream` 池与一份 `policy`；
+- 一个站点是一份完整配置文档：`listener_ids`（0–64 个）、精确 `host`、可选 `upstream_host`、可选 `certificate_id`、可选 `custom_config`、可选 `request_headers`、可选 `client_max_body_size`、可选 `block_page` 覆盖、单一 `upstream` 池与一份 `policy`；
 - 站点名称只允许字母、数字、`-`、`_`、`.`，长度 1–64；改名不生成新配置版本、不触发 reload，也不被历史回滚覆盖；
 - 未绑定监听器的站点可以保存并生成版本，但不生成业务 `server`/上游块；
 - 每个站点只有一个精确 Host 和单一上游池，所有路径由 `location /` 转发；
@@ -165,6 +176,8 @@ waf {
 - `body`: `window` 8 KiB–1 MiB，`overlap` ≥1 KiB 且 < window，`stream_limit` 1 B–1 GiB；`stream_forward` 仅允许在 `stream` 模式启用；
 - `family_overrides` 与 `rule_overrides` 只接受当前通用检测族或当前运行时规则目录中存在的值；未知值被拒绝；
 - `custom_rules[].rule_id` 必须存在于全局自定义规则库，`mode` 只能是 `observe`/`block`；
+- `request_headers`：可选有序列表，每项 `{name, value}`；最多 32 项，头名称大小写不敏感唯一且必须是合法 HTTP token，名称 ≤64 字节、值 ≤1024 字节、合计 ≤8 KiB，值禁止控制字符；保留 `Host`/`Connection`/`Upgrade`/`Content-Length`/`Transfer-Encoding`；字段缺省时使用默认三项转发头（`X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto`），显式空数组表示不输出附加头；
+- `client_max_body_size`：可选整数字节数，`0` 表示 NGINX 不限制，或 `1`–`1 GiB`；缺省时等于 `policy.waf.body.stream_limit`；WAF 检测上限仍由 `stream_limit` 控制；
 - `custom_config` 最长 16 KiB，UTF-8，无 NUL/非法控制字节，允许换行与制表符，花括号和引号需配对；最终由 `nginx -t` 验证；
 - `block_page` 单页 ≤32 KiB、页面合计 ≤96 KiB、规范化文档 ≤256 KiB；`custom` 必须有 `default`，`inherit` 页面必须为空。
 
@@ -172,7 +185,8 @@ waf {
 
 - **手动规则**：`id`（`ban_` 前缀）、`scope=global|site`、`site_id`（site 必填、global 为空）、规范化 CIDR/单 IP、`note`（≤256 字节）、`enabled`、可选 `expires_at`；global CIDR 唯一，site `(site_id, cidr)` 唯一；最多 4096 条；
 - **全局自动策略**（单例）：`enabled`（默认 false）、`threshold`（1–100000，默认 10）、`window_seconds`（1–86400，默认 120）、`tiers_seconds`（1–8 项，默认 `[300, 3600, 14400]`）、`ban_scope`（`site`/`global`，默认 `site`）；
-- **自动运行态**：按 `(scope, site_id, ip, family)` 保存当日 `day_key`、次数、档位、窗口计数、封禁到期等；由控制面从数据面周期拉取持久化；
+- **自动运行态**：按 `(scope, site_id, ip, family)` 保存当日 `day_key`、次数、档位、窗口计数、最近一次触发时间（封禁开始时间）与封禁到期时间；由控制面从数据面周期拉取持久化；
+- **自动封禁列表**：`GET /api/v1/bans/active` 默认只返回当前生效的自动封禁（`status=active`）；`status=all` 额外返回当日运行时计数与已到期条目，其中尚未触发封禁的条目 `ban_started_at`/`ban_until` 为空。控制台自动封禁列表只展示生效中条目，到期后自动移除；数据面仍保留当日档位计数至次日 0 点（Asia/Shanghai）用于同日升级判定；
 - **热更新**：控制面通过 `/run/waf-ban/ban.sock` 推送手动规则快照与策略，不经过 deployer、不触发 reload；客户端校验服务端 peer UID 与受信 NGINX master PID 相等；写 API 串行于应用互斥锁，数据面推送失败返回 503 且不落库；关闭自动策略时清空自动运行态，但保留手动规则；
 - **边界**：自动策略仅统计 `enforce` 站点中 `waf_common`/`waf_vuln` 的实际阻断，不含 CC/observe/内部错误；自动运行态通常每约 1 秒同步一次，非正常崩溃可能丢失最近约 1 秒自动触发；自动表满 fail-open。
 
@@ -213,7 +227,7 @@ waf {
 ### 5.1 约定
 
 - Base path：`/api/v1`；健康检查为 `/healthz`；
-- JSON 请求/响应；时间使用 RFC 3339 UTC；ID 带类型前缀；
+- JSON 请求/响应；时间使用 RFC 3339 UTC（数据库、API 与导出保持 UTC；Web 控制台时间展示按浏览器本地时区格式化并标注时区偏移）；ID 带类型前缀；
 - 列表使用游标分页，默认 50、最大 200；
 - 错误使用 RFC 9457 `application/problem+json`；
 - 更新/删除使用强 `If-Match` ETag；缺失返回 428，非法返回 400，过期返回 412；
@@ -254,21 +268,27 @@ waf {
 | DELETE | `/api/v1/rule-feed/token` | 清除已保存的加密订阅 token |
 | POST | `/api/v1/rule-feed/check` | 手动拉取并校验最新在线 feed |
 | POST | `/api/v1/rule-feed/rollback` | 按 `history_id` 或 `sequence` 手动回滚到保留的历史快照 |
+| GET/PUT/DELETE | `/api/v1/syslog` | 读取有效/基线配置与运行状态、保存完整配置并实时应用到 `logd` 且持久化 UI 覆盖、删除覆盖恢复 `waf.yaml`/环境基线；写操作需认证/CSRF 并写审计 |
+| POST | `/api/v1/syslog/test` | 使用当前已应用配置发送一条 syslog 测试消息（限频，不写事件库） |
 | GET | `/api/v1/rule-policy` | 全局默认防护策略与自定义规则库 |
 | GET/PUT | `/api/v1/rule-policy/default` | 读取/保存全局默认防护策略 |
 | GET/POST | `/api/v1/events` | 全局事件查询 |
 | GET | `/api/v1/events/{id}` | 事件详情 |
 | GET | `/api/v1/events/export`、`/events/stats` | 事件导出/统计 |
+| GET | `/api/v1/traffic/stats` | 真实请求流量采样统计（按 UTC hour/day 聚合，含前一周期、采样状态与覆盖标记） |
+| GET/PUT/DELETE | `/api/v1/events/retention` | 读取/保存/恢复攻击日志保留设置（事件库与归档保留天数，0–3650；保存后热应用到 `logd`，写操作需认证/CSRF 并写审计） |
+| GET | `/api/v1/events/archives` | 分页列出 `JSONL.zst` 归档文件；支持 `site_id`、`page`、`limit`（1–100，默认 20），按 UTC 日期倒序 |
+| GET | `/api/v1/events/archives/{site_id}/{filename}` | 下载单个 `YYYYMMDD.jsonl.zst` 归档文件（流式、不跟随符号链接，写入下载审计） |
 | POST | `/api/v1/events/{event_id}/ban` | 从事件一键封禁来源 IP |
 | GET/POST | `/api/v1/bans` | 手动封禁列表/创建 |
 | GET/PATCH/DELETE | `/api/v1/bans/{id}` | 手动封禁详情/局部更新/删除 |
-| GET | `/api/v1/bans/active` | 合并手动规则与数据面自动封禁实时列表 |
+| GET | `/api/v1/bans/active` | 合并手动规则与数据面自动封禁列表（默认仅生效中，`status=all` 含已到期/计数条目） |
 | POST | `/api/v1/bans/active/unban` | 立即解除单个自动封禁 |
 | GET/PUT | `/api/v1/ban-policy` | 读取/更新全局自动封禁策略 |
 | GET/POST | `/api/v1/sites/{site_id}/events` | 站点事件查询 |
 | GET | `/api/v1/sites/{site_id}/events/export`、`/events/stats` | 站点事件导出/统计 |
 | POST | `/api/v1/sites/{site_id}/events/{event_id}/exception` | 从事件添加例外并立即生效 |
-| GET | `/api/v1/system/status` | 系统状态、deployer 可用性与运行同步摘要 |
+| GET | `/api/v1/system/status` | 系统状态、deployer 可用性、运行同步摘要与 `syslog`（`ok|degraded|disabled|unavailable`）摘要 |
 | GET | `/api/v1/system/deployer` | 部署器状态与只读漂移 |
 | GET | `/api/v1/audit-logs`、`/audit-logs/export` | 审计查询/CSV 或 JSONL 导出 |
 
@@ -284,7 +304,7 @@ waf {
 - 控制面传输与响应头：默认仅回环监听；非回环监听必须启用认证、`Secure` Cookie 与受信反向代理配置，且拒绝非 HTTPS/非受信代理转发的远程请求。所有 API 与控制台响应设置 CSP（兼容 Vite）、`X-Frame-Options: DENY`（及 `frame-ancestors 'none'`）、`Referrer-Policy: no-referrer`，HTTPS 场景增加 HSTS；
 - CSRF token 由会话派生，写请求需要携带 `X-CSRF-Token`；
 - 初始密码可通过 `WAFD_ADMIN_PASSWORD` 一次性注入，永不写入日志或镜像；容器首次启动生成密码哈希与一次性明文文件（`root:root 0600`），首次成功登录后自动删除该明文文件；
-- 外部证书接口支持 `X-API-Key`：Key 必须为 32–256 个可见 ASCII 字符且至少 8 种不同字符，拒绝空白/控制字符；仅保存 SHA-256 哈希（高熵 Key 足以抵抗离线预映像且不耦合主密钥轮换）。同一真实客户端每分钟 5 次验证失败后锁定 5 分钟并告警，返回 429 + `Retry-After`；`POST /api/v1/certificates` 接受会话或 `X-API-Key`（使用 `cert`/`privkey` 字段时要求 API Key），`PATCH /api/v1/certificates/{id}` 仅接受 `X-API-Key`；外部调用无需会话 Cookie/CSRF；轮换与删除仍需管理员会话；
+- 外部证书接口支持 `X-API-Key`：Key 必须为 32–256 个可见 ASCII 字符且至少 8 种不同字符，拒绝空白/控制字符；仅保存 SHA-256 哈希（高熵 Key 足以抵抗离线预映像且不耦合主密钥轮换）。同一真实客户端每分钟 5 次验证失败后锁定 5 分钟并告警，返回 429 + `Retry-After`；`POST /api/v1/certificates` 接受会话或 `X-API-Key`（使用 `cert`/`privkey` 字段时要求 API Key），`PATCH /api/v1/certificates/{id}` 仅接受 `X-API-Key`；外部调用无需会话 Cookie/CSRF；轮换与删除仍需管理员会话。`PATCH` 对新证书要求 `not_after` 晚于现有证书；若与现有证书完全相同（证书链 SHA-256 相同且私钥匹配）则幂等返回 200，不重复写库、不重新物化、不触发站点重载；
 - 审计记录：actor、action、resource type/id、before/after hash、request ID、客户端 IP、User-Agent、结果、错误码与时间；
 - 审计不记录密码、私钥、完整 PEM、请求体、Cookie、Authorization、X-API-Key；敏感字段及 URL userinfo/查询串统一脱敏；后台按保留期与行数上限清理并输出告警；
 
@@ -378,11 +398,30 @@ waf {
 - `GET /api/v1/events` 支持按 `site_id`、时间 `from`/`to`、`action`、`rule_id`、`event_type`、`event_id`、`stage`、`family`、`client_ip`、`request_id`、`cursor`、`limit` 过滤；
 - 默认每页 50 条，最大 200；按 `(ts_unix_ms DESC, event_id DESC)` 稳定分页；
 - 导出支持 CSV/JSONL，默认 1000、最大 10000 条，写入 `event.export` 审计；
-- 事件统计默认最近 24 小时，最长 31 天，按 hour/day 分桶，返回总数、blocked、observed、allowed、would_block、by_stage、by_family、top_rules 与 buckets；
+- 事件统计默认最近 24 小时，最长 31 天，按 hour/day 分桶，返回总数、blocked、observed、allowed、would_block、by_stage、by_family、top_rules、buckets、`previous`（前一个等长窗口的汇总）与 `by_site`（按事件总数降序的 Top 10 站点及动作分布）；
 - 存储事件证据遵守 schema v1 边界：安全 Header 白名单、脱敏 Query、可选 `body_excerpt`、命中 `matched_text`；完整 Body、Cookie、Authorization 不落库；
 - 事件数据库不可用或未配置时，查询/导出/统计返回 503，控制面其他功能与数据面不受影响。
 
-### 10.1 事件 schema v1 字段
+### 10.1 日志外发（Syslog）
+
+- **来源与默认值**：`wafd logd` 汇聚 WAF 安全事件、审计日志（`store` 提交并脱敏后回调，覆盖普通 API/规则服务/证书事务路径）与运维日志（`control`/`deployer`/`logd` 的 `slog`、入口脚本 `wafd log-send`、NGINX 错误日志 tailer）。全局 `syslog.enabled` 默认 `false`；启用后 `sources.events=true`、`sources.audit=false`、`sources.ops.enabled=false`，审计与运维需显式开启；NGINX `access_log` 保持关闭；
+- **本地入口与权限**：`/run/waf-log` 为 `waf:waf 0750`；`forward.sock` 为 `waf:waf 0660`，仅 root/`waf` 可写审计与运维日志；`control.sock` 为 `waf:waf 0600`，校验 `SO_PEERCRED` UID（`waf`/root），不接受网络监听；
+- **协议**：RFC 5424 + JSON envelope `{format_version:1,kind,ts,source,data}`；`MSGID` 为 `waf-event`/`audit-event`/`ops-log`/`syslog-test`，facility 默认 `local0`；WAF 事件 `data` 为脱敏 schema v1 事件，审计为提交后脱敏记录，运维为 `{level,pid,msg,fields}`；运维/审计/NGINX 行统一脱敏敏感键、URL 查询串、Bearer/JWT 与 PEM 私钥块；
+- **队列与故障语义**：三类来源各自有界（默认 2048 条/8 MiB），单发送器公平轮询；UDP best-effort，TCP/TLS 断连按 1s→30s 退避重连；满队驱逐该来源最旧并计数，编码超过 `max_message_bytes` 整条丢弃并计数，切换目标丢弃旧队列计入 `config_change_dropped`；故障不影响 WAF 判定、本地事件/审计/归档/查询；首期无持久化 spool/历史回补；
+- **TLS**：默认校验服务端证书和主机名（TLS 1.2+），支持自定义 CA、SNI `server_name` 与可选 mTLS；私钥须为绝对路径的普通非符号链接文件、模式≤`0640` 且 owner 可读，内容不进入日志/API/DB；`tls.insecure_skip_verify` 默认 `false`，仅 `transport=tls` 可设，显式开启时 UI 与启动/应用日志告警；
+- **配置优先级与 UI**：`waf.yaml`/`WAF_SYSLOG_*` 是基线；Web 控制台 `/syslog` 保存的覆盖持久化于 `control.db` 的 `syslog_config` 单例（含 TLS 路径，不含密钥内容）并优先于基线。`logd` 启动时先按基线初始化并只读读取覆盖（损坏/TLS 不可读时外发禁用并显示错误，避免误发到基线），`control` 启动后校准；保存经 `control.sock` 先校验/加载 TLS 再应用到 `logd`，持久化失败回滚运行配置；`DELETE /api/v1/syslog` 恢复基线。配置修改不触发 NGINX reload；
+- **可观测性**：`GET /api/v1/syslog`、`GET /api/v1/system/status` 的 `syslog` 摘要、`/syslog` 页面与 `logd stats` 的 `syslog` 对象展示连接状态、`last_error`、各来源 `sent`/`failed`/`queue_dropped`/`oversized_dropped`/队列深度与 `ingest_rejected`/`config_change_dropped`；敏感内容不进入错误、审计或状态。
+
+### 10.2 真实请求流量采样
+
+- **数据源与流程**：`wafd control` 在启动后以固定 15 秒周期读取配置的循环诊断地址（由 `nginx.status_listen` 决定，默认 `http://127.0.0.1:18080/__waf/metrics`）上的 Prometheus 文本，仅解析 `waf_requests_total{site,action,stage}`；使用与部署器状态读取相同的回环校验、无代理客户端、有界超时与响应大小上限（4 MiB），并仅允许回环重定向；
+- **增量与计数语义**：首次成功读取只建立基线，不伪造历史；后续按 series key 计算单调增量并汇总为最终请求动作：`block`→阻断、`observe`→仅观察、`allow`→已放行，`requests=blocked+observed+allowed`。新出现的 series 或计数下降（NGINX/容器重启导致计数归零）按当前值计入下一分钟桶，避免丢失重启后的新请求；
+- **持久化与有界保留**：按 UTC 分钟桶累加到 `control.db` 的 `traffic_buckets`（`requests/blocked/observed/allowed/samples`），`samples` 记录贡献到该桶的成功增量采样次数；采样状态（首次/最近成功、最近尝试、脱敏错误、连续失败数）保存在 `traffic_sampler_state` 单例；保留约 32 天并周期性清理，查询窗口最长 31 天；
+- **失败与缺口**：抓取或解析失败只更新采样状态与连续失败计数（日志限频、错误脱敏），不写伪造的 0 桶；缺失采样的时间桶在查询结果中保留 `samples=0`，界面必须将其显示为“无采样”而非 0 请求；容器重启期间未覆盖的时段同样保留为缺口；
+- **接口**：`GET /api/v1/traffic/stats?from=&to=&bucket=hour|day`（默认最近 24 小时、hour 桶；参数校验同事件统计）；返回 `from/to/bucket`、`metric_source`、`notice`、`total_requests/blocked/observed/allowed/samples`、`previous`（前一个等长窗口汇总与 `samples`）、`sampler`（`status=ok|degraded|starting`、采样间隔/保留时间、首次/最近采样时间、脱敏 `last_error`、连续失败数）与 `buckets[]`（UTC 桶、请求/动作计数、`samples`）；
+- **权限与边界**：接口只读、遵循控制面认证策略（默认管理员会话），不写审计；采样不依赖外部网络、不增加用户可配地址，不收集路径/Query/客户端 IP/规则 ID 等高基数或敏感标签；与已记录攻击事件统计相互独立，界面不得将采样请求数等同于攻击事件数。
+
+### 10.3 事件 schema v1 字段
 
 事件信封关键字段：
 
@@ -421,7 +460,7 @@ waf {
 
 ### 11.1 规则源、公钥与订阅 token
 
-- 默认规则源通过环境变量 `WAF_RULE_FEED_URL` 或 `control.rule_feed.url` 注入；**不硬编码官方域名**，未配置时不会自动联网；`PUT /api/v1/rule-feed` 可设置/清除控制面 URL 覆盖，覆盖值优先；
+- 默认规则源通过环境变量 `WAF_RULE_FEED_URL` 或 `control.rule_feed.url` 注入，二者均未设置时使用内置官方地址 `https://0waf.seclover.com/api/v1/feed/latest`；`PUT /api/v1/rule-feed` 可设置/清除控制面 URL 覆盖，覆盖值优先；
 - 在线验签公钥通过 `WAF_RULE_FEED_PUBLIC_KEY`（配合 `WAF_RULE_FEED_KEY_ID`）、`WAF_RULE_FEED_PUBLIC_KEYS`（`key_id=public_key` 列表）或 `control.rule_feed` 配置；公开构建无默认公钥，未配置时在线验签 fail-closed；正式发布构建可通过 `WAF_RULE_FEED_DEFAULT_PUBLIC_KEY`/`WAF_RULE_FEED_DEFAULT_KEY_ID` Docker 构建参数注入默认公钥（底层固定 ldflags）；
 - 订阅 token 可通过 `PUT /api/v1/rule-feed` 配置/替换/清除，或通过 `WAF_RULE_FEED_TOKEN` 在数据库无 token 时一次性引导；`DELETE /api/v1/rule-feed/token` 清除已存 token（如环境变量仍设置请同步取消，避免重启后重新引导）；
 - token 使用主密钥派生密钥以 AES-256-GCM 加密存入 SQLite，只写不回显（状态仅显示掩码），日志、事件与错误信息脱敏；请求 feed 时通过 `Authorization: Bearer <token>` 传递，不写入规则包、事件或审计详情；
@@ -467,16 +506,17 @@ waf {
 
 主要页面：
 
-- **总览**：站点、事件、规则与系统摘要；
+- **总览**：真实请求流量与拦截趋势（环回指标采样）、已记录攻击事件趋势、攻击类型/阶段/高频规则、站点防护态势、证书/封禁/规则/日志外发资源与待处理风险；
 - **防护站点**：基础配置、防护策略、拦截页面、高级配置、历史版本；
 - **监听器**：创建/修改/删除监听器与 HTTP/2 选项；
 - **防护策略**：全局默认策略与全局自定义规则库；
 - **拦截页面**：全局默认/封禁/CC 页面编辑、启用开关、默认模板与沙箱预览；
 - **证书**：PEM 导入、详情、轮换、重新物化与外部 API Key；
-- **攻击日志**：过滤、详情、脱敏请求证据、添加例外与一键封禁；
+- **攻击日志**：过滤、详情、脱敏请求证据、添加例外与一键封禁；攻击日志详情在独立页面打开（新标签页）；
 - **封禁**：手动规则列表、自动策略、解封；
-- **审计日志**：查询与导出；
-- **系统状态**：控制面、存储、事件、规则、证书、认证、审计与部署器漂移；
+- **审计日志**：查询与导出；详情以右侧抽屉展示；
+- **日志外发**：`/syslog` 管理 UDP/TCP/TLS 目标、TLS 文件路径与显式跳过校验、三类来源开关、运维级别与高级队列参数；展示连接状态/各来源计数，支持测试发送、保存并实时应用与恢复配置文件默认；
+- **系统状态**：控制面、存储、事件、规则、证书、认证、审计、日志外发与部署器漂移；
 - **登录**：单管理员会话登录与退出；
 - **规则更新**：feed 配置、订阅 token、手动检查、离线导入（最小规则包或签名 feed 规则包）、历史版本与确认回滚；页面路径 `/rule-feed`（见第 11.4 节）。
 
@@ -493,6 +533,7 @@ waf {
 | 规则包校验失败 | 拒绝应用，保留旧规则并审计 | 不受影响 |
 | 规则服务不可达/订阅过期 | 更新失败或提示过期；保留已安装规则 | 继续使用当前规则 |
 | 事件库忙/磁盘满 | 事件查询可能不可用，控制面保持存活 | 丢弃事件并计数，不阻断请求 |
+| Syslog 目标不可达/TLS 失败 | `/syslog` 显示未连接/最后错误与丢弃计数；UI/API 仍可用，不影响本地事件/审计 | 继续按当前策略判定，不阻断请求 |
 | 封禁 socket 不可用 | 封禁写 API 返回 503 且不落库；手动列表读取仍可用 | 继续使用当前共享内存封禁状态 |
 | 封禁共享表满 | 自动封禁写入失败并计数 | fail-open，不阻断当前请求 |
 | 主机重启 | 部署器/NGINX 从持久化配置恢复 | 使用 `/etc/waf` 与 `/var/lib/waf` 恢复 |

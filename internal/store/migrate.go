@@ -374,6 +374,54 @@ var migrations = []migration{
 				END`,
 		},
 	},
+	{
+		version: 4,
+		statements: []string{
+			`CREATE TABLE syslog_config (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				config_json TEXT NOT NULL CHECK (config_json <> ''),
+				sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+				updated_at TEXT NOT NULL
+			)`,
+		},
+	},
+	{
+		version: 5,
+		statements: []string{
+			`CREATE TABLE event_retention_config (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				retention_days INTEGER NOT NULL CHECK (retention_days >= 0),
+				archive_retention_days INTEGER NOT NULL
+					CHECK (archive_retention_days >= 0),
+				updated_at TEXT NOT NULL
+			)`,
+		},
+	},
+	{
+		version: 6,
+		statements: []string{
+			`CREATE TABLE traffic_buckets (
+				bucket_start_unix INTEGER PRIMARY KEY
+					CHECK (bucket_start_unix >= 0 AND bucket_start_unix % 60 = 0),
+				requests INTEGER NOT NULL DEFAULT 0 CHECK (requests >= 0),
+				blocked INTEGER NOT NULL DEFAULT 0 CHECK (blocked >= 0),
+				observed INTEGER NOT NULL DEFAULT 0 CHECK (observed >= 0),
+				allowed INTEGER NOT NULL DEFAULT 0 CHECK (allowed >= 0),
+				samples INTEGER NOT NULL DEFAULT 0 CHECK (samples >= 0)
+			)`,
+			`CREATE TABLE traffic_sampler_state (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				first_success_at TEXT NOT NULL DEFAULT '',
+				last_sample_at TEXT NOT NULL DEFAULT '',
+				last_success_at TEXT NOT NULL DEFAULT '',
+				last_error TEXT NOT NULL DEFAULT ''
+					CHECK (length(last_error) <= 512),
+				consecutive_failures INTEGER NOT NULL DEFAULT 0
+					CHECK (consecutive_failures >= 0),
+				updated_at TEXT NOT NULL DEFAULT ''
+			)`,
+		},
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

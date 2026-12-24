@@ -130,6 +130,11 @@ deployer:
 
 logd:
   socket: /run/waf-events/events.sock
+  # Internal local audit/ops ingress and logd control sockets used by the
+  # appliance entrypoint and web console. Both directories are private to the
+  # waf user; NGINX workers cannot write audit or operational logs.
+  forward_socket: /run/waf-log/forward.sock
+  control_socket: /run/waf-log/control.sock
   # Optional separate event-DB path/volume; the container entrypoint exposes
   # WAF_EVENT_DATABASE (for example /var/lib/waf/events/events.db).
   event_database: /var/lib/waf/events.db
@@ -145,6 +150,48 @@ logd:
   # the archive volume has space) and counted in logd stats.
   max_database_bytes: 268435456
   max_event_rows: 200000
+
+# Optional remote syslog forwarding. Disabled by default. Once enabled, only
+# WAF security events are forwarded by default; audit and operational logs
+# must be enabled explicitly. UI overrides saved in control.db take precedence
+# over this YAML/environment baseline and are applied to logd at runtime
+# without reloading NGINX.
+syslog:
+  enabled: false
+  # Required when enabled: udp | tcp | tls.
+  transport: ""
+  # Required when enabled: host:port (explicit port; IPv6 as [addr]:port).
+  address: ""
+  # RFC 5424 facility name.
+  facility: local0
+  # Optional RFC 5424 HOSTNAME override; empty uses os.Hostname().
+  hostname: ""
+  max_message_bytes: 33792
+  # dial / TLS handshake / write timeout (Go duration, 100ms-30s).
+  timeout: 5s
+  # Per enabled source lane queue limits.
+  queue_capacity: 2048
+  queue_max_bytes: 8388608
+  sources:
+    events: true
+    audit: false
+    ops:
+      enabled: false
+      min_level: info
+      wafd: true
+      nginx: true
+      entrypoint: true
+      nginx_log_file: /etc/waf/nginx/error.log
+  tls:
+    server_name: ""
+    ca_file: ""
+    # Both files must be set together for optional mTLS. Paths must be mounted
+    # read-only and readable only by waf/root; key contents are never logged.
+    client_cert_file: ""
+    client_key_file: ""
+    # Explicit opt-in: skip server certificate/hostname verification.
+    # Defaults to false and emits a warning when enabled.
+    insecure_skip_verify: false
 
 nginx:
   # Runtime NGINX directives rendered into the inner active.conf included by

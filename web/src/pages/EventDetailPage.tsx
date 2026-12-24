@@ -190,12 +190,9 @@ function EventDetailContent({
           <div className="panel-body">
             <dl className="kv">
               <KvRow label="时间">
-                <div>
-                  <time dateTime={event.ts} title={event.ts}>
-                    {formatDateTime(event.ts)}
-                  </time>
-                  <div className="micro muted mono">{event.ts}</div>
-                </div>
+                <time dateTime={event.ts} title={event.ts}>
+                  {formatDateTime(event.ts)}
+                </time>
               </KvRow>
               <KvRow label="动作/状态">
                 <EventStatusBadges event={event} />

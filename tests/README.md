@@ -66,7 +66,7 @@ pnpm build
 ```bash
 export LIBWAF_TOOLS_DIR="${TMPDIR:-/tmp}/0waf-tools"
 mkdir -p "$LIBWAF_TOOLS_DIR"
-cid="$(docker create 0waf/libwaf-tools:v0.1.1)"
+cid="$(docker create 0waf/libwaf-tools:v0.1.3)"
 docker cp "$cid:/usr/local/bin/waf-eval" "$LIBWAF_TOOLS_DIR/waf-eval"
 docker cp "$cid:/usr/local/bin/waf-pack-check" "$LIBWAF_TOOLS_DIR/waf-pack-check"
 docker rm "$cid"
@@ -78,7 +78,7 @@ chmod 0755 "$LIBWAF_TOOLS_DIR/waf-eval" "$LIBWAF_TOOLS_DIR/waf-pack-check"
 - 正式发布流程必须使用固定镜像 digest（由 `libwaf.lock.json` 锁定），真实工具缺失即失败；公开仓库基础 CI 只运行无外部工具的门禁；
 - 本地未配置工具时，依赖真实工具的测试应显式 `SKIP`，不能伪装为通过；
 - 显式设置但缺少可执行工具的 `LIBWAF_TOOLS_DIR` 直接失败；
-- Phase 0 未设置 `LIBWAF_TOOLS_DIR` 时，若本地存在固定 `0waf/libwaf-tools:v0.1.1` 镜像会自动提取 `waf-eval`/`waf-pack-check`（可用 `LIBWAF_TOOLS_IMAGE` 覆盖）；本地镜像也不存在时显式 `SKIP`，要求真实工具的验收环境失败。
+- Phase 0 未设置 `LIBWAF_TOOLS_DIR` 时，若本地存在固定 `0waf/libwaf-tools:v0.1.3` 镜像会自动提取 `waf-eval`/`waf-pack-check`（可用 `LIBWAF_TOOLS_IMAGE` 覆盖）；本地镜像也不存在时显式 `SKIP`，要求真实工具的验收环境失败。
 
 ## 运维与备份测试
 
@@ -102,14 +102,17 @@ bash scripts/ops-drill.sh --only deployer-down
 | --- | --- |
 | `scripts/e2e-phase0.py` | 无内置规则 `wafd pack --policy --out`、`waf-pack-check`/`waf-eval`（工具可用时）、容器内 NGINX enforce/observe/body smoke |
 | `scripts/e2e-docker.py` | 实时 Compose host 网络：构建/启动/健康、首次登录、监听器/站点即时生效、自研测试规则包导入、自定义规则校验/在线测试与 HTTP 命中、事件、重启持久化与清理 |
-| `scripts/e2e-events.py` | 事件生成、查询、脱敏证据、导出与保留行为 |
+| `scripts/e2e-events.py` | 事件生成、查询、脱敏证据、归档分页/下载、保留设置热应用与重启持久化 |
+| `scripts/e2e-overview.py` | 真实请求流量采样（环回 `/__waf/metrics` → `control.db` 分钟桶 → `/api/v1/traffic/stats`）、事件统计 `previous`/`by_site`、总览 KPI/图表/风险/时间范围切换/数据表与浏览器渲染（含可选 `--screenshot-dir` 截图） |
 | `scripts/e2e-real-deploy.py` | 多站点、证书、HTTP/HTTPS、整体回滚、漂移与真实部署链路 |
+| `scripts/e2e-site-options.py` | 站点请求头默认/自定义配置与防伪造转发、`client_max_body_size` 与 `waf_body_stream_limit` 拆分（默认跟随、0 不限制、有限值 413、API 校验） |
 | `scripts/e2e-reload-failure.py` | reload 失败注入、自动恢复与观察状态 |
 | `scripts/e2e-geoip.py` | 默认 DB-IP Lite、`WAF_GEOIP_DB` 覆盖/关闭、未知国家、坏/缺失数据库失败；可通过 `--geoip-db`/`GEOIP_DB` 指定数据库 |
 | `scripts/e2e-ban.py` | 默认关闭、手动/自动封禁、热更新无 reload、分档、作用域、白名单优先级、持久化与指标/事件/审计 |
 | `scripts/e2e-block-page.py` | 全局/站点拦截页、场景回退、状态码、安全头/CSP、HEAD、observe 与 custom_config 边界、页面校验失败回滚 |
 | `scripts/e2e-disk-full.py` | 容器内私有 tmpfs 满盘、logd 存活、恢复与事件数据库完整性 |
-| `scripts/e2e-web-ui.py` | 宿主机 Python Playwright 驱动真实浏览器验证控制台（需额外安装 Playwright/Chromium） |
+| `scripts/e2e-syslog.py` | TLS Syslog 外发：CA 校验与显式跳过校验、默认仅 WAF 事件、UI/API 覆盖与恢复、审计/运维/NGINX 日志与脱敏、故障隔离 |
+| `scripts/e2e-web-ui.py` | 宿主机 Python Playwright 驱动真实浏览器验证控制台（含站点请求头与客户端请求体上限表单、攻击日志归档下载与保留设置；需额外安装 Playwright/Chromium） |
 | `scripts/e2e-render-deploy.py` | 配置渲染与包装器、deployer fake-runner 的成功/失败/回滚路径，以及容器内 NGINX 渲染验证 |
 
 运行示例：
@@ -117,6 +120,7 @@ bash scripts/ops-drill.sh --only deployer-down
 ```bash
 python3 scripts/e2e-docker.py --require
 python3 scripts/e2e-geoip.py --require
+python3 scripts/e2e-syslog.py --require
 WAF_E2E_IMAGE=0waf:latest python3 scripts/e2e-real-deploy.py --require
 ```
 
@@ -146,6 +150,7 @@ python3 -m unittest discover -s tests/e2e -p 'test_*.py'
 - 规则相关 E2E 使用 `rules/testdata/rule-package.json` 自研测试规则包与自研自定义规则，不依赖 101 条内置漏洞规则；
 - `scripts/fuzz-smoke.sh` 为纯 Go fuzz smoke（当前目标 `FuzzRenderHTTPBody`），不写仓库产物；
 - 规则 feed 后端、定时检查、回滚 API、Web 控制台规则更新页面（`/rule-feed`）、签名离线规则包导入、`libwaf.lock.json` digest 锁定与发布构建默认公钥注入已实现；测试不把未在本机执行的发布镜像 E2E 计为已通过；
+- 日志外发（`/syslog`）、`WAF_SYSLOG_*` 接线、审计/运维日志汇聚与 `scripts/e2e-syslog.py` 已实现；TLS 默认校验，显式 `insecure_skip_verify` 开启时 UI/日志告警；
 - 当前发布验证以 [CONTRIBUTING.md](../CONTRIBUTING.md) 与 [docs/07-delivery-and-verification.md](../docs/07-delivery-and-verification.md) 为准，`SKIP` 不计为通过。
 
 ## 相关文档

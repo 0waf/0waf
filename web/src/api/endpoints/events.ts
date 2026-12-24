@@ -1,8 +1,13 @@
 import type {
+  EventArchiveDownload,
+  EventArchivePage,
+  EventArchiveQuery,
   EventExportFormat,
   EventExportResult,
   EventPage,
   EventQuery,
+  EventRetentionConfig,
+  EventRetentionResponse,
   EventStats,
   EventStatsQuery,
   SiteDetail,
@@ -21,7 +26,8 @@ import {
   EVENT_STATS_QUERY_FIELDS,
   eventQueryEntries,
 } from '../../lib/eventQuery';
-import { optionalStrongETag, type Transport } from '../transport';
+import { parseContentDispositionFilename } from '../exportResponse';
+import { ApiError, optionalStrongETag, type Transport } from '../transport';
 import {
   resolveExportFormat,
   resolveExportLimit,
@@ -49,6 +55,11 @@ export interface EventEndpoints {
     expiresAt?: string,
     etag?: string | null,
   ): Promise<SiteRecord>;
+  listEventArchives(query?: EventArchiveQuery): Promise<EventArchivePage>;
+  downloadEventArchive(siteId: string, filename: string): Promise<EventArchiveDownload>;
+  getEventRetention(): Promise<EventRetentionResponse>;
+  updateEventRetention(config: EventRetentionConfig): Promise<EventRetentionResponse>;
+  resetEventRetention(): Promise<EventRetentionResponse>;
 }
 
 function eventQueryString(
@@ -88,6 +99,15 @@ function eventStatsQueryString(query: EventStatsQuery): string {
   const encoded = new URLSearchParams(
     eventQueryEntries(query, EVENT_STATS_QUERY_FIELDS),
   ).toString();
+  return encoded ? `?${encoded}` : '';
+}
+
+function eventArchiveQueryString(query: EventArchiveQuery): string {
+  const params = new URLSearchParams();
+  if (query.site_id) params.set('site_id', query.site_id);
+  if (query.page !== undefined) params.set('page', String(query.page));
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  const encoded = params.toString();
   return encoded ? `?${encoded}` : '';
 }
 
@@ -171,6 +191,64 @@ export function createEventEndpoints(transport: Transport): EventEndpoints {
         { etag: optionalStrongETag(etag, '添加例外') },
       );
       return { ...body, etag: responseEtag };
+    },
+
+    async listEventArchives(query = {}) {
+      const { body } = await transport.request<EventArchivePage>(
+        `/events/archives${eventArchiveQueryString(query)}`,
+      );
+      return body;
+    },
+
+    async downloadEventArchive(siteId, filename) {
+      const response = await transport.sendRequest(
+        `/events/archives/${encodeURIComponent(siteId)}/${encodeURIComponent(filename)}`,
+        {},
+        { accept: 'application/zstd, application/octet-stream' },
+      );
+      let content: Blob;
+      try {
+        content = await response.blob();
+      } catch (error) {
+        throw new ApiError({
+          type: 'about:blank',
+          title: '读取归档文件失败',
+          status: 0,
+          detail: error instanceof Error ? error.message : '无法读取归档下载内容。',
+        });
+      }
+      return {
+        filename: parseContentDispositionFilename(
+          response.headers.get('content-disposition'),
+          `${siteId}-${filename}`,
+        ),
+        contentType: response.headers.get('content-type') || 'application/zstd',
+        content,
+      };
+    },
+
+    async getEventRetention() {
+      const { body } = await transport.request<EventRetentionResponse>(
+        '/events/retention',
+      );
+      return body;
+    },
+
+    async updateEventRetention(config) {
+      const { body } = await transport.jsonRequest<EventRetentionResponse>(
+        '/events/retention',
+        'PUT',
+        config,
+      );
+      return body;
+    },
+
+    async resetEventRetention() {
+      const { body } = await transport.request<EventRetentionResponse>(
+        '/events/retention',
+        { method: 'DELETE' },
+      );
+      return body;
     },
   };
 }

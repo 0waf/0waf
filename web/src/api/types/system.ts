@@ -1,3 +1,5 @@
+import type { SyslogStatus } from './syslog';
+
 export interface HealthResponse {
   status: string;
   service: string;
@@ -102,6 +104,7 @@ export interface SystemStatus {
   auth?: AuthStatus;
   audit?: AuditStatus;
   certificates: CertificateStatus;
+  syslog?: SyslogStatus;
 }
 
 /** `GET /api/v1/auth/session` and `POST /api/v1/auth/login` response. */

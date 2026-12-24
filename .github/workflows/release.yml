@@ -61,8 +61,16 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: 0waf/0waf:${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max,ignore-error=true
           build-args: |
             LIBWAF_IMAGE=${{ steps.lock.outputs.libwaf_image }}
             LIBWAF_TOOLS_IMAGE=${{ steps.lock.outputs.libwaf_tools_image }}
             WAF_RULE_FEED_DEFAULT_PUBLIC_KEY=${{ vars.WAF_RULE_FEED_DEFAULT_PUBLIC_KEY }}
             WAF_RULE_FEED_DEFAULT_KEY_ID=${{ vars.WAF_RULE_FEED_DEFAULT_KEY_ID || 'v1' }}
+
+      - name: Sync Docker Hub description and overview
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: python3 scripts/sync-dockerhub.py

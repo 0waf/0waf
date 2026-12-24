@@ -49,6 +49,12 @@ export function createSiteEndpoints(transport: Transport): SiteEndpoints {
           ...(input.upstream_host ? { upstream_host: input.upstream_host } : {}),
           ...(input.certificate_id ? { certificate_id: input.certificate_id } : {}),
           ...(input.custom_config ? { custom_config: input.custom_config } : {}),
+          ...(input.request_headers !== undefined
+            ? { request_headers: input.request_headers }
+            : {}),
+          ...(input.client_max_body_size !== undefined
+            ? { client_max_body_size: input.client_max_body_size }
+            : {}),
           ...(input.block_page ? { block_page: input.block_page } : {}),
           upstream: input.upstream,
           policy: policyForWrite(input.policy),
@@ -75,6 +81,12 @@ export function createSiteEndpoints(transport: Transport): SiteEndpoints {
           ...(input.upstream_host ? { upstream_host: input.upstream_host } : {}),
           ...(input.certificate_id ? { certificate_id: input.certificate_id } : {}),
           ...(input.custom_config ? { custom_config: input.custom_config } : {}),
+          ...(input.request_headers !== undefined
+            ? { request_headers: input.request_headers }
+            : {}),
+          ...(input.client_max_body_size !== undefined
+            ? { client_max_body_size: input.client_max_body_size }
+            : {}),
           ...(input.block_page ? { block_page: input.block_page } : {}),
           upstream: input.upstream,
           policy: policyForWrite(input.policy),

@@ -22,7 +22,8 @@ def _build_parser() -> argparse.ArgumentParser:
             "Launch the containerized appliance console and drive it with "
             "Python Playwright on the host: login, SPA routes, site creation, "
             "global and site block pages, ban list/config and event-detail "
-            "bans, events, audit, and system pages."
+            "bans, events, archive downloads, retention settings, audit, "
+            "syslog forwarding, and system pages."
         ),
         epilog=(
             "SKIP semantics: missing Docker or Playwright browser prerequisites "
@@ -373,6 +374,18 @@ def _seed_event(
         harness.wait_for(visible, timeout=15, message="seeded event visibility")
     except TimeoutError:
         reporter.fail("seeded logd event was not readable through /api/v1/events")
+    try:
+        harness.wait_for(
+            lambda: appliance.exec_shell(
+                "ls /var/log/waf/events/*/*.jsonl.zst >/dev/null 2>&1",
+                check=False,
+            ).returncode
+            == 0,
+            timeout=10,
+            message="seeded event archive file",
+        )
+    except TimeoutError:
+        reporter.fail("seeded logd event did not produce a JSONL.zst archive")
     reporter.pass_("seeded logd event persisted and is readable through /api/v1/events")
 
 
@@ -416,6 +429,24 @@ def _verify_persisted_state(
         "global block page default html",
     )
     site_detail = client.get(f"/api/v1/sites/{site['id']}").json()
+    reporter.require_eq(
+        site_detail.get("client_max_body_size"),
+        0,
+        "site client_max_body_size from Web UI",
+    )
+    reporter.require_eq(
+        site_detail.get("request_headers"),
+        [
+            {"name": "X-Real-IP", "value": "$remote_addr"},
+            {"name": "X-Forwarded-For", "value": "$remote_addr"},
+            {"name": "X-Forwarded-Proto", "value": "$scheme"},
+            {"name": "X-Custom", "value": "hello world"},
+        ],
+        "site request_headers from Web UI",
+    )
+    reporter.pass_(
+        "upstream request headers and client_max_body_size configured in Web UI persist through the API"
+    )
     site_block_page = site_detail.get("block_page") or {}
     reporter.require_eq(
         site_block_page.get("mode"),

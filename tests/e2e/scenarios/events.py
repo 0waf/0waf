@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import datetime
 import hashlib
 import json
 import os
@@ -25,7 +27,8 @@ def _build_parser() -> argparse.ArgumentParser:
         description=(
             "Run the events pipeline inside the appliance image: drop before "
             "logd, control before logd, lazy event DB open, schema/redaction "
-            "checks, exception/observe events, and drop after logd stops."
+            "checks, exception/observe events, archive listing/download, "
+            "retention updates and cleanup, and drop after logd stops."
         ),
     )
     parser.add_argument(
@@ -224,6 +227,7 @@ def _wafd_config(control_port: int, status_port: int) -> dict[str, Any]:
         },
         "logd": {
             "socket": "/data/events.sock",
+            "control_socket": "/data/control.sock",
             "event_database": "/data/events.db",
             "archive_dir": "/data/events-archive",
             "request_samples": True,
@@ -577,6 +581,15 @@ def _run_checks(
         "event API returned valid schema v1 block, exception, and observe evidence "
         "without leaking secrets"
     )
+    _assert_archives_e2e(reporter, client, logd_name)
+    logd_name = _assert_retention_e2e(
+        reporter,
+        client,
+        shared,
+        tracker=tracker,
+        image=image,
+        logd_name=logd_name,
+    )
 
     drop_before_stop = int(
         harness.http_get(f"http://127.0.0.1:{status_port}/__waf/status")
@@ -605,6 +618,344 @@ def _run_checks(
     tracker.stop(nginx_name)
     tracker.stop(control_name)
     reporter.pass_("stopped temporary nginx, logd, and control containers")
+
+
+def _container_exec(name: str, *args: str) -> Any:
+    return harness.run_command(["docker", "exec", name, *args], timeout=30)
+
+
+def _container_file_exists(name: str, path: str) -> bool:
+    return _container_exec(name, "test", "-f", path).returncode == 0
+
+
+def _container_read_bytes(name: str, path: str) -> bytes:
+    result = _container_exec(name, "base64", "-w0", path)
+    if result.returncode != 0:
+        return b""
+    return base64.b64decode(result.stdout.strip())
+
+
+def _assert_archives_e2e(
+    reporter: Reporter,
+    client: harness.ControlClient,
+    logd_name: str,
+) -> None:
+    harness.wait_for(
+        lambda: bool(
+            client.get("/api/v1/events/archives?limit=20").json().get("files")
+        ),
+        timeout=10,
+        message="logd archive files",
+    )
+    create_old = _container_exec(
+        logd_name,
+        "sh",
+        "-c",
+        "mkdir -p /data/events-archive/site_events && "
+        "printf 'old-archive-for-retention-e2e' > "
+        "/data/events-archive/site_events/20200101.jsonl.zst && "
+        "chown waf:waf /data/events-archive/site_events/20200101.jsonl.zst && "
+        "chmod 0640 /data/events-archive/site_events/20200101.jsonl.zst",
+    )
+    reporter.require(
+        create_old.returncode == 0,
+        f"could not create expired archive fixture: {create_old.stderr[-300:]}",
+    )
+
+    first_page = client.get("/api/v1/events/archives?limit=1").json()
+    first_files = first_page.get("files") or []
+    reporter.require_eq(first_page.get("page"), 1, "archive page")
+    reporter.require_eq(first_page.get("limit"), 1, "archive limit")
+    reporter.require(
+        int(first_page.get("total", 0)) >= 2,
+        f"archive total too small: {first_page}",
+    )
+    reporter.require(
+        first_page.get("has_more") is True and len(first_files) == 1,
+        f"archive first page shape: {first_page}",
+    )
+    reporter.require(
+        first_files[0].get("date") != "2020-01-01",
+        f"archive list is not newest-first: {first_files[0]}",
+    )
+
+    second_page = client.get("/api/v1/events/archives?page=2&limit=1").json()
+    reporter.require_eq(second_page.get("page"), 2, "archive page 2")
+    reporter.require(
+        len(second_page.get("files") or []) == 1,
+        f"archive page 2 files: {second_page}",
+    )
+
+    filtered = client.get(
+        "/api/v1/events/archives?site_id=site_observe&limit=20"
+    ).json()
+    filtered_files = filtered.get("files") or []
+    reporter.require(
+        bool(filtered_files)
+        and all(file.get("site_id") == "site_observe" for file in filtered_files),
+        f"archive site filter mismatch: {filtered}",
+    )
+    chosen = filtered_files[0]
+    site_id = str(chosen.get("site_id") or "")
+    filename = str(chosen.get("filename") or "")
+    expected = _container_read_bytes(
+        logd_name,
+        f"/data/events-archive/{site_id}/{filename}",
+    )
+    reporter.require(bool(expected), "archive fixture file is empty")
+
+    download = client.get(f"/api/v1/events/archives/{site_id}/{filename}")
+    reporter.require_eq(download.status, 200, "archive download status")
+    reporter.require_eq(
+        download.header("content-type"),
+        "application/zstd",
+        "archive download content-type",
+    )
+    disposition = download.header("content-disposition") or ""
+    reporter.require(
+        "attachment" in disposition and filename in disposition,
+        f"archive download content-disposition: {disposition!r}",
+    )
+    reporter.require_eq(download.body, expected, "archive download bytes")
+
+    client.request(
+        "GET",
+        "/api/v1/events/archives/site_events/20200101.jsonl.zst.partial",
+        expect=400,
+        csrf=False,
+    )
+    client.request(
+        "GET",
+        "/api/v1/events/archives/site_events/20990101.jsonl.zst",
+        expect=404,
+        csrf=False,
+    )
+    client.request(
+        "GET",
+        "/api/v1/events/archives?page=0",
+        expect=400,
+        csrf=False,
+    )
+    reporter.pass_(
+        "archive API lists paginated files, filters by site, streams exact "
+        "JSONL.zst bytes, and rejects invalid paths"
+    )
+
+
+def _event_ids(client: harness.ControlClient, event_id: str) -> list[str]:
+    page = client.get(f"/api/v1/events?event_id={event_id}&limit=10").json()
+    return [str(item.get("event_id") or "") for item in (page.get("events") or [])]
+
+
+def _retention_runtime(
+    client: harness.ControlClient,
+) -> dict[str, Any]:
+    response = client.get("/api/v1/events/retention").json()
+    runtime = response.get("runtime")
+    return runtime if isinstance(runtime, dict) else {}
+
+
+def _retention_matches(
+    client: harness.ControlClient,
+    retention_days: int,
+    archive_retention_days: int,
+) -> bool:
+    runtime = _retention_runtime(client)
+    return (
+        runtime.get("available") is True
+        and runtime.get("retention_days") == retention_days
+        and runtime.get("archive_retention_days") == archive_retention_days
+    )
+
+
+def _assert_retention_e2e(
+    reporter: Reporter,
+    client: harness.ControlClient,
+    shared: Path,
+    *,
+    tracker: _ContainerTracker,
+    image: str,
+    logd_name: str,
+) -> str:
+    baseline = {"retention_days": 30, "archive_retention_days": 180}
+    initial = client.get("/api/v1/events/retention").json()
+    reporter.require_eq(initial.get("source"), "config", "initial retention source")
+    reporter.require(
+        initial.get("has_override") is False,
+        f"initial retention override: {initial}",
+    )
+    reporter.require_eq(initial.get("config"), baseline, "initial retention config")
+    initial_runtime = initial.get("runtime") or {}
+    reporter.require(
+        initial_runtime.get("available") is True
+        and initial_runtime.get("retention_days") == 30
+        and initial_runtime.get("archive_retention_days") == 180,
+        f"initial retention runtime: {initial_runtime}",
+    )
+
+    old_time = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=40)
+    old_timestamp = (
+        old_time.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    )
+    old_event_id = "evt_e2e_retention_old"
+    old_archive_path = (
+        "/data/events-archive/site_events/"
+        f"{old_time.strftime('%Y%m%d')}.jsonl.zst"
+    )
+    chmod_socket = _container_exec(
+        logd_name,
+        "chmod",
+        "0666",
+        "/data/events.sock",
+    )
+    reporter.require(
+        chmod_socket.returncode == 0,
+        f"could not make test event socket writable: {chmod_socket.stderr[-300:]}",
+    )
+    fixtures.send_unix_datagram(
+        shared / "events.sock",
+        fixtures.seed_event_payload(
+            event_id=old_event_id,
+            rule_id="e2e.events.retention",
+            path="/old-retention",
+            matched_text="old retention",
+            request_id="req_e2e_retention_old",
+            site_id="site_events",
+            timestamp=old_timestamp,
+        ),
+    )
+    harness.wait_for(
+        lambda: _event_ids(client, old_event_id) == [old_event_id],
+        timeout=10,
+        message="old retention event persistence",
+    )
+    harness.wait_for(
+        lambda: _container_file_exists(logd_name, old_archive_path),
+        timeout=10,
+        message="old retention archive file",
+    )
+
+    updated = client.put(
+        "/api/v1/events/retention",
+        {"retention_days": 10, "archive_retention_days": 15},
+    ).json()
+    reporter.require_eq(updated.get("source"), "override", "updated retention source")
+    reporter.require(
+        updated.get("has_override") is True
+        and updated.get("config") == {
+            "retention_days": 10,
+            "archive_retention_days": 15,
+        },
+        f"updated retention response: {updated}",
+    )
+    runtime = updated.get("runtime") or {}
+    reporter.require(
+        runtime.get("available") is True
+        and runtime.get("retention_days") == 10
+        and runtime.get("archive_retention_days") == 15,
+        f"updated retention runtime: {runtime}",
+    )
+
+    harness.wait_for(
+        lambda: _event_ids(client, old_event_id) == [],
+        timeout=10,
+        message="expired event cleanup",
+    )
+    harness.wait_for(
+        lambda: not _container_file_exists(logd_name, old_archive_path)
+        and not _container_file_exists(
+            logd_name,
+            "/data/events-archive/site_events/20200101.jsonl.zst",
+        ),
+        timeout=10,
+        message="expired archive cleanup",
+    )
+    reporter.require(
+        bool(
+            client.get(
+                "/api/v1/events/archives?site_id=site_observe&limit=20"
+            ).json().get("files")
+        ),
+        "current archive was removed by retention cleanup",
+    )
+    reporter.pass_(
+        "retention PUT hot-applied to logd and pruned expired events and archives"
+    )
+
+    configured_audit = client.get(
+        "/api/v1/audit-logs?action=event_retention.configure"
+    ).json()
+    configured_logs = configured_audit.get("audit_logs") or []
+    reporter.require(
+        bool(configured_logs)
+        and configured_logs[0].get("result") == "success",
+        f"retention configure audit: {configured_audit}",
+    )
+
+    persisted = client.put(
+        "/api/v1/events/retention",
+        {"retention_days": 11, "archive_retention_days": 17},
+    ).json()
+    reporter.require_eq(
+        persisted.get("config"),
+        {"retention_days": 11, "archive_retention_days": 17},
+        "persisted retention config",
+    )
+
+    tracker.stop(logd_name)
+    restarted_name = tracker.start(
+        reporter,
+        image,
+        shared,
+        f"waf-events-logd-restart-{os.getpid()}",
+        "exec setpriv --reuid=waf --regid=waf-events --init-groups "
+        "/usr/local/bin/wafd logd --config /data/wafd.yaml",
+    )
+    try:
+        harness.wait_for(
+            lambda: _retention_matches(client, 11, 17),
+            timeout=20,
+            message="restarted logd applied persisted retention override",
+        )
+    except TimeoutError:
+        print(_container_logs(restarted_name), file=sys.stderr)
+        reporter.fail("restarted logd did not load persisted retention override")
+    reporter.pass_(
+        "logd restart loaded the persisted control.db retention override"
+    )
+
+    reset = client.request("DELETE", "/api/v1/events/retention", expect=200).json()
+    reporter.require_eq(reset.get("source"), "config", "reset retention source")
+    reporter.require(
+        reset.get("has_override") is False
+        and reset.get("config") == baseline,
+        f"reset retention response: {reset}",
+    )
+    reset_runtime = reset.get("runtime") or {}
+    reporter.require(
+        reset_runtime.get("available") is True
+        and reset_runtime.get("retention_days") == 30
+        and reset_runtime.get("archive_retention_days") == 180,
+        f"reset retention runtime: {reset_runtime}",
+    )
+    reset_audit = client.get(
+        "/api/v1/audit-logs?action=event_retention.reset"
+    ).json()
+    reporter.require(
+        bool(reset_audit.get("audit_logs")),
+        f"retention reset audit: {reset_audit}",
+    )
+    download_audit = client.get(
+        "/api/v1/audit-logs?action=event_archive.download"
+    ).json()
+    reporter.require(
+        bool(download_audit.get("audit_logs")),
+        f"archive download audit: {download_audit}",
+    )
+    reporter.pass_(
+        "retention DELETE restored baseline and retention/archive actions are audited"
+    )
+    return restarted_name
 
 
 def _status_matching(

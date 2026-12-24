@@ -36,7 +36,12 @@ const AUDIT_ACTION_DEFINITIONS = [
   ['certificate.master_key_rotate', '轮换证书主密钥'],
   ['certificate.delete', '删除证书'],
   ['event.export', '导出攻击事件'],
+  ['event_archive.download', '下载攻击日志归档'],
+  ['event_retention.configure', '配置攻击日志保留策略'],
+  ['event_retention.reset', '恢复攻击日志保留默认策略'],
   ['audit.export', '导出审计日志'],
+  ['syslog.configure', '配置日志外发'],
+  ['syslog.reset', '恢复日志外发默认配置'],
 ] as const;
 
 const AUDIT_ACTION_LABELS: Record<string, string> = Object.fromEntries(
@@ -59,7 +64,10 @@ const AUDIT_ACTION_RESOURCES: Record<string, string> = {
   certificate: '证书',
   auth: '管理员',
   event: '攻击事件',
+  event_archive: '攻击日志归档',
+  event_retention: '攻击日志保留策略',
   audit: '审计日志',
+  syslog: '日志外发',
   system: '系统',
   api: '管理操作',
 };
@@ -107,7 +115,10 @@ const AUDIT_RESOURCE_DEFINITIONS = [
   ['certificate', '证书'],
   ['session', '会话'],
   ['event', '攻击事件'],
+  ['event_archive', '攻击日志归档'],
+  ['event_retention', '攻击日志保留策略'],
   ['audit', '审计日志'],
+  ['syslog', '日志外发'],
   ['system', '系统'],
   ['api', '管理操作'],
 ] as const;
@@ -141,6 +152,9 @@ const AUDIT_ERROR_LABELS: Record<string, string> = {
   validation_failed: '内容校验未通过',
   unavailable: '服务不可用',
   locked_out: '尝试次数过多',
+  event_retention_unavailable: '攻击日志保留控制通道不可用',
+  event_retention_apply_failed: '应用攻击日志保留设置失败',
+  event_retention_persistence_failed: '保存攻击日志保留设置失败',
 };
 
 export function auditErrorLabel(code: string): string {
@@ -176,6 +190,19 @@ const AUDIT_DETAIL_LABELS: Record<string, string> = {
   window_seconds: '统计窗口（秒）',
   tiers_seconds: '分档时长',
   event_id: '事件 ID',
+  transport: '传输方式',
+  sources_events: 'WAF 安全事件来源',
+  sources_audit: '审计日志来源',
+  sources_ops: '运维日志来源',
+  ops_min_level: '运维日志最小级别',
+  tls_configured: '已配置 TLS',
+  tls_insecure_skip_verify: '跳过 TLS 校验',
+  retention_days: '事件库保留天数',
+  archive_retention_days: '归档保留天数',
+  date: 'UTC 日期',
+  filename: '文件名',
+  size_bytes: '文件大小（字节）',
+  unchanged: '证书内容未变化',
 };
 
 const AUDIT_DETAIL_TECHNICAL_KEYS = new Set([

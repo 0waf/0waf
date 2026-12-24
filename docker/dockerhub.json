@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "repositories": [
+    {
+      "repository": "0waf/0waf",
+      "description": "Single-node WAF appliance: NGINX + libwaf, control plane, web console, and signed rule feed.",
+      "overview_file": "DOCKERHUB.md"
+    }
+  ]
+}

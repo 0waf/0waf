@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -21,6 +22,8 @@ import (
 	"github.com/0waf/0waf/internal/nginxconf"
 	"github.com/0waf/0waf/internal/securityheaders"
 	"github.com/0waf/0waf/internal/store"
+	"github.com/0waf/0waf/internal/syslogfwd"
+	"github.com/0waf/0waf/internal/traffic"
 	"github.com/0waf/0waf/internal/trustproxy"
 	"github.com/0waf/0waf/internal/webui"
 	"github.com/0waf/0waf/pkg/banadmin"
@@ -132,7 +135,9 @@ func runControl(args []string, stderr io.Writer) error {
 
 	ctx, stop := commandContext()
 	defer stop()
-	logger := newLogger(stderr)
+	localLogs := syslogfwd.NewLocalClient(cfg.Logd.ForwardSocket)
+	defer localLogs.Close()
+	logger := newDaemonLogger(stderr, syslogfwd.SourceControl, localLogs)
 	if !cfg.Control.Auth.Enabled {
 		logger.Warn(
 			"control authentication is disabled; keep control.listen on loopback only",
@@ -142,6 +147,12 @@ func runControl(args []string, stderr io.Writer) error {
 	if !cfg.Control.Auth.CookieSecure {
 		logger.Warn(
 			"control session cookies are not marked Secure; use only for plain loopback HTTP testing",
+			"listen", cfg.Control.Listen,
+		)
+	}
+	if cfg.Control.AllowInsecure && !config.ControlListenIsLoopback(cfg.Control.Listen) {
+		logger.Warn(
+			"control.allow_insecure is enabled on a non-loopback listener: the control plane is served over plain HTTP; use only on a trusted network",
 			"listen", cfg.Control.Listen,
 		)
 	}
@@ -168,6 +179,32 @@ func runControl(args []string, stderr io.Writer) error {
 			logger.Error("close control database", "error", err)
 		}
 	}()
+	st.SetAuditSink(func(entry store.AuditEntry) {
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			return
+		}
+		ts, _ := time.Parse(time.RFC3339Nano, entry.TS)
+		localLogs.SendAudit(raw, ts)
+	})
+	syslogAdmin := syslogfwd.NewAdminClient(cfg.Logd.ControlSocket)
+	reconcileSyslogConfig(
+		ctx,
+		st,
+		cfg.Syslog,
+		cfg.Logd.ControlSocket,
+		syslogAdmin,
+		logger,
+	)
+	eventRetentionBaseline := baselineEventRetention(cfg)
+	reconcileEventRetentionConfig(
+		ctx,
+		st,
+		eventRetentionBaseline,
+		cfg.Logd.ControlSocket,
+		syslogAdmin,
+		logger,
+	)
 
 	deployerClientOptions := deployer.ClientOptions{
 		SocketPath:                 cfg.Deployer.Socket,
@@ -209,6 +246,20 @@ func runControl(args []string, stderr io.Writer) error {
 		return fmt.Errorf("control: configure ban sync: %w", err)
 	}
 
+	trafficSampler, trafficErr := traffic.NewSampler(traffic.SamplerOptions{
+		MetricsURL: buildTrafficMetricsURL(cfg),
+		Store:      st,
+		Interval:   traffic.DefaultSampleInterval,
+		Retention:  traffic.DefaultRetention,
+		Logger:     logger,
+	})
+	if trafficErr != nil {
+		logger.Warn(
+			"traffic metrics sampler is unavailable; request traffic charts will have no samples",
+			"error", trafficErr,
+		)
+	}
+
 	apiService := api.NewAPIWithOptions(st, logger, api.Options{
 		WAFEvalPath: cfg.Control.WAFEval,
 		Apply: api.ApplyOptions{
@@ -220,7 +271,8 @@ func runControl(args []string, stderr io.Writer) error {
 			Deployer:                deployerClient,
 		},
 		Events: api.EventQueryOptions{
-			Database: cfg.Logd.EventDatabase,
+			Database:   cfg.Logd.EventDatabase,
+			ArchiveDir: cfg.Logd.ArchiveDir,
 		},
 		DeployerStatus: api.DeployerStatusOptions{
 			URL:        cfg.Deployer.StatusURL,
@@ -231,11 +283,23 @@ func runControl(args []string, stderr io.Writer) error {
 			RetentionDays: cfg.Control.Audit.RetentionDays,
 			MaxRows:       cfg.Control.Audit.MaxRows,
 		},
-		Certificates:           certificateOptions,
-		Bans:                   banService,
-		RuleFeed:               ruleFeedOptions,
+		Certificates: certificateOptions,
+		Bans:         banService,
+		RuleFeed:     ruleFeedOptions,
+		Syslog: api.SyslogOptions{
+			Baseline: cfg.Syslog,
+			Admin:    syslogAdmin,
+		},
+		EventRetention: api.EventRetentionOptions{
+			Baseline: eventRetentionBaseline,
+			Admin:    syslogAdmin,
+		},
+		Traffic: api.TrafficOptions{
+			SampleInterval: traffic.DefaultSampleInterval,
+			Retention:      traffic.DefaultRetention,
+		},
 		TrustedProxies:         cfg.Control.TrustedProxies,
-		RequireSecureTransport: !config.ControlListenIsLoopback(cfg.Control.Listen),
+		RequireSecureTransport: cfg.Control.RequiresSecureTransport(),
 	})
 	if err := apiService.BootstrapRuleFeed(ctx); err != nil {
 		logger.Error(
@@ -247,7 +311,7 @@ func runControl(args []string, stderr io.Writer) error {
 	handler, err = wrapControlHandler(
 		handler,
 		cfg.Control.TrustedProxies,
-		!config.ControlListenIsLoopback(cfg.Control.Listen),
+		cfg.Control.RequiresSecureTransport(),
 	)
 	if err != nil {
 		return fmt.Errorf("control: %w", err)
@@ -294,6 +358,8 @@ func runControl(args []string, stderr io.Writer) error {
 		"rule_feed_allow_insecure", ruleFeedOptions.AllowInsecure,
 		"waf_eval", cfg.Control.WAFEval,
 		"waf_eval_ready", wafEvalErr == nil,
+		"traffic_sampler_configured", trafficSampler != nil,
+		"traffic_sampler_interval", traffic.DefaultSampleInterval.String(),
 		"ui_dir", opts.uiDir,
 		"ui_available", uiAvailable,
 	)
@@ -301,6 +367,7 @@ func runControl(args []string, stderr io.Writer) error {
 	errCh := make(chan error, 1)
 	feedDone := make(chan struct{})
 	auditDone := make(chan struct{})
+	trafficDone := make(chan struct{})
 	go banService.Run(ctx)
 	go func() {
 		apiService.RunAuditMaintenance(ctx)
@@ -310,6 +377,14 @@ func runControl(args []string, stderr io.Writer) error {
 		apiService.RunRuleFeed(ctx)
 		close(feedDone)
 	}()
+	if trafficSampler != nil {
+		go func() {
+			trafficSampler.Run(ctx)
+			close(trafficDone)
+		}()
+	} else {
+		close(trafficDone)
+	}
 	go func() {
 		errCh <- server.ListenAndServe()
 	}()
@@ -321,6 +396,11 @@ func runControl(args []string, stderr io.Writer) error {
 		case <-auditDone:
 		case <-time.After(2 * time.Second):
 			logger.Warn("audit maintenance did not stop before shutdown timeout")
+		}
+		select {
+		case <-trafficDone:
+		case <-time.After(2 * time.Second):
+			logger.Warn("traffic sampler did not stop before shutdown timeout")
 		}
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
@@ -353,6 +433,11 @@ func runControl(args []string, stderr io.Writer) error {
 		case <-shutdownCtx.Done():
 			logger.Warn("audit maintenance did not stop before shutdown timeout")
 		}
+		select {
+		case <-trafficDone:
+		case <-shutdownCtx.Done():
+			logger.Warn("traffic sampler did not stop before shutdown timeout")
+		}
 		err := <-errCh
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("control: serve: %w", err)
@@ -360,6 +445,18 @@ func runControl(args []string, stderr io.Writer) error {
 		logger.Info("control stopped")
 		return nil
 	}
+}
+
+func buildTrafficMetricsURL(cfg config.Config) string {
+	listen := cfg.Nginx.StatusListen
+	if listen == "" {
+		listen = nginxconf.DefaultStatusListen
+	}
+	return (&url.URL{
+		Scheme: "http",
+		Host:   listen,
+		Path:   nginxconf.DefaultMetricsPath,
+	}).String()
 }
 
 // buildCertificateOptions loads the optional certificate master key. An

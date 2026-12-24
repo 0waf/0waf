@@ -26,6 +26,9 @@ function revisionSummary(detail: SiteRevisionDetail) {
     host: detail.host,
     upstreamHost: detail.upstream_host ?? '',
     upstreamProtocol: detail.upstream?.protocol === 'https' ? 'HTTPS' : 'HTTP',
+    requestHeaders: detail.request_headers?.length ?? 0,
+    clientMaxBodySize: detail.client_max_body_size
+      ?? detail.policy.waf.body.stream_limit,
     certificate: detail.certificate_id ? '已配置' : '未配置',
     servers,
     allowlist: policy.allowlist.rules.length,
@@ -67,6 +70,12 @@ export function RevisionSummary({ detail }: { detail: SiteRevisionDetail }) {
       </KvRow>
       <KvRow label="上游服务器">
         <span>{summary.servers} 台</span>
+      </KvRow>
+      <KvRow label="上游请求头">
+        <span>{summary.requestHeaders} 个</span>
+      </KvRow>
+      <KvRow label="客户端请求体上限">
+        <span>{summary.clientMaxBodySize === 0 ? '不限制' : `${summary.clientMaxBodySize} 字节`}</span>
       </KvRow>
       <KvRow label="TLS 证书">
         <span>{summary.certificate}</span>

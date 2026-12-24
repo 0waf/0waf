@@ -193,6 +193,20 @@ func TestTransportRequiresHTTPSForExternallyExposedControl(t *testing.T) {
 			}
 		})
 	}
+
+	// The allow-insecure escape hatch disables the runtime requirement: with
+	// RequireSecureTransport=false a remote plaintext request is accepted.
+	insecureAPI := hardeningAPI(t, st, Options{
+		RequireSecureTransport: false,
+		TrustedProxies:         []string{"10.0.0.0/8"},
+	}, logs)
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req.RemoteAddr = "203.0.113.10:4321"
+	rec := httptest.NewRecorder()
+	insecureAPI.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("allow-insecure plaintext remote status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
 }
 
 func performLoginRequest(

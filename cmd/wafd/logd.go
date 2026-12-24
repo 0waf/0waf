@@ -1,13 +1,22 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
+	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/0waf/0waf/internal/config"
 	"github.com/0waf/0waf/internal/logd"
+	"github.com/0waf/0waf/internal/store"
+	"github.com/0waf/0waf/internal/syslogfwd"
 )
 
 func runLogd(args []string, stderr io.Writer) error {
@@ -44,17 +53,40 @@ Flags:
 		return fmt.Errorf("logd: %w", err)
 	}
 
-	logger := newLogger(stderr)
+	effectiveSyslog, syslogInitErr := loadInitialSyslogConfig(cfg)
+	baseLogger := newLogger(stderr)
+	var serverRef atomic.Pointer[logd.Server]
+	logger := slog.New(syslogfwd.NewTeeHandler(
+		baseLogger.Handler(),
+		syslogfwd.SourceLogd,
+		func(rec syslogfwd.OpsRecord) {
+			if srv := serverRef.Load(); srv != nil {
+				srv.EnqueueLocalLog(rec)
+			}
+		},
+	))
+	initialRetention, retentionErr := loadInitialEventRetentionConfig(cfg)
+	if retentionErr != "" {
+		logger.Warn(
+			"persisted event retention override ignored",
+			"error", retentionErr,
+		)
+	}
 	srv, err := logd.Listen(logd.Options{
 		SocketPath:            cfg.Logd.Socket,
+		ForwardSocket:         cfg.Logd.ForwardSocket,
+		ControlSocket:         cfg.Logd.ControlSocket,
 		Logger:                logger,
+		ForwardLogger:         baseLogger,
+		Syslog:                effectiveSyslog,
+		SyslogInitError:       syslogInitErr,
 		EventDBPath:           cfg.Logd.EventDatabase,
 		ArchiveDir:            cfg.Logd.ArchiveDir,
 		QueueCapacity:         cfg.Logd.QueueCapacity,
 		RequestSamples:        cfg.Logd.RequestSamples,
 		MaxRequestSampleBytes: cfg.Logd.MaxRequestSampleBytes,
-		RetentionDays:         cfg.Logd.RetentionDays,
-		ArchiveRetentionDays:  cfg.Logd.ArchiveRetentionDays,
+		RetentionDays:         initialRetention.RetentionDays,
+		ArchiveRetentionDays:  initialRetention.ArchiveRetentionDays,
 		DiskWatermarkPercent:  cfg.Logd.DiskWatermarkPercent,
 		MaxDatabaseBytes:      cfg.Logd.MaxDatabaseBytes,
 		MaxEventRows:          cfg.Logd.MaxEventRows,
@@ -62,6 +94,7 @@ Flags:
 	if err != nil {
 		return fmt.Errorf("logd: %w", err)
 	}
+	serverRef.Store(srv)
 	defer func() {
 		if err := srv.Close(); err != nil {
 			logger.Error("close logd event sink", "error", err)
@@ -77,8 +110,8 @@ Flags:
 		"queue_capacity", cfg.Logd.QueueCapacity,
 		"request_samples", cfg.Logd.RequestSamples,
 		"max_request_sample_bytes", cfg.Logd.MaxRequestSampleBytes,
-		"retention_days", cfg.Logd.RetentionDays,
-		"archive_retention_days", cfg.Logd.ArchiveRetentionDays,
+		"retention_days", initialRetention.RetentionDays,
+		"archive_retention_days", initialRetention.ArchiveRetentionDays,
 		"disk_watermark_percent", cfg.Logd.DiskWatermarkPercent,
 		"max_database_bytes", cfg.Logd.MaxDatabaseBytes,
 		"max_event_rows", cfg.Logd.MaxEventRows,
@@ -89,4 +122,33 @@ Flags:
 	}
 	logger.Info("logd event sink stopped", "stats", srv.Stats())
 	return nil
+}
+
+func loadInitialSyslogConfig(cfg config.Config) (config.SyslogConfig, string) {
+	baseline := cfg.Syslog
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	snapshot, found, err := store.ReadSyslogConfigSnapshot(
+		ctx,
+		cfg.Control.Database,
+	)
+	if err != nil {
+		return baseline, "read persisted syslog override: " + err.Error()
+	}
+	if !found {
+		return baseline, ""
+	}
+	sum := sha256.Sum256([]byte(snapshot.ConfigJSON))
+	actual := hex.EncodeToString(sum[:])
+	if !strings.EqualFold(actual, snapshot.SHA256) {
+		return baseline, "persisted syslog override checksum mismatch"
+	}
+	decoded, err := syslogfwd.DecodeConfig([]byte(snapshot.ConfigJSON))
+	if err != nil {
+		return baseline, "persisted syslog override is invalid: " + err.Error()
+	}
+	if err := syslogfwd.ValidateRuntimeConfig(decoded); err != nil {
+		return baseline, "persisted syslog override is invalid: " + err.Error()
+	}
+	return decoded, ""
 }

@@ -13,7 +13,7 @@ from .. import fixtures, harness
 from ..cli import run_cli
 from ..reporting import Reporter, ScenarioFailure, ScenarioSkip
 
-DEFAULT_TOOLS_IMAGE = "0waf/libwaf-tools:v0.1.1"
+DEFAULT_TOOLS_IMAGE = "0waf/libwaf-tools:v0.1.3"
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -27,7 +27,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Tool lookup: LIBWAF_TOOLS_DIR (must contain executable waf-eval "
-            "and waf-pack-check) or a local 0waf/libwaf-tools:v0.1.1 image "
+            "and waf-pack-check) or a local 0waf/libwaf-tools:v0.1.3 image "
             "(override with LIBWAF_TOOLS_IMAGE). Missing tools report an "
             "explicit local SKIP and fail when CI is set; explicitly configured "
             "but invalid tool paths fail. Missing Docker reports a SKIP and "
