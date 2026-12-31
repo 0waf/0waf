@@ -15,8 +15,8 @@
 
 发布契约通过 `libwaf.lock.json` 固定 `0waf/libwaf` 与 `0waf/libwaf-tools` 的版本、digest 与 `contract.json` 哈希：
 
-- `0waf/libwaf@sha256:df61bcebf722a2af273ebfdb0676e2ddd57d2286b493001db9b9071b1bf383ed`
-- `0waf/libwaf-tools@sha256:7abeb8a250169177c748c9ce0d5217ac1a6317d1d242b2aaedb535779334a9a4`
+- `0waf/libwaf@sha256:b218e8f0f881da020a1e89cea44c6d22adfec92f8478dd415fb0010eac015111`
+- `0waf/libwaf-tools@sha256:1354caeafce41535a64e1ba0703e4075f02395cebb4dc0d9937ac0e68d672afb`
 
 `docker/Dockerfile` 默认使用上述 digest，可在本地通过 `--build-arg` 覆盖；`python3 scripts/check-libwaf-lock.py` 在 CI 中校验锁文件与 Dockerfile 默认值一致。
 
@@ -699,7 +699,7 @@ python3 scripts/e2e-syslog.py --require
 说明：
 
 - 容器 E2E 需要 Docker/Compose 与固定版本基础镜像；未设置 `WAF_E2E_IMAGE` 时会构建镜像；
-- Phase 0 的真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.4` 镜像提供；本地未配置工具时显式 `SKIP`，要求真实工具的发布/验收环境缺失即失败；公开仓库基础 CI 不依赖该镜像；
+- Phase 0 的真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.5` 镜像提供；本地未配置工具时显式 `SKIP`，要求真实工具的发布/验收环境缺失即失败；公开仓库基础 CI 不依赖该镜像；
 - 缺少条件时脚本输出显式 `SKIP` 并以 0 退出；带 `--require` 时失败；
 - `scripts/check-dependencies.sh` 现在默认要求 `govulncheck` 可执行，缺失即失败并返回非零；CI/发布任务安装固定版本 `golang.org/x/vuln/cmd/govulncheck@v1.11.0` 并执行 `--require-govulncheck`。仅本地无工具时可显式加 `--allow-missing-govulncheck`；
 - `SKIP` 不计为通过；不要将未运行的检查写成已通过；
