@@ -527,7 +527,7 @@ class _WebUIFlow:
         )
 
     def _create_site(self) -> None:
-        self._click('.page-head .actions a[href="/sites/new"]')
+        self._click('.page-toolbar-actions a[href="/sites/new"]')
         self._wait_for(
             """() => document.querySelector('h1')?.textContent.trim() === '新建防护站点'
                 && !!document.querySelector('#site-name')""",
@@ -926,10 +926,10 @@ class _WebUIFlow:
         )
 
     def _save_global_block_page(self) -> None:
-        self._click(".page-head .actions button.primary")
+        self._click(".page-toolbar-actions button.primary")
         self._wait_for(
             """() => {
-                const button = document.querySelector('.page-head .actions button.primary');
+                const button = document.querySelector('.page-toolbar-actions button.primary');
                 return !!button
                     && !button.textContent.includes('保存中')
                     && document.body.innerText.includes('当前页面配置与已保存版本一致');
@@ -1190,7 +1190,7 @@ class _WebUIFlow:
     def _verify_ban_page(self) -> None:
         self._click('nav[aria-label="主导航"] a[href="/bans"]')
         self._wait_for_heading_and_text(
-            "封禁",
+            "封禁管理",
             ["封禁列表", "封禁配置", "手动封禁", "自动封禁", "添加封禁 IP"],
             "bans page from top-level navigation",
         )
@@ -1470,7 +1470,7 @@ class _WebUIFlow:
         )
         self._click('a[href="/bans"]:has-text("查看封禁列表")')
         self._wait_for_heading_and_text(
-            "封禁",
+            "封禁管理",
             ["127.0.0.1", "e2e event ban", "生效中"],
             "ban list after event-detail ban",
         )
@@ -2154,32 +2154,17 @@ def run_overview_flow(
             str(state),
         )
 
-        page.evaluate(
-            """() => {
-                const detail = document.querySelector('.overview-technical details');
-                if (!detail) throw new Error('technical details missing');
-                detail.querySelector('summary').click();
-            }"""
-        )
-        wait_for(
-            """() => document.querySelector('.overview-technical details')?.open === true""",
-            "technical details expansion",
-        )
-        technical_text = page.evaluate(
-            """() => document.querySelector('.overview-technical details')?.innerText || ''"""
+        technical_details = page.evaluate(
+            """() => ({
+                section: !!document.querySelector('.overview-technical'),
+                label: (document.body.innerText || '').includes('技术详情'),
+            })"""
         )
         check(
-            "nginx_waf_requests_total" in technical_text
-            and "stored_waf_events" in technical_text
-            and "/__waf/metrics" in technical_text,
-            "overview technical details expose sampling and event sources",
-            str(technical_text)[:200],
-        )
-        page.evaluate(
-            """() => {
-                const detail = document.querySelector('.overview-technical details');
-                if (detail) detail.querySelector('summary').click();
-            }"""
+            not technical_details.get("section")
+            and not technical_details.get("label"),
+            "overview omits internal technical details",
+            str(technical_details),
         )
 
         page.evaluate(
