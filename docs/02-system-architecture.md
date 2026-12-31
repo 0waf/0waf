@@ -143,7 +143,7 @@ flowchart TB
 | `waf-bench` 仓库 | 公开，Apache-2.0 | 四目标对比基准、报告与数据校验 |
 | `0waf/libwaf` 镜像 | 公开镜像 | 固定版本 NGINX + `ngx_http_waf_module.so` 基础镜像 |
 | `0waf/libwaf-tools` 镜像 | 公开镜像 | 固定版本 `waf-eval`、`waf-pack-check` 工具 |
-| `0waf/0waf` 镜像 | 公开镜像 | 0waf appliance 发布镜像，初始仅 `linux/amd64` |
+| `0waf/0waf` 镜像 | 公开镜像 | 0waf appliance 发布镜像，支持 `linux/amd64` 与 `linux/arm64` |
 | `libwaf` / `waf-rule-manager` | 闭源 | 检测核心/模块/工具与官方托管规则服务；不发布源码或自托管镜像 |
 
 ### 3.2 发布镜像构建
@@ -333,7 +333,7 @@ sequenceDiagram
 | 事件存储 | SQLite WAL + JSONL.zstd | 摘要列 + `payload_json`，本地归档 |
 | 前端 | React 19 + Vite + TypeScript | 构建产物由 `wafd control --ui-dir` 托管 |
 | GeoIP | DB-IP Lite（ip-location-db） | CC BY 4.0；镜像内嵌、可覆盖/关闭 |
-| 部署 | Docker Compose host 网络单容器 | 初始平台 `linux/amd64`；不使用 Docker Official Images |
+| 部署 | Docker Compose host 网络单容器 | 支持 `linux/amd64` 与 `linux/arm64`；不使用 Docker Official Images |
 | 发布 | `0waf/libwaf`、`0waf/libwaf-tools`、`0waf/0waf` | 固定版本与 digest 锁定；闭源组件不随源码公开 |
 
 ## 10. 非功能设计

@@ -76,3 +76,37 @@ jobs:
           pnpm test
           pnpm typecheck
           pnpm build
+
+  build-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build and smoke-test linux/arm64 image
+        run: |
+          set -eu
+          docker buildx build --platform linux/arm64 --load \
+            -f docker/Dockerfile -t 0waf/0waf:ci-arm64 .
+          test "$(docker image inspect 0waf/0waf:ci-arm64 --format '{{.Architecture}}')" = "arm64"
+          docker run --rm --platform linux/arm64 --entrypoint sh 0waf/0waf:ci-arm64 -c '
+            set -eu
+            wafd help >/dev/null
+            test -x /usr/local/bin/waf-eval
+            waf-eval --version
+            /usr/local/sbin/nginx -V >/dev/null
+            test -s /usr/share/libwaf/contract.json
+            test -s /etc/waf/geoip/ip-country.mmdb
+            test ! -e /src
+            test ! -e /usr/include/waf.h
+            ! find / -xdev \( -name "libwaf.so*" -o -name "libwaf.a" -o -name "waf-eval.c" -o -name "waf.h" \) -print -quit 2>/dev/null | grep -q .
+          '

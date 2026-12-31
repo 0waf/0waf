@@ -38,6 +38,24 @@
       "description": "检测访问 information_schema、系统变量等数据库元数据的探测行为。"
     },
     {
+      "id": "sqli.nosql-method",
+      "family": "sqli",
+      "name": "NoSQL 注入（数据库方法调用）",
+      "description": "检测在请求中直接调用数据库集合查询方法的 NoSQL 注入特征。"
+    },
+    {
+      "id": "sqli.nosql-operator",
+      "family": "sqli",
+      "name": "NoSQL 注入（查询操作符）",
+      "description": "检测使用 $ne、$gt 等 NoSQL 查询操作符绕过条件或探测数据的注入载荷。"
+    },
+    {
+      "id": "sqli.nosql-timing",
+      "family": "sqli",
+      "name": "NoSQL 注入（时间盲注）",
+      "description": "检测结合循环与时间条件构造的 NoSQL 时间盲注探测载荷。"
+    },
+    {
       "id": "sqli.obfusc",
       "family": "sqli",
       "name": "SQL 注入（混淆编码）",
@@ -122,6 +140,12 @@
       "description": "检测通过 DOM 接收器与属性链操作注入脚本的特征。"
     },
     {
+      "id": "xss.dom-property",
+      "family": "xss",
+      "name": "跨站脚本（DOM 属性访问）",
+      "description": "检测对 document.cookie、document.domain 等 DOM 属性的可疑访问特征。"
+    },
+    {
       "id": "xss.dom-write",
       "family": "xss",
       "name": "跨站脚本（DOM 写入）",
@@ -170,6 +194,12 @@
       "description": "检测通过 window['alert'] 等方括号属性访问调用危险函数的载荷。"
     },
     {
+      "id": "xss.js-breakout",
+      "family": "xss",
+      "name": "跨站脚本（JavaScript 上下文逃逸）",
+      "description": "检测从字符串或脚本上下文中跳出并执行危险脚本的特征。"
+    },
+    {
       "id": "xss.js.jsfuck",
       "family": "xss",
       "name": "跨站脚本（JSFuck 混淆）",
@@ -188,10 +218,28 @@
       "description": "检测通过 meta refresh 跳转到危险脚本协议的 XSS 载荷。"
     },
     {
+      "id": "xss.method-sink",
+      "family": "xss",
+      "name": "跨站脚本（方法调用危险函数）",
+      "description": "检测通过 call/apply 方法调用 alert、eval 等危险函数的载荷。"
+    },
+    {
       "id": "xss.obfuscated-script",
       "family": "xss",
       "name": "跨站脚本（混淆脚本）",
       "description": "检测大小写、空白或字符编码混淆的脚本标签与载荷。"
+    },
+    {
+      "id": "xss.optional-sink",
+      "family": "xss",
+      "name": "跨站脚本（可选链危险函数）",
+      "description": "检测通过可选链调用 alert、eval 等危险函数的载荷。"
+    },
+    {
+      "id": "xss.parenthesized-sink",
+      "family": "xss",
+      "name": "跨站脚本（括号包裹危险函数）",
+      "description": "检测通过额外括号包裹模式调用 alert、eval 等危险函数的载荷。"
     },
     {
       "id": "xss.php-code-sink",
@@ -404,6 +452,12 @@
       "description": "检测 assert 执行用户输入或解码数据的代码注入。"
     },
     {
+      "id": "ci.php-callable",
+      "family": "code_injection",
+      "name": "代码注入（PHP 动态回调）",
+      "description": "检测通过变量函数或 callable 参数动态调用 PHP 函数的代码注入特征。"
+    },
+    {
       "id": "ci.php-command-sink",
       "family": "code_injection",
       "name": "代码注入（PHP 命令函数）",
@@ -458,10 +512,22 @@
       "description": "检测通过变量函数动态调用 PHP 函数的代码特征。"
     },
     {
+      "id": "ci.php-webshell",
+      "family": "code_injection",
+      "name": "代码注入（PHP 后门特征）",
+      "description": "检测常见 PHP 后门、动态执行与隐蔽请求参数的组合特征。"
+    },
+    {
       "id": "ci.ssi-echo",
       "family": "code_injection",
       "name": "代码注入（SSI 指令）",
       "description": "检测 SSI echo 或 exec 指令注入的代码执行特征。"
+    },
+    {
+      "id": "rce.cmd.base64",
+      "family": "cmd_injection",
+      "name": "命令注入（base64 解码）",
+      "description": "检测利用 base64 命令解码并执行隐藏载荷的特征。"
     },
     {
       "id": "rce.cmd.bash",
@@ -530,6 +596,12 @@
       "description": "检测利用 find 命令搜索或执行文件的命令注入。"
     },
     {
+      "id": "rce.cmd.getent",
+      "family": "cmd_injection",
+      "name": "命令注入（getent 信息枚举）",
+      "description": "检测利用 getent 查询主机、账户或服务信息的命令执行特征。"
+    },
+    {
       "id": "rce.cmd.id",
       "family": "cmd_injection",
       "name": "命令注入（id 查询）",
@@ -588,6 +660,12 @@
       "family": "cmd_injection",
       "name": "命令注入（nslookup 解析）",
       "description": "检测利用 nslookup 命令进行域名解析探测的命令注入。"
+    },
+    {
+      "id": "rce.cmd.option-exec",
+      "family": "cmd_injection",
+      "name": "命令注入（执行类选项）",
+      "description": "检测命令行中通过执行类选项传入命令或脚本的特征。"
     },
     {
       "id": "rce.cmd.option-value",
@@ -656,6 +734,12 @@
       "description": "检测利用 sed 命令编辑文件或执行表达式的命令注入。"
     },
     {
+      "id": "rce.cmd.set-a",
+      "family": "cmd_injection",
+      "name": "命令注入（Windows set /a）",
+      "description": "检测 Windows 命令上下文中使用 set /a 算术执行的特征。"
+    },
+    {
       "id": "rce.cmd.sh",
       "family": "cmd_injection",
       "name": "命令注入（sh Shell）",
@@ -722,6 +806,12 @@
       "description": "检测 SSI exec 指令执行系统命令的特征。"
     },
     {
+      "id": "rce.code-comment-call",
+      "family": "code_injection",
+      "name": "远程代码执行（注释后动态调用）",
+      "description": "检测在注释或空白后立即调用动态代码的 PHP 执行特征。"
+    },
+    {
       "id": "rce.deser-magic",
       "family": "code_injection",
       "name": "远程代码执行（反序列化利用链）",
@@ -770,6 +860,12 @@
       "description": "检测 eval 执行 Base64、atob 等解码结果的混淆脚本。"
     },
     {
+      "id": "rce.jsp-expression",
+      "family": "code_injection",
+      "name": "远程代码执行（JSP 表达式）",
+      "description": "检测 JSP 脚本片段中输出表达式触发代码执行的载荷。"
+    },
+    {
       "id": "rce.ldap-url",
       "family": "code_injection",
       "name": "远程代码执行（LDAP 回调）",
@@ -806,6 +902,18 @@
       "description": "检测 PHP create_function 创建并执行匿名函数代码。"
     },
     {
+      "id": "rce.php-decompress",
+      "family": "code_injection",
+      "name": "远程代码执行（PHP 解压函数）",
+      "description": "检测调用 gzinflate、gzuncompress 或 bzdecompress 解压载荷的 PHP 代码特征。"
+    },
+    {
+      "id": "rce.php-echo-md5",
+      "family": "code_injection",
+      "name": "远程代码执行（PHP MD5 输出）",
+      "description": "检测 PHP 中通过 echo md5() 等调用输出计算结果的表达式特征。"
+    },
+    {
       "id": "rce.php-file-put",
       "family": "code_injection",
       "name": "远程代码执行（PHP 写入文件）",
@@ -824,10 +932,28 @@
       "description": "检测 PHP passthru 执行系统命令的特征。"
     },
     {
+      "id": "rce.php-posix",
+      "family": "code_injection",
+      "name": "远程代码执行（PHP 账户枚举）",
+      "description": "检测调用 posix_getpwuid 查询系统账户信息的 PHP 代码特征。"
+    },
+    {
+      "id": "rce.php-print",
+      "family": "code_injection",
+      "name": "远程代码执行（PHP print 表达式）",
+      "description": "检测 PHP 内联表达式中通过 print 输出动态内容的执行特征。"
+    },
+    {
       "id": "rce.php-shell-exec",
       "family": "code_injection",
       "name": "远程代码执行（PHP shell_exec）",
       "description": "检测 PHP shell_exec 执行系统命令的特征。"
+    },
+    {
+      "id": "rce.php-version",
+      "family": "code_injection",
+      "name": "远程代码执行（PHP 版本探测）",
+      "description": "检测通过 phpversion() 表达式探测并输出 PHP 版本的特征。"
     },
     {
       "id": "rce.popen",
@@ -870,6 +996,12 @@
       "family": "code_injection",
       "name": "远程代码执行（Drupal 模板）",
       "description": "检测 Drupal 模板渲染钩子注入执行代码的特征。"
+    },
+    {
+      "id": "rce.vbscript-exec",
+      "family": "code_injection",
+      "name": "远程代码执行（VBScript 动态执行）",
+      "description": "检测通过拼接构造 VBScript 动态执行语句的特征。"
     },
     {
       "id": "phase3.ser.dotnet",
@@ -926,6 +1058,12 @@
       "description": "检测 JDBC 连接串中触发反序列化或本地文件读取的参数。"
     },
     {
+      "id": "ser.pyyaml-object",
+      "family": "serialization",
+      "name": "反序列化（Python YAML 对象标签）",
+      "description": "检测使用 !!python/object 等危险标签触发 Python 反序列化执行的载荷。"
+    },
+    {
       "id": "ser.yonyou",
       "family": "serialization",
       "name": "反序列化（用友漏洞）",
@@ -980,6 +1118,12 @@
       "description": "检测 Jinja2 模板滥用过滤器访问危险对象或函数。"
     },
     {
+      "id": "ssti.jinja2.function",
+      "family": "ssti",
+      "name": "服务端模板注入（Jinja2 函数调用）",
+      "description": "检测 Jinja2 模板表达式中调用函数触发代码执行的载荷。"
+    },
+    {
       "id": "ssti.jinja2.numeric-arithmetic",
       "family": "ssti",
       "name": "服务端模板注入（Jinja2 算术探测）",
@@ -996,6 +1140,18 @@
       "family": "ssti",
       "name": "服务端模板注入（Jinja2 表达式）",
       "description": "检测 Jinja2 模板表达式与变量调用等注入特征。"
+    },
+    {
+      "id": "ssti.jsp-arithmetic",
+      "family": "ssti",
+      "name": "服务端模板注入（JSP 算术探测）",
+      "description": "检测 JSP 模板表达式中通过算术表达式探测执行的特征。"
+    },
+    {
+      "id": "ssti.large-arithmetic",
+      "family": "ssti",
+      "name": "服务端模板注入（大整数算术探测）",
+      "description": "检测模板表达式中使用大整数算术计算探测执行的特征。"
     },
     {
       "id": "ssti.mixed-parameter",
@@ -1026,6 +1182,18 @@
       "family": "ssti",
       "name": "服务端模板注入（OGNL 实例化）",
       "description": "检测 OGNL 表达式通过 new 创建任意类实例。"
+    },
+    {
+      "id": "ssti.razor-arithmetic",
+      "family": "ssti",
+      "name": "服务端模板注入（Razor 算术探测）",
+      "description": "检测 Razor 模板中通过算术表达式探测代码执行的特征。"
+    },
+    {
+      "id": "ssti.ruby-arithmetic",
+      "family": "ssti",
+      "name": "服务端模板注入（Ruby 算术探测）",
+      "description": "检测 Ruby 模板表达式中通过算术计算探测执行的特征。"
     },
     {
       "id": "ssti.smarty.call",
@@ -1118,10 +1286,22 @@
       "description": "检测针对 Coremail 配置泄露路径的扫描请求。"
     },
     {
+      "id": "scanner.graphql-introspection",
+      "family": "scanner",
+      "name": "扫描器（GraphQL 自省探测）",
+      "description": "检测尝试获取 GraphQL Schema 自省信息的查询请求。"
+    },
+    {
       "id": "scanner.joomla-config-disclosure",
       "family": "scanner",
       "name": "扫描器（Joomla 配置泄露探测）",
       "description": "检测针对 Joomla 配置泄露路径的扫描请求。"
+    },
+    {
+      "id": "scanner.known-user-agent",
+      "family": "scanner",
+      "name": "扫描器（已知扫描器 User-Agent）",
+      "description": "检测来自常见自动化安全扫描器或漏洞探测工具的 User-Agent。"
     },
     {
       "id": "scanner.nessus-probe",
@@ -1148,6 +1328,18 @@
       "description": "检测 URL 解码后暴露 CR/LF 等控制字符的请求路径。"
     },
     {
+      "id": "protocol.header-injection",
+      "family": "protocol",
+      "name": "协议异常（HTTP 头注入）",
+      "description": "检测请求头字段中夹带 CR/LF 或其他控制字符的头注入特征。"
+    },
+    {
+      "id": "protocol.smtp-injection",
+      "family": "protocol",
+      "name": "协议异常（SMTP 注入）",
+      "description": "检测请求字段中夹带 SMTP 命令或邮件头分隔符的协议注入特征。"
+    },
+    {
       "id": "protocol.target-parser-ambiguity",
       "family": "protocol",
       "name": "协议异常（解析歧义）",
@@ -1160,10 +1352,22 @@
       "description": "检测使用非标准 TRACK 方法的请求。"
     },
     {
+      "id": "protocol.xxe-schema",
+      "family": "protocol",
+      "name": "协议异常（外部 Schema 引用）",
+      "description": "检测 XML 请求中引用外部 Schema 或实体的 XXE 特征。"
+    },
+    {
       "id": "ldap.filter-breakout",
       "family": "ldap_injection",
       "name": "LDAP 注入（过滤器逃逸）",
       "description": "检测利用 *)( 等字符跳出 LDAP 过滤器的注入载荷。"
+    },
+    {
+      "id": "ldap.filter-injection",
+      "family": "ldap_injection",
+      "name": "LDAP 注入（过滤器注入）",
+      "description": "检测向 LDAP 查询过滤器注入控制语法以绕过认证或枚举条目的特征。"
     }
   ]
 }

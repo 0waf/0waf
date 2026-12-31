@@ -2,9 +2,9 @@
 
 0waf 是面向单机部署的应用层 Web 应用防火墙（WAF）设备。它把 NGINX 数据面、检测模块、Go 控制面、React 控制台、事件服务与本地部署器打包为一个 Docker 容器，在保留真实客户端源 IP 的同时提供可观测、可审计、可回滚的站点防护能力。
 
-当前文档对应 **v0.1.10**，初始仅支持 `linux/amd64`。发布镜像为 `docker.io/0waf/0waf:v0.1.10`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
+当前文档对应 **v0.1.11**，支持 `linux/amd64` 与 `linux/arm64`。发布镜像为 `docker.io/0waf/0waf:v0.1.11`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
 
-`v0.1.10` 修复自动封禁列表：仅展示生效中条目并显示封禁开始时间，到期后自动移除，修正空到期时间显示为 1970 的问题
+`v0.1.11` 提供 `linux/amd64` 与 `linux/arm64` 多架构镜像，升级至 libwaf v0.1.4 与 Vectorscan arm64 支持。
 
 ## 许可与公开边界
 
@@ -32,7 +32,7 @@
 ### 前置条件
 
 - Docker Engine 与 Docker Compose v2（`docker compose version` 可用）。
-- `linux/amd64` 主机。
+- `linux/amd64` 或 `linux/arm64` 主机。
 - 控制台端口 `8443`、回环诊断端口 `18080` 可用；业务端口（如 `80`、`443`）在控制台创建监听器后按需占用。
 - 容器使用 `network_mode: host`。业务监听器直接绑定宿主机端口，不需要也不支持通过 Compose 端口映射暴露。
 
@@ -50,7 +50,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<deployer-provided-rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<deployer-provided-ed25519-public-key>" \
-  0waf/0waf:v0.1.10
+  0waf/0waf:v0.1.11
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -61,7 +61,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.10
+    image: 0waf/0waf:v0.1.11
     environment:
       WAF_RULE_FEED_URL: "${WAF_RULE_FEED_URL:-}"
       WAF_RULE_FEED_TOKEN: "${WAF_RULE_FEED_TOKEN:-}"

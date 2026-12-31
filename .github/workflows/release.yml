@@ -44,6 +44,11 @@ jobs:
           }
           test -n "$WAF_RULE_FEED_DEFAULT_KEY_ID" || echo "WAF_RULE_FEED_DEFAULT_KEY_ID is empty; defaulting to v1"
 
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
@@ -53,12 +58,12 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push linux/amd64 image
+      - name: Build and push multi-arch image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: docker/Dockerfile
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: 0waf/0waf:${{ github.ref_name }}
           cache-from: type=gha
@@ -68,6 +73,15 @@ jobs:
             LIBWAF_TOOLS_IMAGE=${{ steps.lock.outputs.libwaf_tools_image }}
             WAF_RULE_FEED_DEFAULT_PUBLIC_KEY=${{ vars.WAF_RULE_FEED_DEFAULT_PUBLIC_KEY }}
             WAF_RULE_FEED_DEFAULT_KEY_ID=${{ vars.WAF_RULE_FEED_DEFAULT_KEY_ID || 'v1' }}
+
+      - name: Verify published multi-arch manifest
+        env:
+          IMAGE_TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          manifest="$(docker buildx imagetools inspect "0waf/0waf:${IMAGE_TAG}")"
+          printf '%s\n' "$manifest" | grep -q 'linux/amd64'
+          printf '%s\n' "$manifest" | grep -q 'linux/arm64'
 
       - name: Sync Docker Hub description and overview
         env:

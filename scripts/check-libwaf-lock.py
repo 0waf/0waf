@@ -16,6 +16,7 @@ EXPECTED_REFS = {
     "libwaf": "0waf/libwaf",
     "libwaf_tools": "0waf/libwaf-tools",
 }
+SUPPORTED_PLATFORMS = ("linux/amd64", "linux/arm64")
 
 
 def die(message: str) -> None:
@@ -29,10 +30,21 @@ def load_lock(path: Path) -> dict:
         die(f"cannot read {path}: {exc}")
     except json.JSONDecodeError as exc:
         die(f"{path} is not valid JSON: {exc}")
-    if not isinstance(document, dict) or document.get("schema_version") != 1:
-        die("lock schema_version must be 1")
-    if document.get("platform") != "linux/amd64":
-        die("lock platform must be linux/amd64")
+    if not isinstance(document, dict) or document.get("schema_version") != 2:
+        die("lock schema_version must be 2")
+    platforms = document.get("platforms")
+    if (
+        not isinstance(platforms, list)
+        or not platforms
+        or any(not isinstance(platform, str) for platform in platforms)
+        or len(set(platforms)) != len(platforms)
+    ):
+        die("lock platforms must be a non-empty list of unique strings")
+    if set(platforms) != set(SUPPORTED_PLATFORMS):
+        die(
+            "lock platforms must contain exactly "
+            + ", ".join(SUPPORTED_PLATFORMS)
+        )
     images = document.get("images")
     if not isinstance(images, dict):
         die("lock images must be an object")
@@ -45,14 +57,25 @@ def load_lock(path: Path) -> dict:
         version = image.get("version")
         if not isinstance(version, str) or not version.startswith("v"):
             die(f"lock images.{key}.version must be a v-prefixed version")
-        for field, pattern in (
-            ("digest", DIGEST_RE),
-            ("contract_sha256", SHA256_RE),
-            ("git_commit", COMMIT_RE),
-        ):
+        for field, pattern in (("digest", DIGEST_RE), ("git_commit", COMMIT_RE)):
             value = image.get(field)
             if not isinstance(value, str) or not pattern.match(value):
                 die(f"lock images.{key}.{field} has invalid format: {value!r}")
+        contract_hashes = image.get("contract_sha256")
+        if (
+            not isinstance(contract_hashes, dict)
+            or set(contract_hashes) != set(platforms)
+        ):
+            die(
+                f"lock images.{key}.contract_sha256 must contain hashes for "
+                + ", ".join(platforms)
+            )
+        for platform, value in contract_hashes.items():
+            if not isinstance(value, str) or not SHA256_RE.match(value):
+                die(
+                    f"lock images.{key}.contract_sha256.{platform} "
+                    f"has invalid format: {value!r}"
+                )
     return document
 
 
@@ -107,7 +130,7 @@ def main() -> int:
         )
     print(
         "PASS: libwaf.lock.json pins "
-        f"{libwaf_ref} and {tools_ref} (linux/amd64)"
+        f"{libwaf_ref} and {tools_ref} ({', '.join(lock['platforms'])})"
     )
     return 0
 
