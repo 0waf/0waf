@@ -10,23 +10,17 @@ import {
 } from './ui';
 
 export function SiteConfigOverview({
-  siteId,
   isNew,
   siteName,
   activeRevision,
   updatedAt,
-  etag,
-  configSha,
   form,
   document,
 }: {
-  siteId: string | undefined;
   isNew: boolean;
   siteName: string;
   activeRevision: number;
   updatedAt: string | undefined;
-  etag: string | null;
-  configSha: string;
   form: SiteConfigForm | null;
   document: PolicyDocument | null;
 }) {
@@ -129,20 +123,6 @@ export function SiteConfigOverview({
           </>
         )}
       </dl>
-      <details className="advanced-details" style={{ padding: '0 16px 16px' }}>
-        <summary>技术详情</summary>
-        <dl className="kv top-gap">
-          <KvRow label="站点标识">
-            <span className="mono">{siteId ?? '—'}</span>
-          </KvRow>
-          <KvRow label="版本标识">
-            <code>{etag ?? '—'}</code>
-          </KvRow>
-          <KvRow label="内容摘要">
-            <code className="hash-cell">{configSha || '—'}</code>
-          </KvRow>
-        </dl>
-      </details>
     </Panel>
   );
 }

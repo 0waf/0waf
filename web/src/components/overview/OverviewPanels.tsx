@@ -375,7 +375,7 @@ export function TopRulesPanel({
           {Boolean(rulesError) && (
             <InlineNote tone="warn">
               <span className="inline-with-action">
-                规则名称暂不可用，原始规则 ID 见技术详情。
+                规则名称暂不可用，当前仅显示命中计数。
                 {onRetryRules && (
                   <button type="button" className="button small" onClick={onRetryRules}>
                     重试

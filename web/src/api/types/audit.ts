@@ -35,6 +35,8 @@ export interface AuditQuery {
 /** One newest-first page of audit logs from `GET /api/v1/audit-logs`. */
 export interface AuditLogPage {
   audit_logs: AuditLogEntry[];
+  /** Total matching audit entries across all pages (excluding cursor pagination). */
+  total?: number;
   next_cursor?: string;
   has_more: boolean;
 }

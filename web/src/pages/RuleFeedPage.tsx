@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw, RotateCw } from 'lucide-react';
+import { RefreshCw, RotateCw, ShieldCheck } from 'lucide-react';
 import { useApiClient } from '../api/context';
 import type {
   RuleFeedCheckResult,
@@ -19,6 +19,8 @@ import {
 } from '../components/ui';
 import { useAsyncAction } from '../hooks/useAsyncAction';
 import { useRuleFeed } from '../hooks/useRuleFeed';
+import { usePageSubtitle } from '../components/PageChrome';
+import { PageNotices, PageToolbar } from '../components/PageToolbar';
 import {
   isRuleHistoryActive,
   ruleImportFailureMessage,
@@ -64,6 +66,7 @@ export function RuleFeedPage() {
   const importing = action.isBusy('import');
   const actionBusy = action.isBusy();
   const urlDirty = Boolean(status) && urlInput.trim() !== (status?.url_override ?? '');
+  usePageSubtitle('配置在线规则源与订阅 token，立即检查更新，导入离线规则包，并回滚到最近保留版本。');
 
   const saveConfig = async () => {
     if (!status || saving || actionBusy) return;
@@ -216,39 +219,69 @@ export function RuleFeedPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">规则更新</p>
-          <h1 className="page-title">规则更新</h1>
-          <p className="page-subtitle">
-            配置在线规则源与订阅 token，立即检查更新，导入离线规则包，并回滚到最近保留版本。
-          </p>
-        </div>
-        <div className="actions">
-          <button
-            type="button"
-            className="button"
-            onClick={() => { void reload(); }}
-            disabled={loading || actionBusy}
-          >
-            <RotateCw size={15} aria-hidden="true" />
-            {loading ? '刷新中…' : '刷新状态'}
-          </button>
-          <button
-            type="button"
-            className="button primary"
-            onClick={() => { void checkNow(); }}
-            disabled={!status || actionBusy}
-          >
-            {checking ? (
-              <span className="spinner" aria-hidden="true" />
-            ) : (
-              <RefreshCw size={15} aria-hidden="true" />
-            )}
-            {checking ? '检查中…' : '立即检查'}
-          </button>
-        </div>
-      </div>
+      <h1 className="sr-only">规则更新</h1>
+
+      {status && (Boolean(error) || catalog?.rule_count === 0) && (
+        <PageNotices>
+          {Boolean(error) && (
+            <InlineNote tone="danger">
+              <span role="alert">
+                <strong>刷新规则更新状态失败：</strong>
+                {sanitizeRuleFeedError(error)}
+              </span>
+            </InlineNote>
+          )}
+          {catalog?.rule_count === 0 && (
+            <EmptyRulesBanner
+              action={(
+                <a className="button small" href="#rule-feed-import">
+                  上传离线规则包
+                </a>
+              )}
+            />
+          )}
+        </PageNotices>
+      )}
+
+      <PageToolbar
+        leading={(
+          <span className="toolbar-meta">
+            <ShieldCheck size={14} aria-hidden="true" />
+            {catalog
+              ? `共 ${catalog.rule_count} 条漏洞规则`
+              : loading || catalogLoading
+                ? '正在加载规则状态'
+                : '规则目录不可用'}
+          </span>
+        )}
+        actions={(
+          <>
+            <button
+              type="button"
+              className="button small"
+              onClick={() => { void reload(); }}
+              disabled={loading || actionBusy}
+            >
+              <RotateCw size={14} aria-hidden="true" />
+              {loading ? '刷新中…' : '刷新状态'}
+            </button>
+            <button
+              type="button"
+              className="button small primary"
+              onClick={() => { void checkNow(); }}
+              disabled={!status || actionBusy}
+            >
+              {checking ? (
+                <span className="spinner" aria-hidden="true" />
+              ) : (
+                <RefreshCw size={14} aria-hidden="true" />
+              )}
+              {checking ? '检查中…' : '立即检查'}
+            </button>
+          </>
+        )}
+        actionsLabel="规则更新操作"
+      />
 
       {loading && !status ? (
         <Panel>
@@ -260,25 +293,6 @@ export function RuleFeedPage() {
         </Panel>
       ) : status ? (
         <div className="stack gap-18">
-          {Boolean(error) && (
-            <InlineNote tone="danger">
-              <span role="alert">
-                <strong>刷新规则更新状态失败：</strong>
-                {sanitizeRuleFeedError(error)}
-              </span>
-            </InlineNote>
-          )}
-
-          {catalog?.rule_count === 0 && (
-            <EmptyRulesBanner
-              action={(
-                <a className="button small" href="#rule-feed-import">
-                  上传离线规则包
-                </a>
-              )}
-            />
-          )}
-
           <div className="layout-main">
             <RuleFeedStatusPanel
               status={status}

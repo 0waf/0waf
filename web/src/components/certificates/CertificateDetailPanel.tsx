@@ -1,10 +1,9 @@
 import type { FormEvent } from 'react';
-import { Copy, RefreshCcw, RotateCw, Trash2 } from 'lucide-react';
+import { RefreshCcw, RotateCw, Trash2 } from 'lucide-react';
 import type { CertificateRecord } from '../../api/types';
 import { formatDateTime } from '../../lib/format';
 import { certificateStatusLabel, certificateStatusTone } from '../../lib/resources';
 import {
-  AdvancedDetails,
   EmptyState,
   InlineNote,
   KvRow,
@@ -56,7 +55,6 @@ export interface CertificateDetailOperations {
   onSubmitRotate: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   onRematerialize: () => Promise<void>;
   onDelete: () => Promise<void>;
-  onCopyPath: (label: string, value: string) => Promise<void>;
 }
 
 export function CertificateDetailPanel({
@@ -88,7 +86,6 @@ export function CertificateDetailPanel({
     onSubmitRotate,
     onRematerialize,
     onDelete,
-    onCopyPath,
   } = operations;
   return (
     <Panel
@@ -169,36 +166,6 @@ export function CertificateDetailPanel({
               <Trash2 size={13} /> {deleting ? '删除中…' : '删除证书'}
             </button>
           </div>
-
-          <AdvancedDetails>
-            <dl className="kv">
-              <KvRow label="证书标识"><span className="mono">{selected.id}</span></KvRow>
-              <KvRow label="序列号"><span className="mono">{selected.serial || '—'}</span></KvRow>
-              <KvRow label="证书指纹"><code className="hash-cell">{selected.fingerprint_sha256}</code></KvRow>
-              <KvRow label="证书摘要"><code className="hash-cell">{selected.cert_sha256}</code></KvRow>
-              <KvRow label="私钥指纹"><code className="hash-cell">{selected.key_fingerprint}</code></KvRow>
-              <KvRow label="密钥版本"><span className="mono">{selected.key_version}</span></KvRow>
-              <KvRow label="证书文件"><code className="path-cell">{selected.certificate_path}</code></KvRow>
-              <KvRow label="私钥文件"><code className="path-cell">{selected.key_path}</code></KvRow>
-              <KvRow label="版本标记"><code>{selected.etag ?? '未返回'}</code></KvRow>
-            </dl>
-            <div className="actions">
-              <button
-                type="button"
-                className="button small"
-                onClick={() => void onCopyPath('证书路径', selected.certificate_path)}
-              >
-                <Copy size={13} /> 复制证书路径
-              </button>
-              <button
-                type="button"
-                className="button small"
-                onClick={() => void onCopyPath('私钥路径', selected.key_path)}
-              >
-                <Copy size={13} /> 复制私钥路径
-              </button>
-            </div>
-          </AdvancedDetails>
 
           {rotateOpen && (
             <RotateCertificateForm

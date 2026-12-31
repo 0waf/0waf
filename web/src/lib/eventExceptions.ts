@@ -76,14 +76,14 @@ export function eventExceptionDraftProblemMessage(
 ): EventExceptionDraftProblem {
   const problem = toProblem(error);
   const detail = problem.detail ?? '';
-  if (problem.status === 409 && /already exists/i.test(detail)) {
+  if (problem.status === 409 && /already exists|已存在/i.test(detail)) {
     return {
       heading: '例外规则已存在',
       hint: '该事件对应的例外规则已存在；未做任何修改。',
       tone: 'danger',
     };
   }
-  if (problem.status === 409 && /neither rule_id nor family/i.test(detail)) {
+  if (problem.status === 409 && /neither rule_id nor family|缺少 rule_id 和 family/i.test(detail)) {
     return {
       heading: '无法创建例外规则',
       hint: '该事件没有可用于例外的规则或规则家族；未修改站点配置。',

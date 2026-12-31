@@ -276,7 +276,9 @@ func (r *EventReader) queryEventStats(
 }
 
 func eventStatsWhere(from, to time.Time, siteID string) (string, []any) {
-	where := "ts_unix_ms >= ? AND ts_unix_ms < ?"
+	// Whitelist bypass decisions are not attack-log events and are excluded
+	// from event statistics as well as the attack-log list/export.
+	where := "ts_unix_ms >= ? AND ts_unix_ms < ? AND stage <> 'allowlist'"
 	args := []any{from.UTC().UnixMilli(), to.UTC().UnixMilli()}
 	if siteID != "" {
 		where += " AND site_id = ?"

@@ -141,11 +141,26 @@ func TestEventExportDefaultJSONLAndAuditEntry(t *testing.T) {
 	}) {
 		t.Fatalf("exported event ids = %v", got)
 	}
-	if events[2].Stage != "waf_common" ||
-		events[2].Family != "sqli" ||
+	if events[2].EventType != "攻击事件" ||
+		events[2].Action != "阻断" ||
+		events[2].Stage != "通用规则检测" ||
+		events[2].Family != "SQL 注入" ||
+		events[2].Field != "查询串" ||
+		events[2].Confidence != "高" ||
+		!reflect.DeepEqual(events[2].DecodePath, []string{"URL 解码"}) ||
 		events[2].TrustedClientIP != "203.0.113.9" ||
 		events[2].RequestID != "req_export_01" {
 		t.Fatalf("exported event = %+v", events[2])
+	}
+	if events[1].Action != "仅观察" ||
+		events[1].Stage != "漏洞防护规则检测" ||
+		events[1].Family != "跨站脚本" {
+		t.Fatalf("observe exported event = %+v", events[1])
+	}
+	if events[0].EventType != "请求事件" ||
+		events[0].Action != "允许" ||
+		events[0].Stage != "HTTP 限制" {
+		t.Fatalf("request exported event = %+v", events[0])
 	}
 	for _, removed := range []string{"request_sample", "deployment_id"} {
 		if strings.Contains(string(body), removed) {
@@ -164,8 +179,13 @@ func TestEventExportDefaultJSONLAndAuditEntry(t *testing.T) {
 		events[2].Request.Query != "x=1&token=[REDACTED]&q=keep" ||
 		events[2].Request.BodyExcerpt != "user=bob&password=[REDACTED]&q=union%20select" ||
 		events[2].Request.UserAgent != "api-event-agent/1" ||
+		events[2].Request.Country != "新加坡" ||
 		len(events[2].Hits) != 1 || events[2].Hits[0].Offset == nil ||
 		*events[2].Hits[0].Offset != 17 ||
+		events[2].Hits[0].Family != "SQL 注入" ||
+		events[2].Hits[0].Confidence != "高" ||
+		events[2].Hits[0].Field != "查询串" ||
+		events[2].Hits[0].Stage != "通用规则检测" ||
 		events[2].Hits[0].MatchedText != "1 union select password=[REDACTED]" {
 		t.Fatalf("JSONL export request evidence = %+v", events[2])
 	}
@@ -410,19 +430,22 @@ func TestEventExportCSVQuotingInjectionAndColumns(t *testing.T) {
 		t.Fatalf("formula injection cells were not prefixed: %v", formulaRow)
 	}
 	if cell("field") != `query,"quoted"` ||
-		cell("decode_path") != "url>html" ||
-		cell("would_block") != "true" ||
+		cell("event_type") != "攻击事件" ||
+		cell("action") != "阻断" ||
+		cell("decode_path") != "URL 解码 → HTML 解码" ||
+		cell("would_block") != "是" ||
 		cell("status") != "403" ||
 		cell("policy_revision") != "7" ||
 		cell("bytes_inspected") != "123" ||
 		cell("hits_truncated") != "0" ||
 		cell("request_id") != "req_csv_01" ||
 		cell("trusted_client_ip") != "203.0.113.9" ||
-		cell("country") != "SG" ||
+		cell("country") != "新加坡" ||
 		cell("site_id") != "site_a" ||
 		cell("rule_id") != "r1" ||
-		cell("family") != "sqli" ||
-		cell("stage") != "waf_common" {
+		cell("family") != "SQL 注入" ||
+		cell("stage") != "通用规则检测" ||
+		cell("confidence") != "高" {
 		t.Fatalf("formula CSV row = %v", formulaRow)
 	}
 	if cell("request_scheme") != "https" ||
@@ -436,12 +459,12 @@ func TestEventExportCSVQuotingInjectionAndColumns(t *testing.T) {
 		cell("request_content_type") != "'@csv/type" ||
 		cell("request_content_length") != "9" ||
 		cell("request_client_ip") != "203.0.113.9" ||
-		cell("request_country") != "SG" ||
+		cell("request_country") != "新加坡" ||
 		cell("request_headers") != "Host: shop.example | Accept: */*" ||
 		cell("request_body_bytes") != "321" ||
-		cell("request_body_truncated") != "true" ||
+		cell("request_body_truncated") != "是" ||
 		cell("request_body_excerpt") != "'=SUM(1,2)&password=[REDACTED]&q=union%20select" ||
-		cell("request_truncated") != "true" ||
+		cell("request_truncated") != "是" ||
 		cell("hits_matched_text") != "'=cmd|'/C calc'!A0 union select" {
 		t.Fatalf("request/evidence CSV row = %v", formulaRow)
 	}

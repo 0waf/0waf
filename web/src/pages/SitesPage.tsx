@@ -15,6 +15,8 @@ import {
   Panel,
   Tag,
 } from '../components/ui';
+import { usePageSubtitle } from '../components/PageChrome';
+import { PageToolbar } from '../components/PageToolbar';
 import { useToast } from '../state/ToastContext';
 
 function modeSwitchError(error: unknown): string {
@@ -59,6 +61,7 @@ export function SitesPage() {
         .some((value) => value.toLowerCase().includes(needle)),
     );
   }, [query, items]);
+  usePageSubtitle('每个站点包含监听器与域名、单一上游池和防护策略；保存配置后立即生效。');
 
   const switchMode = async (site: Site, nextMode: SiteMode) => {
     if (!items || switchingID || deletingID || nextMode === site.mode) return;
@@ -113,39 +116,38 @@ export function SitesPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">防护资产</p>
-          <h1 className="page-title">防护站点</h1>
-          <p className="page-subtitle">
-            每个站点包含监听器与域名、单一上游池和防护策略；保存配置后立即生效。
-          </p>
-        </div>
-        <div className="actions">
-          <Link className="button" to="/listeners">监听器</Link>
-          <Link className="button primary" to="/sites/new">
-            <Plus size={15} /> 新建防护站点
-          </Link>
-        </div>
-      </div>
+      <h1 className="sr-only">防护站点</h1>
+
+      <PageToolbar
+        leading={(
+          <>
+            <label className="search-field">
+              <Search size={15} aria-hidden="true" />
+              <input
+                aria-label="搜索站点"
+                placeholder="搜索站点名称、模式或档位"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+            <span className="toolbar-meta">
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              {items ? `${filtered.length} / ${items.length} 个站点` : '正在加载'}
+            </span>
+          </>
+        )}
+        actions={(
+          <>
+            <Link className="button small" to="/listeners">监听器</Link>
+            <Link className="button small primary" to="/sites/new">
+              <Plus size={14} /> 新建防护站点
+            </Link>
+          </>
+        )}
+        actionsLabel="站点操作"
+      />
 
       <Panel>
-        <div className="toolbar">
-          <label className="search-field">
-            <Search size={15} aria-hidden="true" />
-            <input
-              aria-label="搜索站点"
-              placeholder="搜索站点名称、模式或档位"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
-          <span className="toolbar-meta">
-            <SlidersHorizontal size={14} aria-hidden="true" />
-            {items ? `${filtered.length} / ${items.length} 个站点` : '正在加载'}
-          </span>
-        </div>
-
         {sites.loading && <LoadingBlock rows={6} label="正在加载站点列表" />}
         {Boolean(sites.error) && (
           <div className="panel-body">

@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 
 describe('CertificatesPage list and detail', () => {
-  it('shows readable certificate metadata, Chinese statuses, and collapsed technical details without PEM', async () => {
+  it('shows readable certificate metadata and Chinese statuses without technical details or PEM', async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === '/api/v1/certificates') {
@@ -60,7 +60,7 @@ describe('CertificatesPage list and detail', () => {
 
     const detailPanel = panelFor('证书详情');
     await waitFor(() => {
-      expect(advancedText(detailPanel)).toContain('"cert-v1"');
+      expect(primaryText(detailPanel)).toContain('example_com_2026');
     });
     expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/certificates/cert_01jexample');
 
@@ -76,18 +76,11 @@ describe('CertificatesPage list and detail', () => {
     expect(detailPrimary).not.toContain(validCertificate.certificate_path);
     expect(detailPrimary).not.toContain('"cert-v1"');
     expect(detailPrimary).not.toMatch(/Common Name|Fingerprint|ETag|Serial|Key version|物化路径/);
-
-    const advanced = advancedText(detailPanel);
-    expect(advanced).toContain('cert_01jexample');
-    expect(advanced).toContain(validCertificate.serial);
-    expect(advanced).toContain(validCertificate.fingerprint_sha256);
-    expect(advanced).toContain(validCertificate.cert_sha256);
-    expect(advanced).toContain(validCertificate.key_fingerprint);
-    expect(advanced).toContain(validCertificate.key_version);
-    expect(advanced).toContain(validCertificate.certificate_path);
-    expect(advanced).toContain(validCertificate.key_path);
-    expect(within(detailPanel).getByRole('button', { name: /复制证书路径/ })).toBeInTheDocument();
-    expect(within(detailPanel).getByRole('button', { name: /复制私钥路径/ })).toBeInTheDocument();
+    expect(detailPanel.querySelector('details.advanced-details')).toBeNull();
+    expect(detailPrimary).not.toContain(validCertificate.cert_sha256);
+    expect(detailPrimary).not.toContain(validCertificate.key_fingerprint);
+    expect(detailPrimary).not.toContain(validCertificate.key_path);
+    expect(within(detailPanel).queryByRole('button', { name: /复制/ })).not.toBeInTheDocument();
 
     const mainDomainRow = within(detailPanel).getByText('主域名', { selector: 'dt' }).parentElement as HTMLElement;
     expect(mainDomainRow).toHaveTextContent('app.example.com');
@@ -143,7 +136,7 @@ describe('CertificatesPage delete flow', () => {
     fireEvent.click(within(table).getByRole('button', { name: '查看详情' }));
     const detailPanel = panelFor('证书详情');
     await waitFor(() => {
-      expect(advancedText(detailPanel)).toContain('"cert-v1"');
+      expect(primaryText(detailPanel)).toContain('example_com_2026');
     });
 
     fireEvent.click(within(detailPanel).getByRole('button', { name: '删除证书' }));
@@ -183,7 +176,7 @@ describe('CertificatesPage delete flow', () => {
     const table = await screen.findByRole('region', { name: '证书列表表格' });
     fireEvent.click(within(table).getByRole('button', { name: '查看详情' }));
     const detailPanel = panelFor('证书详情');
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v1"'));
+    await waitFor(() => expect(primaryText(detailPanel)).toContain('example_com_2026'));
     fireEvent.click(within(detailPanel).getByRole('button', { name: '删除证书' }));
 
     expect(await screen.findByText(/证书仍被 HTTPS 站点引用/)).toBeInTheDocument();
@@ -226,11 +219,10 @@ describe('CertificatesPage delete flow', () => {
     const table = await screen.findByRole('region', { name: '证书列表表格' });
     fireEvent.click(within(table).getByRole('button', { name: '查看详情' }));
     const detailPanel = panelFor('证书详情');
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v1"'));
+    await waitFor(() => expect(primaryText(detailPanel)).toContain('example_com_2026'));
     fireEvent.click(within(detailPanel).getByRole('button', { name: '删除证书' }));
 
     expect(await screen.findByText(/已重新加载最新内容/)).toBeInTheDocument();
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v2"'));
     await waitFor(() => {
       expect(within(detailPanel).getByRole('button', { name: '删除证书' })).toBeEnabled();
     });
@@ -263,7 +255,7 @@ describe('CertificatesPage delete flow', () => {
     const table = await screen.findByRole('region', { name: '证书列表表格' });
     fireEvent.click(within(table).getByRole('button', { name: '查看详情' }));
     let detailPanel = panelFor('证书详情');
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v1"'));
+    await waitFor(() => expect(primaryText(detailPanel)).toContain('example_com_2026'));
 
     fireEvent.click(within(detailPanel).getByRole('button', { name: '删除证书' }));
     expect(await screen.findByText(/证书不存在，可能已被删除/)).toBeInTheDocument();
@@ -272,7 +264,7 @@ describe('CertificatesPage delete flow', () => {
     mode = 503;
     fireEvent.click(screen.getByRole('button', { name: '查看详情' }));
     detailPanel = panelFor('证书详情');
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v1"'));
+    await waitFor(() => expect(primaryText(detailPanel)).toContain('example_com_2026'));
     fireEvent.click(within(detailPanel).getByRole('button', { name: '删除证书' }));
     expect(await screen.findAllByText(/证书服务暂时不可用/)).not.toHaveLength(0);
     expect(within(detailPanel).getByText('example_com_2026')).toBeInTheDocument();
@@ -280,7 +272,7 @@ describe('CertificatesPage delete flow', () => {
 });
 
 describe('CertificatesPage regenerate files flow', () => {
-  it('confirms plainly, sends no body with If-Match, keeps version markers stable, and shows feedback', async () => {
+  it('confirms plainly, sends no body with If-Match, updates the certificate, and shows feedback', async () => {
     const confirm = vi.spyOn(window, 'confirm')
       .mockReturnValueOnce(false)
       .mockReturnValueOnce(true);
@@ -308,7 +300,7 @@ describe('CertificatesPage regenerate files flow', () => {
     const table = await screen.findByRole('region', { name: '证书列表表格' });
     fireEvent.click(within(table).getByRole('button', { name: '查看详情' }));
     const detailPanel = panelFor('证书详情');
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v1"'));
+    await waitFor(() => expect(primaryText(detailPanel)).toContain('example_com_2026'));
 
     fireEvent.click(within(detailPanel).getByRole('button', { name: '重新生成证书文件' }));
     expect(confirm).toHaveBeenCalledTimes(1);
@@ -329,7 +321,7 @@ describe('CertificatesPage regenerate files flow', () => {
     expect(confirmText).toContain('文件被外部修改，操作会中止');
     expect(confirmText).toContain('证书文件会立即重新生成；若被站点引用，会立即重新应用生效，失败自动回滚');
     expect(confirmText).not.toMatch(/本机控制面|API|ETag|If-Match|NGINX|reload|cert_01jexample/);
-    expect(advancedText(detailPanel)).toContain('"cert-v1"');
+    expect(detailPanel.querySelector('details.advanced-details')).toBeNull();
     expect(primaryText(detailPanel)).not.toMatch(/ETag|If-Match|已生效|reloaded=true/);
     expect(screen.queryByRole('form', { name: '轮换证书表单' })).not.toBeInTheDocument();
   });
@@ -373,11 +365,10 @@ describe('CertificatesPage regenerate files flow', () => {
     const table = await screen.findByRole('region', { name: '证书列表表格' });
     fireEvent.click(within(table).getByRole('button', { name: '查看详情' }));
     const detailPanel = panelFor('证书详情');
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v1"'));
+    await waitFor(() => expect(primaryText(detailPanel)).toContain('example_com_2026'));
     fireEvent.click(within(detailPanel).getByRole('button', { name: '重新生成证书文件' }));
 
     expect(await screen.findByText(/已重新加载最新内容/)).toBeInTheDocument();
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v2"'));
     await waitFor(() => {
       expect(within(detailPanel).getByRole('button', { name: '重新生成证书文件' })).toBeEnabled();
     });
@@ -425,7 +416,7 @@ describe('CertificatesPage regenerate files flow', () => {
     const table = await screen.findByRole('region', { name: '证书列表表格' });
     fireEvent.click(within(table).getByRole('button', { name: '查看详情' }));
     const detailPanel = panelFor('证书详情');
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v1"'));
+    await waitFor(() => expect(primaryText(detailPanel)).toContain('example_com_2026'));
     fireEvent.click(within(detailPanel).getByRole('button', { name: '重新生成证书文件' }));
 
     await waitFor(() => {

@@ -57,6 +57,7 @@ import {
   TimeRangeFields,
 } from '../components/FilterControls';
 import { ResourceProblem } from '../components/ResourceProblem';
+import { usePageSubtitle } from '../components/PageChrome';
 
 function AuditValue({ value }: { value?: string }) {
   if (value === undefined || value === '') return <span className="muted">—</span>;
@@ -203,7 +204,7 @@ function AuditDetailPanel({
           ))}
         </dl>
 
-        <AdvancedDetails>
+        <AdvancedDetails summary="原始审计记录">
           <div className="stack gap-10">
             <dl className="kv">
               <KvRow label="记录编号"><span className="mono">{entry.id}</span></KvRow>
@@ -276,6 +277,8 @@ export function AuditPage() {
     && !AUDIT_ACTION_OPTIONS.some((option) => option.value === draft.action);
   const missingResourceType = draft.resource_type !== ''
     && !AUDIT_RESOURCE_TYPE_OPTIONS.some((option) => option.value === draft.resource_type);
+  const total = auditQuery.data?.total ?? entries.length;
+  usePageSubtitle('查看管理员登录、配置变更和配置生效记录。');
 
   const exportAction = useListExport<AuditExportFormat>({
     limitBounds: {
@@ -304,28 +307,7 @@ export function AuditPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">操作记录</p>
-          <h1 className="page-title">审计日志</h1>
-          <p className="page-subtitle">
-            查看管理员登录、配置变更和配置生效记录。
-          </p>
-        </div>
-        <div className="actions">
-          <Link className="button" to="/system">
-            <ScrollText size={15} /> 系统状态
-          </Link>
-          <button
-            type="button"
-            className="button"
-            onClick={() => auditQuery.reload()}
-            disabled={auditQuery.loading}
-          >
-            <RefreshCw size={15} /> 刷新
-          </button>
-        </div>
-      </div>
+      <h1 className="sr-only">审计日志</h1>
 
       <div className="stack gap-14">
         <form
@@ -423,9 +405,22 @@ export function AuditPage() {
           title="审计记录"
           subtitle="最新记录在前。"
           action={(
-            <span className="toolbar-meta">
-              {auditQuery.data ? `${entries.length} 条记录` : '正在加载'}
-            </span>
+            <div className="panel-toolbar">
+              <span className="toolbar-meta">
+                {auditQuery.data ? `共 ${total} 条记录` : '正在加载'}
+              </span>
+              <Link className="button small" to="/system">
+                <ScrollText size={13} /> 系统状态
+              </Link>
+              <button
+                type="button"
+                className="button small"
+                onClick={() => auditQuery.reload()}
+                disabled={auditQuery.loading}
+              >
+                <RefreshCw size={13} /> 刷新
+              </button>
+            </div>
           )}
         >
           {auditQuery.loading && <LoadingBlock rows={7} label="正在加载审计日志" />}

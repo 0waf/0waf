@@ -543,6 +543,7 @@ func (a *API) recordAuditLogExport(
 func encodeAuditCSV(entries []store.AuditEntry) ([]byte, error) {
 	rows := make([][]string, 0, len(entries))
 	for _, entry := range entries {
+		entry = translateAuditEntryForExport(entry)
 		row := make([]string, len(auditCSVColumns))
 		for i, column := range auditCSVColumns {
 			row[i] = column.cell(entry)
@@ -557,6 +558,7 @@ func encodeAuditJSONL(entries []store.AuditEntry) ([]byte, error) {
 	encoder := json.NewEncoder(&buf)
 	encoder.SetEscapeHTML(false)
 	for _, entry := range entries {
+		entry = translateAuditEntryForExport(entry)
 		if err := encoder.Encode(entry); err != nil {
 			return nil, err
 		}

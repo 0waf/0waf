@@ -95,6 +95,9 @@ type Stats struct {
 	Bytes        uint64 `json:"bytes"`
 	Accepted     uint64 `json:"accepted"`
 	EmptyDropped uint64 `json:"empty_dropped"`
+	// AllowlistIgnored counts decoded whitelist-bypass events intentionally
+	// excluded from attack logs, archives, statistics, and syslog forwarding.
+	AllowlistIgnored uint64 `json:"allowlist_ignored"`
 
 	MalformedDropped uint64 `json:"malformed_dropped"`
 	OversizedDropped uint64 `json:"oversized_dropped"`
@@ -156,6 +159,7 @@ type Server struct {
 	bytesReceived    atomic.Uint64
 	accepted         atomic.Uint64
 	emptyDropped     atomic.Uint64
+	allowlistIgnored atomic.Uint64
 	malformedDropped atomic.Uint64
 	oversizedDropped atomic.Uint64
 	queueFullDropped atomic.Uint64
@@ -427,6 +431,7 @@ func (s *Server) Stats() Stats {
 		Bytes:                   s.bytesReceived.Load(),
 		Accepted:                s.accepted.Load(),
 		EmptyDropped:            s.emptyDropped.Load(),
+		AllowlistIgnored:        s.allowlistIgnored.Load(),
 		MalformedDropped:        s.malformedDropped.Load(),
 		OversizedDropped:        s.oversizedDropped.Load(),
 		QueueFullDropped:        s.queueFullDropped.Load(),
@@ -560,6 +565,11 @@ func (s *Server) readLoop(ctx context.Context) error {
 		if err != nil {
 			s.malformedDropped.Add(1)
 			s.logDrop(&s.lastMalformedLog, "malformed datagram", err)
+			continue
+		}
+		if event.IsAllowlistBypass() {
+			s.accepted.Add(1)
+			s.allowlistIgnored.Add(1)
 			continue
 		}
 

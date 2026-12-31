@@ -28,6 +28,8 @@ import {
   Toggle,
   humanizeProblem, fieldClass } from '../components/ui';
 import { ResourceProblem } from '../components/ResourceProblem';
+import { usePageSubtitle } from '../components/PageChrome';
+import { PageNotices, PageToolbar } from '../components/PageToolbar';
 import { useToast } from '../state/ToastContext';
 
 interface ListenerFormState {
@@ -97,6 +99,7 @@ export function ListenersPage() {
   const action = useAsyncAction<'detail' | 'submit' | 'delete'>();
   const busy = action.busy;
   const submitError = action.error;
+  usePageSubtitle('监听器是全局共享入口，保存后立即生效；无站点绑定时端口返回 404。');
 
   const update = <K extends keyof ListenerFormState>(
     key: K,
@@ -191,33 +194,46 @@ export function ListenersPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">数据面入口</p>
-          <h1 className="page-title">监听器</h1>
-          <p className="page-subtitle">
-            监听器是全局共享入口，保存后立即生效；无站点绑定时端口返回 404。
-          </p>
-        </div>
-        <div className="actions">
-          <button
-            type="button"
-            className={`button ${showForm && !editing ? '' : 'primary'}`}
-            onClick={() => (showForm ? closeForm() : openCreate())}
-            disabled={busy !== null}
-          >
-            {showForm ? <X size={15} /> : <Plus size={15} />}
-            {showForm ? '收起表单' : '新建监听器'}
-          </button>
-        </div>
-      </div>
+      <h1 className="sr-only">监听器</h1>
 
-      <InlineNote tone="info">
-        监听器只定义可选绑定地址、端口和协议；绑定地址留空时生成 NGINX
-        <code>listen &lt;端口&gt;;</code>。TLS 证书在
-        <Link to="/sites"> 防护站点 </Link>
-        中配置，并且只有选择 HTTPS 监听器的站点才需要选择证书。
-      </InlineNote>
+      <PageNotices>
+        <InlineNote tone="info">
+          TLS 证书在{' '}
+          <Link to="/sites">防护站点</Link>{' '}
+          中配置，并且只有选择 HTTPS 监听器的站点才需要选择证书。
+        </InlineNote>
+      </PageNotices>
+
+      <PageToolbar
+        leading={(
+          <span className="toolbar-meta">
+            <Network size={14} aria-hidden="true" />
+            {listeners.data ? `${listeners.data.length} 个监听器` : '正在加载'}
+          </span>
+        )}
+        actions={(
+          <>
+            <button
+              type="button"
+              className="button small"
+              onClick={listeners.reload}
+              disabled={listeners.loading}
+            >
+              <RefreshCw size={14} /> 刷新
+            </button>
+            <button
+              type="button"
+              className={`button small ${showForm && !editing ? '' : 'primary'}`}
+              onClick={() => (showForm ? closeForm() : openCreate())}
+              disabled={busy !== null}
+            >
+              {showForm ? <X size={14} /> : <Plus size={14} />}
+              {showForm ? '收起表单' : '新建监听器'}
+            </button>
+          </>
+        )}
+        actionsLabel="监听器操作"
+      />
 
       {showForm && (
         <Panel
@@ -225,7 +241,7 @@ export function ListenersPage() {
           subtitle={editing
             ? '修改后保存立即生效；失败会保持原配置。'
             : '创建后立即监听；可以稍后在防护站点中绑定。'}
-          className="create-panel top-gap"
+          className="create-panel"
         >
           <form className="panel-body stack gap-16" onSubmit={(event) => void submit(event)}>
             <div className="form-grid three">
@@ -311,27 +327,12 @@ export function ListenersPage() {
       )}
 
       {!showForm && submitError ? (
-        <div className="top-gap">
+        <PageNotices>
           <ResourceProblem error={submitError} onReload={listeners.reload} />
-        </div>
+        </PageNotices>
       ) : null}
 
-      <Panel className="top-gap">
-        <div className="toolbar">
-          <span className="toolbar-meta">
-            <Network size={14} aria-hidden="true" />
-            {listeners.data ? `${listeners.data.length} 个监听器` : '正在加载'}
-          </span>
-          <button
-            type="button"
-            className="button small"
-            onClick={listeners.reload}
-            disabled={listeners.loading}
-          >
-            <RefreshCw size={13} /> 刷新
-          </button>
-        </div>
-
+      <Panel>
         {listeners.loading && <LoadingBlock rows={6} label="正在加载监听器列表" />}
         {Boolean(listeners.error) && (
           <div className="panel-body">

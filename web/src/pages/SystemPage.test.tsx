@@ -31,12 +31,6 @@ function primaryText(root: HTMLElement): string {
   return clone.textContent ?? '';
 }
 
-function advancedText(root: HTMLElement): string {
-  return Array.from(root.querySelectorAll('details.advanced-details'))
-    .map((element) => element.textContent ?? '')
-    .join(' ');
-}
-
 function panelFor(heading: string): HTMLElement {
   return screen.getByRole('heading', { name: heading }).closest('section') as HTMLElement;
 }
@@ -147,7 +141,7 @@ beforeEach(() => {
 });
 
 describe('SystemPage core status', () => {
-  it('renders human service, storage, rule, event, and publish status with technical details collapsed', async () => {
+  it('renders human service, storage, rule, event, and publish status in plain Chinese', async () => {
     mockSystemFetch();
     const { container } = renderPage();
 
@@ -192,12 +186,7 @@ describe('SystemPage core status', () => {
     ]) {
       expect(primary).not.toContain(forbidden);
     }
-    const advanced = advancedText(container);
-    expect(advanced).toContain('/srv/waf/artifacts');
-    expect(advanced).toContain('automatic');
-    expect(advanced).toContain('wal');
-    expect(advanced).toContain('sqlite');
-    expect(advanced).toContain('compiler_ready');
+    expect(container.querySelectorAll('details')).toHaveLength(0);
   });
 
   it('renders the syslog forwarding summary and links to its configuration page', async () => {
@@ -224,9 +213,7 @@ describe('SystemPage core status', () => {
     expect(kvRow(section, '配置来源')).toHaveTextContent('UI 覆盖');
     expect(within(section).getByRole('link', { name: '配置日志外发' }))
       .toHaveAttribute('href', '/syslog');
-    const advanced = advancedText(section);
-    expect(advanced).toContain('已连接 syslog 目标');
-    expect(advanced).toContain('3');
+    expect(section.querySelector('details')).toBeNull();
   });
 
   it('renders unavailable events status without claiming event queries are available', async () => {
@@ -246,7 +233,7 @@ describe('SystemPage core status', () => {
     expect(within(eventsPanel).queryByRole('link', { name: '查看攻击日志' })).not.toBeInTheDocument();
     expect(within(eventsPanel).getByText('事件查询当前不可用，请稍后重试。')).toBeInTheDocument();
     expect(primaryText(container)).not.toMatch(/event database|endpoints/);
-    expect(advancedText(eventsPanel)).toContain('event database is not configured');
+    expect(eventsPanel.querySelector('details')).toBeNull();
   });
 });
 
@@ -293,8 +280,7 @@ describe('SystemPage certificates, auth, and audit status', () => {
       .toHaveAttribute('href', '/certificates');
 
     expect(primaryText(container)).not.toMatch(/single-admin|append-only|CSRF|materialization|configured|available/);
-    expect(advancedText(container)).toContain('single-admin session');
-    expect(advancedText(container)).toContain('append-only audit logging');
+    expect(container.querySelectorAll('details')).toHaveLength(0);
   });
 
   it('renders unavailable auth, audit, and certificate services without claiming availability', async () => {
@@ -340,7 +326,8 @@ describe('SystemPage certificates, auth, and audit status', () => {
     expect(within(certificatesPanel).getByText('证书服务当前不可用，请稍后重试。')).toBeInTheDocument();
 
     expect(primaryText(container)).not.toMatch(/HTTP 503|不会回退到模拟数据/);
-    expect(advancedText(certificatesPanel)).toContain('certificate encryption master key is not configured');
+    expect(certificatesPanel.querySelector('details')).toBeNull();
+    expect(certificatesPanel.textContent).not.toContain('certificate encryption master key');
   });
 
   it('does not infer auth, audit, or certificate state when the status fields are missing', async () => {
@@ -360,7 +347,7 @@ describe('SystemPage certificates, auth, and audit status', () => {
 });
 
 describe('SystemPage deployer and drift', () => {
-  it('renders deployer status and in_sync drift with raw values only in technical details', async () => {
+  it('renders deployer status and in_sync drift without exposing raw internals', async () => {
     mockSystemFetch();
     const { container } = renderPage();
 
@@ -372,7 +359,7 @@ describe('SystemPage deployer and drift', () => {
     expect(kvRow(panel, '说明')).toHaveTextContent('运行状态与当前生效配置一致。');
     expect(kvRow(panel, '检查时间')).toHaveTextContent('2026');
 
-    const primary = primaryText(container);
+    const primary = container.textContent ?? '';
     for (const forbidden of [
       'in_sync',
       'dep_active_1',
@@ -384,13 +371,7 @@ describe('SystemPage deployer and drift', () => {
     ]) {
       expect(primary).not.toContain(forbidden);
     }
-    const advanced = advancedText(panel);
-    expect(advanced).toContain('dep_active_1');
-    expect(advanced).toContain(ACTIVE_CONFIG_HASH);
-    expect(advanced).toContain(ACTIVE_PACK_HASH);
-    expect(advanced).toContain('unix');
-    expect(advanced).toContain('observed runtime config');
-    expect(within(panel).getByText('dep_active_1')).toBeInTheDocument();
+    expect(container.querySelectorAll('details')).toHaveLength(0);
     expect(within(panel).queryByRole('link', { name: /dep_/ })).not.toBeInTheDocument();
   });
 
@@ -442,12 +423,7 @@ describe('SystemPage deployer and drift', () => {
     expect(primaryText(container)).not.toContain(testCase.reason);
     expect(primaryText(container)).not.toContain('dep_drift');
 
-    const advanced = advancedText(panel);
-    expect(advanced).toContain(testCase.reason);
-    expect(advanced).toContain('dep_drift');
-    expect(advanced).toContain(testCase.observedConfig);
-    expect(advanced).toContain(testCase.observedPack);
-    expect(within(panel).getByText('dep_drift')).toBeInTheDocument();
+    expect(panel.querySelector('details')).toBeNull();
     expect(within(panel).queryByRole('link', { name: /dep_/ })).not.toBeInTheDocument();
   });
 
@@ -470,8 +446,7 @@ describe('SystemPage deployer and drift', () => {
     expect(kvRow(panel, '说明')).toHaveTextContent('正在应用最新配置，完成前暂不确认同步状态。');
     expect(primaryText(container)).not.toContain('propagating');
     expect(primaryText(container)).not.toContain('deployer_applying');
-    expect(advancedText(panel)).toContain('deployer_applying');
-    expect(advancedText(panel)).toContain('runtime state is propagating');
+    expect(panel.querySelector('details')).toBeNull();
   });
 
   it('renders unknown drift honestly without claiming in_sync', async () => {
@@ -501,10 +476,7 @@ describe('SystemPage deployer and drift', () => {
     expect(primaryText(container)).not.toContain('status_unconfigured');
     expect(primaryText(container)).not.toContain('dep_active_unknown');
     expect(primaryText(container)).not.toContain('in_sync');
-    const advanced = advancedText(panel);
-    expect(advanced).toContain('status_unconfigured');
-    expect(advanced).toContain('dep_active_unknown');
-    expect(within(panel).getByText('dep_active_unknown')).toBeInTheDocument();
+    expect(panel.querySelector('details')).toBeNull();
     expect(within(panel).queryByRole('link', { name: /dep_/ })).not.toBeInTheDocument();
   });
 

@@ -90,7 +90,7 @@ func TestAuditLogImmutabilityQueryAndPagination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryAuditLogs: %v", err)
 	}
-	if len(page.AuditLogs) != 3 || page.HasMore || page.NextCursor != "" {
+	if len(page.AuditLogs) != 3 || page.Total != 3 || page.HasMore || page.NextCursor != "" {
 		t.Fatalf("default page = %+v", page)
 	}
 	assertAuditResourceIDs(t, page.AuditLogs, "listener_1", "site_2", "site_1")
@@ -100,6 +100,9 @@ func TestAuditLogImmutabilityQueryAndPagination(t *testing.T) {
 		t.Fatalf("first page: %v", err)
 	}
 	assertAuditResourceIDs(t, first.AuditLogs, "listener_1", "site_2")
+	if first.Total != 3 {
+		t.Fatalf("first page total = %d, want 3", first.Total)
+	}
 	if !first.HasMore || first.NextCursor == "" {
 		t.Fatalf("first page = %+v, want more", first)
 	}
@@ -108,6 +111,9 @@ func TestAuditLogImmutabilityQueryAndPagination(t *testing.T) {
 		t.Fatalf("second page: %v", err)
 	}
 	assertAuditResourceIDs(t, second.AuditLogs, "site_1")
+	if second.Total != 3 {
+		t.Fatalf("second page total = %d, want 3", second.Total)
+	}
 	if second.HasMore || second.NextCursor != "" {
 		t.Fatalf("second page = %+v, want end", second)
 	}
@@ -121,12 +127,18 @@ func TestAuditLogImmutabilityQueryAndPagination(t *testing.T) {
 		t.Fatalf("filtered query: %v", err)
 	}
 	assertAuditResourceIDs(t, filtered.AuditLogs, "site_2", "site_1")
+	if filtered.Total != 2 {
+		t.Fatalf("filtered total = %d, want 2", filtered.Total)
+	}
 
 	byActor, err := st.QueryAuditLogs(ctx, AuditQuery{Actor: "admin"})
 	if err != nil {
 		t.Fatalf("actor query: %v", err)
 	}
 	assertAuditResourceIDs(t, byActor.AuditLogs, "listener_1")
+	if byActor.Total != 1 {
+		t.Fatalf("actor total = %d, want 1", byActor.Total)
+	}
 
 	timeFiltered, err := st.QueryAuditLogs(ctx, AuditQuery{
 		From: base.Add(30 * time.Second),
@@ -136,6 +148,9 @@ func TestAuditLogImmutabilityQueryAndPagination(t *testing.T) {
 		t.Fatalf("time query: %v", err)
 	}
 	assertAuditResourceIDs(t, timeFiltered.AuditLogs, "listener_1", "site_2")
+	if timeFiltered.Total != 2 {
+		t.Fatalf("time-filtered total = %d, want 2", timeFiltered.Total)
+	}
 
 	invalidQueries := []AuditQuery{
 		{Limit: -1},

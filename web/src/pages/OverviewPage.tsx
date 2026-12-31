@@ -6,7 +6,6 @@ import {
   AttentionList,
   OverviewHeader,
   OverviewKpis,
-  OverviewTechnicalDetails,
 } from '../components/overview/OverviewChrome';
 import {
   EventTrendPanel,
@@ -214,14 +213,6 @@ export function OverviewPage() {
           ruleFeedError={ruleFeed.error}
         />
       </div>
-
-      <OverviewTechnicalDetails
-        system={system.data}
-        eventStats={stats.data}
-        trafficStats={traffic.data}
-        ruleFeed={ruleFeed.data}
-        rules={rules.data}
-      />
     </div>
   );
 }

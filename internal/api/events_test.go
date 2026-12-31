@@ -28,12 +28,17 @@ func TestEventQueryAPI(t *testing.T) {
 	exceptionEvidenced := withAPIEventEvidence(apiTestEvent(
 		"evt_api_04", "site_a", base.Add(3*time.Minute), "block", "r1", "waf_exception_hit",
 	))
+	allowlistEvent := apiTestEvent(
+		"evt_api_allowlist", "site_a", base.Add(4*time.Minute), "allow", "", "attack",
+	)
+	allowlistEvent.Stage = "allowlist"
 	dbPath := seedAPIEventStore(t,
 		evidenced,
 		apiTestEvent("evt_api_02", "site_a", base.Add(time.Minute), "allow", "r2", "request"),
 		apiTestEvent("evt_api_03", "site_b", base.Add(2*time.Minute), "block", "r1", "attack"),
 		exceptionEvidenced,
 		apiTestEvent("evt_api_05", "site_a", base.Add(3*time.Minute), "block", "r1", "attack"),
+		allowlistEvent,
 	)
 	ts := newEventTestServer(t, dbPath)
 
@@ -42,6 +47,9 @@ func TestEventQueryAPI(t *testing.T) {
 		t.Fatalf("GET events status = %d", status)
 	}
 	assertAPIEventIDs(t, page.Events, "evt_api_05", "evt_api_04", "evt_api_03", "evt_api_02", "evt_api_01")
+	if page.Total != 5 {
+		t.Fatalf("default page total = %d, want 5", page.Total)
+	}
 	if page.HasMore || page.NextCursor != "" {
 		t.Fatalf("default page = %+v, want no more", page)
 	}
@@ -65,6 +73,9 @@ func TestEventQueryAPI(t *testing.T) {
 		t.Fatalf("first page status = %d", status)
 	}
 	assertAPIEventIDs(t, first.Events, "evt_api_05", "evt_api_04")
+	if first.Total != 5 {
+		t.Fatalf("first page total = %d, want 5", first.Total)
+	}
 	if !first.HasMore || first.NextCursor == "" {
 		t.Fatalf("first page = %+v, want next cursor", first)
 	}
@@ -74,6 +85,9 @@ func TestEventQueryAPI(t *testing.T) {
 		t.Fatalf("second page status = %d", status)
 	}
 	assertAPIEventIDs(t, second.Events, "evt_api_03", "evt_api_02")
+	if second.Total != 5 {
+		t.Fatalf("second page total = %d, want 5", second.Total)
+	}
 	if !second.HasMore || second.NextCursor == "" {
 		t.Fatalf("second page = %+v, want next cursor", second)
 	}
@@ -83,6 +97,9 @@ func TestEventQueryAPI(t *testing.T) {
 		t.Fatalf("last page status = %d", status)
 	}
 	assertAPIEventIDs(t, last.Events, "evt_api_01")
+	if last.Total != 5 {
+		t.Fatalf("last page total = %d, want 5", last.Total)
+	}
 	if last.HasMore || last.NextCursor != "" {
 		t.Fatalf("last page = %+v, want no more", last)
 	}
@@ -135,6 +152,9 @@ func TestEventQueryAPI(t *testing.T) {
 				t.Fatalf("status = %d", status)
 			}
 			assertAPIEventIDs(t, page.Events, test.want...)
+			if page.Total != int64(len(test.want)) {
+				t.Fatalf("page total = %d, want %d", page.Total, len(test.want))
+			}
 			if page.Events == nil {
 				t.Fatal("events must be an empty array, not null")
 			}
@@ -690,7 +710,7 @@ func seedAPIEventStoreAt(t *testing.T, dbPath string, events ...logd.Event) {
 	}
 
 	deadline := time.Now().Add(5 * time.Second)
-	for srv.Stats().Persisted < uint64(len(events)) {
+	for srv.Stats().Persisted+srv.Stats().AllowlistIgnored < uint64(len(events)) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out persisting events: %+v", srv.Stats())
 		}

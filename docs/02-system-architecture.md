@@ -219,7 +219,7 @@ sequenceDiagram
             M-->>N: 继续
             N->>O: 转发请求
             O-->>C: 响应
-            M-->>E: 攻击/观察/白名单/例外事件
+            M-->>E: 攻击/观察/例外事件
         end
     end
 ```
@@ -227,6 +227,7 @@ sequenceDiagram
 关键语义：
 
 - 手动封禁、自动封禁、白名单、GeoIP、HTTP 限制与 CC 在 Body 读取前执行；
+- 白名单放行仅用于路由与绕过，不进入攻击日志、归档、导出或事件统计；
 - `waf.common` 与 `waf.vuln` 的 Header/Query/Cookie 命中先产生，再与 Body 命中合并聚合；
 - 默认 Body 模式为 `stream`，`stream_forward=false` 时 NGINX 先缓冲，命中前上游看到 0 字节；
 - `stream_forward=true` 时命中前可能已有前缀到达上游，事件记录 `bytes_forwarded_before_block`；

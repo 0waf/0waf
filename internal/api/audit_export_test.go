@@ -116,10 +116,20 @@ func TestAuditExportDefaultJSONLAndAuditEntry(t *testing.T) {
 	if len(entries) != 3 {
 		t.Fatalf("JSONL entries = %d, want 3: %s", len(entries), body)
 	}
-	if entries[0].Action != "policy.validate" ||
-		entries[1].Action != "listener.create" ||
-		entries[2].Action != "site.create" {
+	if entries[0].Action != "策略操作" ||
+		entries[1].Action != "创建监听器" ||
+		entries[2].Action != "创建站点" {
 		t.Fatalf("JSONL order = %s, %s, %s", entries[0].Action, entries[1].Action, entries[2].Action)
+	}
+	if entries[0].ResourceType != "策略" ||
+		entries[1].ResourceType != "监听器" ||
+		entries[2].ResourceType != "站点" ||
+		entries[2].Result != "成功" ||
+		!strings.Contains(string(entries[1].Detail), `"端口":443`) ||
+		!strings.Contains(string(entries[2].Detail), `"备注"`) ||
+		!strings.Contains(string(entries[2].Detail), `"密码"`) ||
+		strings.Contains(string(entries[2].Detail), `"password"`) {
+		t.Fatalf("JSONL translated entries = %+v", entries)
 	}
 	if !strings.Contains(string(entries[2].Detail), "[REDACTED]") ||
 		strings.Contains(string(entries[2].Detail), "jsonl-secret") {
@@ -238,15 +248,22 @@ func TestAuditExportCSVQuotingAndInjection(t *testing.T) {
 	}
 	for _, required := range []string{
 		`'=SUM(A1:A2)`,
-		`'+action`,
-		`'-res`,
 		`'@cmd`,
 		`"req,2"`,
 		`"agent,""quoted"""`,
 		`[REDACTED]`,
+		`其他操作`,
+		`创建站点`,
+		`创建监听器`,
+		`内容冲突`,
 	} {
 		if !strings.Contains(raw, required) {
 			t.Fatalf("CSV output missing %q:\n%s", required, raw)
+		}
+	}
+	for _, removedRaw := range []string{`'+action`, `'-res`, "csv-secret"} {
+		if strings.Contains(raw, removedRaw) {
+			t.Fatalf("CSV output retained raw value %q:\n%s", removedRaw, raw)
 		}
 	}
 	if strings.Contains(raw, "csv-secret") {
@@ -279,21 +296,27 @@ func TestAuditExportCSVQuotingAndInjection(t *testing.T) {
 		t.Fatal("formula CSV row not found")
 	}
 	if formulaRecord[2] != `'=SUM(A1:A2)` ||
-		formulaRecord[3] != `'+action` ||
-		formulaRecord[4] != `'-res` ||
+		formulaRecord[3] != "其他操作" ||
+		formulaRecord[4] != "其他" ||
 		formulaRecord[5] != `'@cmd` ||
 		formulaRecord[7] != "192.0.2.1" ||
 		formulaRecord[8] != `agent,"quoted"` ||
-		formulaRecord[9] != store.AuditResultFailure ||
-		formulaRecord[10] != "conflict" ||
+		formulaRecord[9] != "失败" ||
+		formulaRecord[10] != "内容冲突" ||
 		formulaRecord[11] != "before" ||
 		formulaRecord[12] != "after" {
 		t.Fatalf("formula CSV row = %v", formulaRecord)
 	}
-	if !strings.Contains(formulaRecord[13], "[REDACTED]") ||
-		!strings.Contains(formulaRecord[13], `"comma":"a,b"`) ||
-		strings.Contains(formulaRecord[13], "csv-secret") {
-		t.Fatalf("formula CSV detail = %q", formulaRecord[13])
+	var formulaDetail map[string]any
+	if err := json.Unmarshal([]byte(formulaRecord[13]), &formulaDetail); err != nil {
+		t.Fatalf("formula CSV detail is not translated JSON: %q: %v", formulaRecord[13], err)
+	}
+	if formulaDetail["密码"] != "[REDACTED]" ||
+		formulaDetail["备注"] != "ROW-CONTENT-MARKER-CSV" ||
+		formulaDetail["comma"] != "a,b" ||
+		formulaDetail["quote"] != `he said "hi"` ||
+		formulaDetail["password"] != nil {
+		t.Fatalf("formula CSV detail = %#v", formulaDetail)
 	}
 
 	page, err := env.st.QueryAuditLogs(t.Context(), store.AuditQuery{

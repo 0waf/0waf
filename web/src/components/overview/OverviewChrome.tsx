@@ -15,8 +15,6 @@ import {
 } from 'lucide-react';
 import type {
   EventStats,
-  RuleCatalog,
-  RuleFeedStatus,
   Site,
   SystemStatus,
   TrafficStats,
@@ -33,7 +31,9 @@ import {
   type OverviewRange,
   type RuleFeedSummary,
 } from '../../lib/overviewPresentation';
-import { AdvancedDetails, InlineNote, KvRow, SectionHeading } from '../ui';
+import { InlineNote, SectionHeading } from '../ui';
+import { usePageSubtitle } from '../PageChrome';
+import { PageToolbar } from '../PageToolbar';
 import { MiniSegmentedBar } from './OverviewCharts';
 
 function KpiCard({
@@ -83,48 +83,49 @@ export function OverviewHeader({
   updatedAt: string | null;
   summary: string;
 }) {
+  usePageSubtitle('确认防护状态、真实请求与拦截趋势，以及需要处理的配置风险。');
   return (
-    <div className="page-head overview-head">
-      <div>
-        <p className="eyebrow">运行概览</p>
-        <h1 className="page-title">总览</h1>
-        <p className="page-subtitle">
-          确认防护状态、真实请求与拦截趋势，以及需要处理的配置风险。
-        </p>
-        <p className="overview-summary">{summary}</p>
-      </div>
-      <div className="actions overview-actions">
-        <div className="segmented-range" role="group" aria-label="统计时间范围">
-          {OVERVIEW_RANGE_OPTIONS.map((option) => (
+    <>
+      <h1 className="sr-only">总览</h1>
+      <PageToolbar
+        className="overview-toolbar"
+        leading={<p className="overview-summary">{summary}</p>}
+        actions={(
+          <>
+            <div className="segmented-range" role="group" aria-label="统计时间范围">
+              {OVERVIEW_RANGE_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={`segmented-option ${range === option.value ? 'active' : ''}`}
+                  aria-pressed={range === option.value}
+                  onClick={() => onRangeChange(option.value)}
+                >
+                  {option.shortLabel}
+                </button>
+              ))}
+            </div>
             <button
-              key={option.value}
               type="button"
-              className={`segmented-option ${range === option.value ? 'active' : ''}`}
-              aria-pressed={range === option.value}
-              onClick={() => onRangeChange(option.value)}
+              className="button small"
+              onClick={onRefresh}
+              disabled={refreshing}
             >
-              {option.shortLabel}
+              <RefreshCw size={14} className={refreshing ? 'spin' : undefined} aria-hidden="true" />
+              {refreshing ? '刷新中…' : '刷新'}
             </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className="button"
-          onClick={onRefresh}
-          disabled={refreshing}
-        >
-          <RefreshCw size={15} className={refreshing ? 'spin' : undefined} aria-hidden="true" />
-          {refreshing ? '刷新中…' : '刷新'}
-        </button>
-        <Link className="button" to="/system">系统状态</Link>
-        <Link className="button primary" to="/sites"><Globe2 size={15} /> 防护站点</Link>
-        {updatedAt && (
-          <span className="toolbar-meta overview-updated" title={formatDateTime(updatedAt)}>
-            更新于 {formatClockLabel(updatedAt)}
-          </span>
+            <Link className="button small" to="/system">系统状态</Link>
+            <Link className="button small primary" to="/sites"><Globe2 size={14} /> 防护站点</Link>
+            {updatedAt && (
+              <span className="toolbar-meta overview-updated" title={formatDateTime(updatedAt)}>
+                更新于 {formatClockLabel(updatedAt)}
+              </span>
+            )}
+          </>
         )}
-      </div>
-    </div>
+        actionsLabel="总览操作"
+      />
+    </>
   );
 }
 
@@ -383,216 +384,5 @@ function ActivityIcon() {
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M3 12h4l3 8 4-16 3 8h4" />
     </svg>
-  );
-}
-
-function RawCounts({ items }: { items: Array<{ key: string; count: number }> }) {
-  if (items.length === 0) return <span>—</span>;
-  return (
-    <code>
-      {items.map((item) => `${item.key || '(empty)'}=${item.count}`).join(' · ')}
-    </code>
-  );
-}
-
-function RawSiteCounts({
-  items,
-}: {
-  items: Array<{
-    key: string;
-    total: number;
-    blocked: number;
-    observed: number;
-    allowed: number;
-    would_block: number;
-  }>;
-}) {
-  if (items.length === 0) return <span>—</span>;
-  return (
-    <code>
-      {items
-        .map((item) =>
-          `${item.key}=${item.total}(blocked=${item.blocked},observed=${item.observed},allowed=${item.allowed},would_block=${item.would_block})`)
-        .join(' · ')}
-    </code>
-  );
-}
-
-export function OverviewTechnicalDetails({
-  system,
-  eventStats,
-  trafficStats,
-  ruleFeed,
-  rules,
-}: {
-  system?: SystemStatus;
-  eventStats?: EventStats;
-  trafficStats?: TrafficStats;
-  ruleFeed?: RuleFeedStatus;
-  rules?: RuleCatalog;
-}) {
-  return (
-    <div className="overview-technical">
-      <AdvancedDetails summary="技术详情与统计口径">
-        <div className="stack gap-14">
-          <div className="stack gap-8">
-            <SectionHeading>系统与部署</SectionHeading>
-            <dl className="kv">
-              <KvRow label="服务">
-                <span className="mono">
-                  {system ? `${system.service}/${system.role} v${system.version}` : '—'}
-                </span>
-              </KvRow>
-              <KvRow label="原始状态">
-                <span className="mono">
-                  {system ? `${system.status} · 运行 ${formatDateTime(system.time)}` : '—'}
-                </span>
-              </KvRow>
-              <KvRow label="控制存储">
-                <span className="mono">
-                  {system ? `${system.storage?.driver || '—'} ${system.storage?.status || '—'} (${system.storage?.journal_mode || '—'})` : '—'}
-                </span>
-              </KvRow>
-              <KvRow label="规则数据">
-                <span className="mono">
-                  {system ? `v${system.pack?.format_version ?? '—'} ${system.pack?.status || '—'}` : '—'}
-                </span>
-              </KvRow>
-              <KvRow label="事件服务">
-                <span className="mono">
-                  {system ? `${system.events?.status || '—'}${system.events?.detail ? ` · ${system.events.detail}` : ''}` : '—'}
-                </span>
-              </KvRow>
-              <KvRow label="部署器">
-                <span className="mono">
-                  {system
-                    ? `${system.deployer?.transport || '—'} ${system.deployer?.status || '—'} · drift=${system.deployer?.drift?.state || '未上报'}${system.deployer?.drift?.detail ? ` (${system.deployer.drift.detail})` : ''}`
-                    : '—'}
-                </span>
-              </KvRow>
-              <KvRow label="安全与审计">
-                <span className="mono">
-                  {system
-                    ? `auth=${system.auth ? (system.auth.enabled ? 'enabled' : 'disabled') : 'unknown'} audit=${system.audit?.status || '—'} certificates=${system.certificates?.status || '—'}`
-                    : '—'}
-                </span>
-              </KvRow>
-              <KvRow label="日志外发">
-                <span className="mono">
-                  {system
-                    ? `${system.syslog?.status || '未知'} · enabled=${String(system.syslog?.enabled ?? false)} connected=${String(system.syslog?.connected ?? false)} dropped=${system.syslog?.dropped ?? 0}`
-                    : '—'}
-                </span>
-              </KvRow>
-            </dl>
-          </div>
-
-          <div className="stack gap-8">
-            <SectionHeading>流量采样口径</SectionHeading>
-            <dl className="kv">
-              <KvRow label="指标来源">
-                <span className="mono">{trafficStats ? `${trafficStats.metric_source} · ${trafficStats.bucket}` : '—'}</span>
-              </KvRow>
-              <KvRow label="统计口径">
-                <span>{trafficStats?.notice || '尚未读取流量统计。'}</span>
-              </KvRow>
-              <KvRow label="采样状态">
-                <span className="mono">
-                  {trafficStats
-                    ? `${trafficStats.sampler.status} · 间隔 ${trafficStats.sampler.interval_seconds}s · 保留 ${trafficStats.sampler.retention_seconds}s · failures=${trafficStats.sampler.consecutive_failures}`
-                    : '—'}
-                </span>
-              </KvRow>
-              <KvRow label="采样时间">
-                <span className="mono">
-                  {trafficStats
-                    ? `first=${trafficStats.sampler.first_success_at || '—'} last=${trafficStats.sampler.last_success_at || '—'} attempted=${trafficStats.sampler.last_sample_at || '—'}`
-                    : '—'}
-                </span>
-              </KvRow>
-              {trafficStats?.sampler.last_error && (
-                <KvRow label="最近采样错误">
-                  <code>{trafficStats.sampler.last_error}</code>
-                </KvRow>
-              )}
-              {trafficStats && (
-                <>
-                  <KvRow label="当前窗口">
-                    <span className="mono">
-                      {trafficStats.from} — {trafficStats.to} · requests={trafficStats.total_requests} blocked={trafficStats.blocked} observed={trafficStats.observed} allowed={trafficStats.allowed} samples={trafficStats.samples}
-                    </span>
-                  </KvRow>
-                  <KvRow label="上一窗口">
-                    <span className="mono">
-                      {trafficStats.previous.from} — {trafficStats.previous.to} · requests={trafficStats.previous.total_requests} blocked={trafficStats.previous.blocked} samples={trafficStats.previous.samples}
-                    </span>
-                  </KvRow>
-                </>
-              )}
-            </dl>
-          </div>
-
-          <div className="stack gap-8">
-            <SectionHeading>事件统计口径</SectionHeading>
-            <dl className="kv">
-              <KvRow label="统计来源">
-                <span className="mono">{eventStats?.metric_source || 'stored_waf_events'}</span>
-              </KvRow>
-              <KvRow label="统计口径">
-                <span>{eventStats?.notice || '统计来自已存储事件，非全部访问流量。'}</span>
-              </KvRow>
-              <KvRow label="当前窗口">
-                <span className="mono">
-                  {eventStats
-                    ? `${eventStats.from} — ${eventStats.to} · bucket=${eventStats.bucket} would_block=${eventStats.would_block}`
-                    : '—'}
-                </span>
-              </KvRow>
-              <KvRow label="上一窗口">
-                <span className="mono">
-                  {eventStats?.previous
-                    ? `${eventStats.previous.from} — ${eventStats.previous.to} · total=${eventStats.previous.total_events} blocked=${eventStats.previous.blocked} observed=${eventStats.previous.observed} allowed=${eventStats.previous.allowed}`
-                    : '—'}
-                </span>
-              </KvRow>
-              <KvRow label="原始类型分布"><RawCounts items={eventStats?.by_family ?? []} /></KvRow>
-              <KvRow label="原始阶段分布"><RawCounts items={eventStats?.by_stage ?? []} /></KvRow>
-              <KvRow label="原始规则命中"><RawCounts items={eventStats?.top_rules ?? []} /></KvRow>
-              <KvRow label="原始站点分布"><RawSiteCounts items={eventStats?.by_site ?? []} /></KvRow>
-            </dl>
-          </div>
-
-          <div className="stack gap-8">
-            <SectionHeading>规则更新</SectionHeading>
-            <dl className="kv">
-              <KvRow label="规则目录">
-                <span className="mono">
-                  {rules
-                    ? `vuln=${rules.vuln?.length ?? 0} common=${rules.common?.length ?? 0} families=${rules.families?.length ?? 0}`
-                    : '—'}
-                </span>
-              </KvRow>
-              <KvRow label="规则源状态">
-                <span className="mono">
-                  {ruleFeed
-                    ? `source=${ruleFeed.source || '—'} channel=${ruleFeed.channel || '—'} sequence=${ruleFeed.active_sequence}/${ruleFeed.current_sequence} configured=${String(ruleFeed.configured)} public_key=${String(ruleFeed.public_key_configured)}`
-                    : '—'}
-                </span>
-              </KvRow>
-              <KvRow label="检查与版本">
-                <span className="mono">
-                  {ruleFeed
-                    ? `last_check=${ruleFeed.last_check_at || '—'} last_status=${ruleFeed.last_status || '—'} ruleset=${ruleFeed.current_ruleset_version || '—'} history=${ruleFeed.history?.length ?? 0}`
-                    : '—'}
-                </span>
-              </KvRow>
-              {ruleFeed?.last_error && (
-                <KvRow label="最近规则错误"><code>{ruleFeed.last_error}</code></KvRow>
-              )}
-            </dl>
-          </div>
-        </div>
-      </AdvancedDetails>
-    </div>
   );
 }

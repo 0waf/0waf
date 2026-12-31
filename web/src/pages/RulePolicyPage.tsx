@@ -39,6 +39,8 @@ import {
 } from '../components/policy/CustomRuleEditor';
 import { CustomRuleSummary } from '../components/policy/CustomRuleSummary';
 import { RuleCard } from '../components/policy/primitives';
+import { usePageSubtitle } from '../components/PageChrome';
+import { PageNotices, PageToolbar } from '../components/PageToolbar';
 import { useToast } from '../state/ToastContext';
 
 export function RulePolicyPage() {
@@ -74,6 +76,7 @@ export function RulePolicyPage() {
     [defaultDraft],
   );
   const sectionInvalid = policySectionInvalidMap(policyValidation);
+  usePageSubtitle('全局管理默认防护策略与自定义漏洞规则库；站点未覆盖时继承默认防护设置。');
 
 
   const startCreateRule = () => {
@@ -193,12 +196,7 @@ export function RulePolicyPage() {
   if (policyQuery.loading && !policyQuery.data) {
     return (
       <div className="page">
-        <div className="page-head">
-          <div>
-            <p className="eyebrow">防护策略</p>
-            <h1 className="page-title">防护策略</h1>
-          </div>
-        </div>
+        <h1 className="sr-only">防护策略</h1>
         <Panel><LoadingBlock rows={8} label="正在加载防护策略" /></Panel>
       </div>
     );
@@ -207,12 +205,7 @@ export function RulePolicyPage() {
   if (policyQuery.error && !policyQuery.data) {
     return (
       <div className="page">
-        <div className="page-head">
-          <div>
-            <p className="eyebrow">防护策略</p>
-            <h1 className="page-title">防护策略</h1>
-          </div>
-        </div>
+        <h1 className="sr-only">防护策略</h1>
         <Panel><ErrorState error={policyQuery.error} onRetry={policyQuery.reload} /></Panel>
       </div>
     );
@@ -222,7 +215,7 @@ export function RulePolicyPage() {
   const saveButton = (
     <button
       type="button"
-      className="button"
+      className="button small primary"
       onClick={saveDefault}
       disabled={savingDefault || Boolean(policyValidation && !policyValidation.valid)}
     >
@@ -232,35 +225,45 @@ export function RulePolicyPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">防护策略</p>
-          <h1 className="page-title">防护策略</h1>
-          <p className="page-subtitle">
-            全局管理默认防护策略与自定义漏洞规则库；站点未覆盖时继承默认防护设置。
-          </p>
-        </div>
-      </div>
+      <h1 className="sr-only">防护策略</h1>
 
-      {catalogQuery.data && catalogQuery.data.vuln.length === 0 && <EmptyRulesBanner />}
+      {catalogQuery.data && catalogQuery.data.vuln.length === 0 && (
+        <PageNotices>
+          <EmptyRulesBanner />
+        </PageNotices>
+      )}
 
-      <div className="tab-bar" role="tablist" aria-label="防护策略分区">
-        {POLICY_SECTIONS.map((section) => (
+      <PageToolbar
+        leading={(
+          <div className="tab-bar" role="tablist" aria-label="防护策略分区">
+            {POLICY_SECTIONS.map((section) => (
+              <button
+                key={section.id}
+                type="button"
+                role="tab"
+                id={`rule-policy-tab-${section.id}`}
+                aria-selected={activeSection === section.id}
+                aria-controls={`rule-policy-panel-${section.id}`}
+                className={`tab ${activeSection === section.id ? 'active' : ''}`}
+                onClick={() => setActiveSection(section.id)}
+              >
+                {section.label}
+                {sectionInvalid[section.id] && <Tag tone="danger">需修正</Tag>}
+              </button>
+            ))}
+          </div>
+        )}
+        actions={activeSection === 'custom' ? (
           <button
-            key={section.id}
             type="button"
-            role="tab"
-            id={`rule-policy-tab-${section.id}`}
-            aria-selected={activeSection === section.id}
-            aria-controls={`rule-policy-panel-${section.id}`}
-            className={`tab ${activeSection === section.id ? 'active' : ''}`}
-            onClick={() => setActiveSection(section.id)}
+            className="button small primary"
+            onClick={startCreateRule}
           >
-            {section.label}
-            {sectionInvalid[section.id] && <Tag tone="danger">需修正</Tag>}
+            <Plus size={14} /> 添加自定义规则
           </button>
-        ))}
-      </div>
+        ) : defaultDraft && policyValidation ? saveButton : undefined}
+        actionsLabel="防护策略操作"
+      />
 
       {activeSection !== 'custom' && defaultDraft && policyValidation && (
         <div
@@ -273,7 +276,6 @@ export function RulePolicyPage() {
             subtitle={activeSection === 'basics'
               ? '配置默认防护模式、故障策略、通用漏洞防护与漏洞防护规则；站点未显式覆盖时继承，保存后立即生效。'
               : '保存为全局默认配置；新建站点未显式修改时继承这些默认值。'}
-            action={saveButton}
           >
             <div className="panel-body stack gap-16">
               {renderPolicySection()}
@@ -291,11 +293,6 @@ export function RulePolicyPage() {
           <Panel
             title="自定义规则"
             subtitle="全局自定义漏洞规则库，支持置信度、检测字段、匹配方式、正则/字面量、requires 与 keys 锚定。"
-            action={(
-              <button type="button" className="button" onClick={startCreateRule}>
-                <Plus size={14} /> 添加自定义规则
-              </button>
-            )}
           >
             <div className="panel-body stack gap-16">
               {policyQuery.loading && !policyQuery.data && (

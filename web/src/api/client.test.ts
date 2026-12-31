@@ -401,6 +401,7 @@ describe('HttpClient system, listeners, certificates, events, auth, and audit', 
       .mockResolvedValueOnce(json({ events: [event], has_more: false }))
       .mockResolvedValueOnce(json(event))
       .mockResolvedValueOnce(json({ ...siteDetail, active_revision: 3 }, 200, { etag: '"site-3"' }))
+      .mockResolvedValueOnce(json({ ...siteDetail, active_revision: 4 }, 200, { etag: '"site-4"' }))
       .mockResolvedValueOnce(json({ audit_logs: [], has_more: false }));
     const page = await api.listSiteEvents('site_01', {
       action: 'block',
@@ -418,6 +419,14 @@ describe('HttpClient system, listeners, certificates, events, auth, and audit', 
     expect(updated.active_revision).toBe(3);
     call = lastCall();
     expect(call.url.pathname).toBe('/api/v1/sites/site_01/events/evt_01/exception');
+    expect(call.init.method).toBe('POST');
+    expect(new Headers(call.init.headers).get('x-csrf-token')).toBe('csrf-events');
+    expect(JSON.parse(String(call.init.body))).toEqual({});
+
+    const allowlisted = await api.createEventAllowlist('site_01', 'evt_01');
+    expect(allowlisted.active_revision).toBe(4);
+    call = lastCall();
+    expect(call.url.pathname).toBe('/api/v1/sites/site_01/events/evt_01/allowlist');
     expect(call.init.method).toBe('POST');
     expect(new Headers(call.init.headers).get('x-csrf-token')).toBe('csrf-events');
     expect(JSON.parse(String(call.init.body))).toEqual({});

@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 
 describe('event detail evidence view', () => {
-  it('renders the readable summary, request details, every hit with matched content, and collapsed technical details', async () => {
+  it('renders the readable summary, request details, and every hit without internal technical details', async () => {
     installFetch({ event });
 
     renderDetail();
@@ -29,11 +29,8 @@ describe('event detail evidence view', () => {
         .toHaveTextContent('联合查询注入');
     });
 
-    const pageHead = screen.getByRole('heading', { name: '事件详情' }).closest('.page-head');
-    expect(pageHead).toHaveTextContent(formatDateTime(event.ts));
-    expect(pageHead).toHaveTextContent('阻断');
-    expect(pageHead).toHaveTextContent('shop.example');
-    expect(pageHead).toHaveTextContent('联合查询注入');
+    expect(document.querySelector('.page-head')).toBeNull();
+    expect(screen.getByRole('heading', { name: '事件详情' })).toHaveClass('sr-only');
 
     const summary = screen.getByRole('heading', { name: '事件摘要' })
       .closest('section') as HTMLElement;
@@ -122,25 +119,11 @@ describe('event detail evidence view', () => {
     expect(hitsPanel).not.toHaveTextContent('medium');
     expect(hitsPanel).not.toHaveTextContent('low');
 
-    const techDetails = screen.getByText('技术详情').closest('details') as HTMLElement;
-    expect(techDetails).not.toHaveAttribute('open');
-    expect(within(techDetails).getByText('evt_newest')).toBeInTheDocument();
-    expect(within(techDetails).getByText('req_newest')).toBeInTheDocument();
-    expect(within(techDetails).getByText('site_1')).toBeInTheDocument();
-    expect(within(techDetails).getByText('exc_newest')).toBeInTheDocument();
-    expect(within(techDetails).getByText('sha256:pack123')).toBeInTheDocument();
-    expect(within(techDetails).getByText('v7')).toBeInTheDocument();
-    expect(within(techDetails).getByText('v1')).toBeInTheDocument();
-    expect(within(techDetails).getByText('attack')).toBeInTheDocument();
-    expect(within(techDetails).getByText('通用规则检测')).toBeInTheDocument();
-    expect(techDetails.textContent).not.toContain('部署 ID');
-    expect(techDetails.textContent).not.toContain('deployment_id');
-    expect(techDetails.textContent).not.toContain('request_sample');
-    expect(within(techDetails).getByRole('link', { name: '查看站点配置' })).toHaveAttribute(
+    expect(screen.queryByText('技术详情')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '查看站点配置' })).toHaveAttribute(
       'href',
       '/sites/site_1',
     );
-    expect(within(techDetails).queryByRole('link', { name: /部署/ })).not.toBeInTheDocument();
 
     for (const panel of [summary, requestPanel, hitsPanel]) {
       expect(panel.textContent).not.toContain('evt_newest');
@@ -154,6 +137,11 @@ describe('event detail evidence view', () => {
       expect(panel.textContent).not.toContain('super-secret-token');
     }
     expect(document.body.textContent).not.toContain('super-secret-token');
+    expect(document.body.textContent).not.toContain('evt_newest');
+    expect(document.body.textContent).not.toContain('req_newest');
+    expect(document.body.textContent).not.toContain('site_1');
+    expect(document.body.textContent).not.toContain('exc_newest');
+    expect(document.body.textContent).not.toContain('sha256:pack123');
     expect(document.body.textContent).not.toContain('No unredacted sample');
     expect(document.body.textContent).not.toContain('隐私与请求样本');
     expect(document.body.textContent).not.toContain('/api/v1');
@@ -202,10 +190,8 @@ describe('event detail evidence view', () => {
     renderDetail('evt_fallback');
     expect(await screen.findByRole('heading', { name: '请求详情' })).toBeInTheDocument();
 
-    const pageHead = screen.getByRole('heading', { name: '事件详情' }).closest('.page-head');
-    expect(pageHead).toHaveTextContent('服务端站点名');
-    expect(pageHead).toHaveTextContent('服务端规则名');
-    expect(pageHead).toHaveTextContent('观察');
+    expect(document.querySelector('.page-head')).toBeNull();
+    expect(screen.getByRole('heading', { name: '事件详情' })).toHaveClass('sr-only');
 
     const summary = screen.getByRole('heading', { name: '事件摘要' })
       .closest('section') as HTMLElement;

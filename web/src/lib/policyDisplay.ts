@@ -33,9 +33,16 @@ const regionNames = typeof Intl.DisplayNames === 'function'
   ? new Intl.DisplayNames(['zh-CN'], { type: 'region' })
   : null;
 
+const COUNTRY_NAME_OVERRIDES: Record<string, string> = {
+  TW: '中国台湾',
+};
+
 export function countryDisplayName(code: string): string {
+  const normalized = code.trim().toUpperCase();
+  const override = COUNTRY_NAME_OVERRIDES[normalized];
+  if (override) return override;
   try {
-    return regionNames?.of(code) ?? code;
+    return regionNames?.of(normalized) ?? code;
   } catch {
     return code;
   }
@@ -79,6 +86,24 @@ export const FAIL_MODE_OPTIONS = [
   { value: 'closed', label: POLICY_LABELS.failMode.closed },
 ] as const;
 
+export const BLOCK_LEVEL_OPTIONS = [
+  {
+    value: 'high',
+    label: POLICY_LABELS.blockLevel.high,
+    description: '仅高置信度命中时阻断',
+  },
+  {
+    value: 'medium',
+    label: POLICY_LABELS.blockLevel.medium,
+    description: '高或中置信度命中时阻断',
+  },
+  {
+    value: 'low',
+    label: POLICY_LABELS.blockLevel.low,
+    description: '高/中置信度命中，或同一请求命中 2 条及以上不同规则时阻断',
+  },
+] as const;
+
 function labelFrom<K extends keyof typeof POLICY_LABELS>(
   table: K,
   value: string,
@@ -96,6 +121,10 @@ export function failModeLabel(value: string): string {
 
 export function blockLevelLabel(value: string): string {
   return labelFrom('blockLevel', value);
+}
+
+export function blockLevelDescription(value: string): string {
+  return BLOCK_LEVEL_OPTIONS.find((option) => option.value === value)?.description ?? '';
 }
 
 export function pathTypeLabel(value: string): string {

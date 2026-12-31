@@ -46,7 +46,7 @@ func buildEventCSVColumns() []eventCSVColumn {
 		{"policy_revision", func(e logd.Event) string { return strconv.FormatInt(e.PolicyRevision, 10) }},
 		{"pack_id", func(e logd.Event) string { return csvSafeCell(e.PackID) }},
 		{"action", func(e logd.Event) string { return csvSafeCell(e.Action) }},
-		{"would_block", func(e logd.Event) string { return strconv.FormatBool(e.WouldBlock) }},
+		{"would_block", func(e logd.Event) string { return eventBoolExportLabel(e.WouldBlock) }},
 		{"status", func(e logd.Event) string { return strconv.Itoa(e.Status) }},
 		{"stage", func(e logd.Event) string { return csvSafeCell(e.Stage) }},
 		{"rule_set", func(e logd.Event) string { return csvSafeCell(e.RuleSet) }},
@@ -55,7 +55,7 @@ func buildEventCSVColumns() []eventCSVColumn {
 		{"field", func(e logd.Event) string { return csvSafeCell(e.Field) }},
 		{"field_offset", func(e logd.Event) string { return strconv.FormatInt(e.FieldOffset, 10) }},
 		{"confidence", func(e logd.Event) string { return csvSafeCell(e.Confidence) }},
-		{"decode_path", func(e logd.Event) string { return csvSafeCell(strings.Join(e.DecodePath, ">")) }},
+		{"decode_path", func(e logd.Event) string { return csvSafeCell(strings.Join(e.DecodePath, " → ")) }},
 		{"trusted_client_ip", func(e logd.Event) string { return csvSafeCell(e.TrustedClientIP) }},
 		{"country", func(e logd.Event) string { return csvSafeCell(e.Country) }},
 		{"host", func(e logd.Event) string { return csvSafeCell(e.Host) }},
@@ -103,11 +103,11 @@ func eventRequestCSVColumns() []eventCSVColumn {
 			return strconv.FormatInt(req.BodyBytes, 10)
 		}),
 		requestCSVColumn("request_body_truncated", func(req *logd.Request) string {
-			return strconv.FormatBool(req.BodyTruncated)
+			return eventBoolExportLabel(req.BodyTruncated)
 		}),
 		requestCSVColumn("request_body_excerpt", func(req *logd.Request) string { return req.BodyExcerpt }),
 		requestCSVColumn("request_truncated", func(req *logd.Request) string {
-			return strconv.FormatBool(req.Truncated)
+			return eventBoolExportLabel(req.Truncated)
 		}),
 	}
 }
@@ -309,6 +309,7 @@ func encodeEventsCSV(events []logd.Event) ([]byte, error) {
 	rows := make([][]string, 0, len(events))
 	for _, event := range events {
 		event = logd.RedactEventForExport(event)
+		event = translateEventForExport(event)
 		row := make([]string, len(eventCSVColumns))
 		for i, column := range eventCSVColumns {
 			row[i] = column.cell(event)
@@ -338,6 +339,7 @@ func encodeEventsJSONL(events []logd.Event) ([]byte, error) {
 	encoder.SetEscapeHTML(false)
 	for _, event := range events {
 		event = logd.RedactEventForExport(event)
+		event = translateEventForExport(event)
 		if err := encoder.Encode(event); err != nil {
 			return nil, err
 		}

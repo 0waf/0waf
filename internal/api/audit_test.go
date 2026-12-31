@@ -60,6 +60,9 @@ func TestAuditLogsForManagementWritesAndQueryAPI(t *testing.T) {
 	if len(page.AuditLogs) < 3 {
 		t.Fatalf("audit logs = %+v", page.AuditLogs)
 	}
+	if page.Total != int64(len(page.AuditLogs)) {
+		t.Fatalf("audit total = %d, want %d", page.Total, len(page.AuditLogs))
+	}
 	var (
 		sawListener bool
 		sawSiteOK   bool
@@ -104,6 +107,9 @@ func TestAuditLogsForManagementWritesAndQueryAPI(t *testing.T) {
 		t.Fatalf("filtered audit logs = %d, body = %s", resp.StatusCode, body)
 	}
 	filtered := decodeJSON[store.AuditPage](t, body)
+	if filtered.Total != int64(len(filtered.AuditLogs)) || filtered.Total < 2 {
+		t.Fatalf("filtered audit total = %d, rows = %d", filtered.Total, len(filtered.AuditLogs))
+	}
 	for _, entry := range filtered.AuditLogs {
 		if entry.Action != "site.create" {
 			t.Fatalf("filtered audit entry = %+v", entry)

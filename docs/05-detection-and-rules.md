@@ -306,6 +306,8 @@ if block_level == low and distinct_rule_ids >= 2: block
 else allow
 ```
 
+控制台“通用漏洞防护档位”选项直接展示对应解释：`high` 仅高置信度命中阻断，`medium` 高或中置信度命中阻断，`low` 在高/中置信度之外，同一请求命中 2 条及以上不同规则时也阻断。
+
 补充规则：
 
 - 命中去重键为 `rule_id + field + decode_path`；

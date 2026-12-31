@@ -62,6 +62,7 @@ type EventQuery struct {
 // HasMore is true.
 type EventPage struct {
 	Events     []Event `json:"events"`
+	Total      int64   `json:"total"`
 	NextCursor string  `json:"next_cursor,omitempty"`
 	HasMore    bool    `json:"has_more"`
 }
@@ -352,11 +353,26 @@ func (r *EventReader) QueryEventsNormalized(
 	if err != nil {
 		return EventPage{}, err
 	}
-	page := EventPage{Events: events, HasMore: hasMore}
+	total, err := r.countEvents(ctx, query)
+	if err != nil {
+		return EventPage{}, err
+	}
+	page := EventPage{Events: events, Total: total, HasMore: hasMore}
 	if hasMore {
 		page.NextCursor = encodeEventCursor(lastTS, lastID)
 	}
 	return page, nil
+}
+
+func (r *EventReader) countEvents(ctx context.Context, query EventQuery) (int64, error) {
+	// Cursor pagination narrows one page, not the total matching result set.
+	query.Cursor = ""
+	sqlText, args := buildEventCountSQL(query)
+	var total int64
+	if err := r.db.QueryRowContext(ctx, sqlText, args...).Scan(&total); err != nil {
+		return 0, fmt.Errorf("count events: %w", err)
+	}
+	return total, nil
 }
 
 // buildEventQuerySQL builds the bounded newest-first select shared by list
@@ -369,6 +385,27 @@ func buildEventQuerySQL(
 	cursorID string,
 	limit int,
 ) (string, []any) {
+	where, args := buildEventWhereSQL(query, cursorTS, cursorID)
+	var sqlText strings.Builder
+	sqlText.WriteString("SELECT payload_json, ts_unix_ms, event_id FROM events WHERE ")
+	sqlText.WriteString(where)
+	sqlText.WriteString(" ORDER BY ts_unix_ms DESC, event_id DESC LIMIT ?")
+	args = append(args, limit)
+	return sqlText.String(), args
+}
+
+// buildEventCountSQL counts all events matching the same filters as the list
+// query while ignoring cursor pagination.
+func buildEventCountSQL(query EventQuery) (string, []any) {
+	where, args := buildEventWhereSQL(query, 0, "")
+	return "SELECT COUNT(*) FROM events WHERE " + where, args
+}
+
+func buildEventWhereSQL(
+	query EventQuery,
+	cursorTS int64,
+	cursorID string,
+) (string, []any) {
 	conditions := make([]string, 0, 12)
 	args := make([]any, 0, 14)
 	addCondition := func(condition string, values ...any) {
@@ -376,6 +413,8 @@ func buildEventQuerySQL(
 		args = append(args, values...)
 	}
 
+	// Whitelist bypass records are routing decisions, not attack-log entries.
+	addCondition("stage <> ?", "allowlist")
 	if query.SiteID != "" {
 		addCondition("site_id = ?", query.SiteID)
 	}
@@ -430,16 +469,7 @@ func buildEventQuerySQL(
 			cursorTS, cursorTS, cursorID,
 		)
 	}
-
-	var sqlText strings.Builder
-	sqlText.WriteString("SELECT payload_json, ts_unix_ms, event_id FROM events")
-	if len(conditions) > 0 {
-		sqlText.WriteString(" WHERE ")
-		sqlText.WriteString(strings.Join(conditions, " AND "))
-	}
-	sqlText.WriteString(" ORDER BY ts_unix_ms DESC, event_id DESC LIMIT ?")
-	args = append(args, limit)
-	return sqlText.String(), args
+	return strings.Join(conditions, " AND "), args
 }
 
 // scanEventRow reads the shared (payload_json, ts_unix_ms, event_id) projection

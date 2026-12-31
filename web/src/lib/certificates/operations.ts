@@ -8,8 +8,6 @@ export interface DetailOperationNotice {
 }
 
 export interface CertificateToast {
-  success: (title: string, message?: string) => void;
-  info: (title: string, message?: string) => void;
   error: (title: string, message?: unknown) => void;
 }
 
@@ -60,26 +58,4 @@ export function recoverCertificateMutation(
     reloadList();
   }
   return undefined;
-}
-
-/** Copies a certificate or key path and keeps operator-facing clipboard feedback. */
-export async function copyCertificatePath(
-  toast: CertificateToast,
-  label: string,
-  value: string,
-): Promise<void> {
-  if (!value) {
-    toast.info('没有可复制的路径');
-    return;
-  }
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(value);
-      toast.success(`已复制${label}`, '已复制到剪贴板。');
-    } else {
-      toast.info(`请手动复制${label}`, '请在技术详情中选择路径复制。');
-    }
-  } catch {
-    toast.error('复制路径失败', '请稍后重试。');
-  }
 }

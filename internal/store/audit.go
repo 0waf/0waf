@@ -98,6 +98,7 @@ type AuditQuery struct {
 // AuditPage is one newest-first page of audit logs.
 type AuditPage struct {
 	AuditLogs  []AuditEntry `json:"audit_logs"`
+	Total      int64        `json:"total"`
 	NextCursor string       `json:"next_cursor,omitempty"`
 	HasMore    bool         `json:"has_more"`
 }
@@ -239,7 +240,7 @@ func (s *Store) QueryAuditLogsNormalized(
 	ctx context.Context,
 	query AuditQuery,
 ) (AuditPage, error) {
-	return s.queryAuditLogsNormalized(ctx, query)
+	return s.queryAuditLogsNormalized(ctx, query, true)
 }
 
 // QueryAuditLogsExportNormalized runs an export query for a normalized query.
@@ -247,7 +248,7 @@ func (s *Store) QueryAuditLogsExportNormalized(
 	ctx context.Context,
 	query AuditQuery,
 ) (AuditPage, error) {
-	return s.queryAuditLogsNormalized(ctx, query)
+	return s.queryAuditLogsNormalized(ctx, query, false)
 }
 
 const auditLogColumns = `id, ts, actor, action, resource_type, resource_id, request_id,
@@ -280,44 +281,14 @@ func scanAuditEntryWithDetail(row rowScanner) (AuditEntry, string, error) {
 func (s *Store) queryAuditLogsNormalized(
 	ctx context.Context,
 	normalized AuditQuery,
+	withTotal bool,
 ) (AuditPage, error) {
-	var (
-		sqlBuilder strings.Builder
-		args       []any
-	)
-	sqlBuilder.WriteString(`
-		SELECT ` + auditLogColumns + `
-		FROM audit_logs
-		WHERE 1 = 1
-	`)
-	if normalized.Action != "" {
-		sqlBuilder.WriteString(" AND action = ?")
-		args = append(args, normalized.Action)
+	where, args, err := buildAuditWhereSQL(normalized, true)
+	if err != nil {
+		return AuditPage{}, err
 	}
-	if normalized.ResourceType != "" {
-		sqlBuilder.WriteString(" AND resource_type = ?")
-		args = append(args, normalized.ResourceType)
-	}
-	if normalized.Actor != "" {
-		sqlBuilder.WriteString(" AND actor = ?")
-		args = append(args, normalized.Actor)
-	}
-	if !normalized.From.IsZero() {
-		sqlBuilder.WriteString(" AND ts >= ?")
-		args = append(args, formatStoredTime(normalized.From))
-	}
-	if !normalized.To.IsZero() {
-		sqlBuilder.WriteString(" AND ts <= ?")
-		args = append(args, formatStoredTime(normalized.To))
-	}
-	if normalized.Cursor != "" {
-		cursorTS, cursorID, err := decodeAuditCursor(normalized.Cursor)
-		if err != nil {
-			return AuditPage{}, err
-		}
-		sqlBuilder.WriteString(" AND (ts < ? OR (ts = ? AND id < ?))")
-		args = append(args, formatStoredTime(cursorTS), formatStoredTime(cursorTS), cursorID)
-	}
+	var sqlBuilder strings.Builder
+	sqlBuilder.WriteString("SELECT " + auditLogColumns + " FROM audit_logs WHERE " + where)
 	sqlBuilder.WriteString(" ORDER BY ts DESC, id DESC LIMIT ?")
 	args = append(args, normalized.Limit+1)
 
@@ -355,7 +326,59 @@ func (s *Store) queryAuditLogsNormalized(
 		last := page.AuditLogs[len(page.AuditLogs)-1]
 		page.NextCursor = encodeAuditCursor(last.TS, last.ID)
 	}
+	if withTotal {
+		countQuery := normalized
+		countQuery.Cursor = ""
+		countWhere, countArgs, err := buildAuditWhereSQL(countQuery, false)
+		if err != nil {
+			return AuditPage{}, err
+		}
+		if err := s.db.QueryRowContext(
+			ctx,
+			"SELECT COUNT(*) FROM audit_logs WHERE "+countWhere,
+			countArgs...,
+		).Scan(&page.Total); err != nil {
+			return AuditPage{}, fmt.Errorf("count audit logs: %w", err)
+		}
+	}
 	return page, nil
+}
+
+func buildAuditWhereSQL(
+	normalized AuditQuery,
+	withCursor bool,
+) (string, []any, error) {
+	conditions := []string{"1 = 1"}
+	args := make([]any, 0, 8)
+	if normalized.Action != "" {
+		conditions = append(conditions, "action = ?")
+		args = append(args, normalized.Action)
+	}
+	if normalized.ResourceType != "" {
+		conditions = append(conditions, "resource_type = ?")
+		args = append(args, normalized.ResourceType)
+	}
+	if normalized.Actor != "" {
+		conditions = append(conditions, "actor = ?")
+		args = append(args, normalized.Actor)
+	}
+	if !normalized.From.IsZero() {
+		conditions = append(conditions, "ts >= ?")
+		args = append(args, formatStoredTime(normalized.From))
+	}
+	if !normalized.To.IsZero() {
+		conditions = append(conditions, "ts <= ?")
+		args = append(args, formatStoredTime(normalized.To))
+	}
+	if withCursor && normalized.Cursor != "" {
+		cursorTS, cursorID, err := decodeAuditCursor(normalized.Cursor)
+		if err != nil {
+			return "", nil, err
+		}
+		conditions = append(conditions, "(ts < ? OR (ts = ? AND id < ?))")
+		args = append(args, formatStoredTime(cursorTS), formatStoredTime(cursorTS), cursorID)
+	}
+	return strings.Join(conditions, " AND "), args, nil
 }
 
 // AuditAvailable reports whether the append-only audit log table is readable.

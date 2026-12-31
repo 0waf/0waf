@@ -206,7 +206,29 @@ afterEach(() => {
 });
 
 describe('audit log page with injected fetch', () => {
-  it('lists audit entries with Chinese labels, hides raw identifiers from primary views, and shows technical details', async () => {
+  it('shows the total matching count and keeps read actions in the records title bar', async () => {
+    fetchMock.mockResolvedValueOnce(json({
+      audit_logs: [newest],
+      total: 321,
+      has_more: true,
+      next_cursor: 'cursor_audit_2',
+    } satisfies AuditLogPage));
+
+    renderAudit();
+    await screen.findByRole('region', { name: '审计记录表格' });
+    expect(screen.getByText('共 321 条记录')).toBeInTheDocument();
+    expect(document.querySelector('.page-head')).toBeNull();
+    const records = screen.getByRole('heading', { name: '审计记录' })
+      .closest('section') as HTMLElement;
+    const panelHead = records.querySelector('.panel-head') as HTMLElement;
+    expect(within(panelHead).getByRole('link', { name: '系统状态' })).toHaveAttribute(
+      'href',
+      '/system',
+    );
+    expect(within(panelHead).getByRole('button', { name: '刷新' })).toBeInTheDocument();
+  });
+
+  it('lists audit entries with Chinese labels, hides raw identifiers from primary views, and exposes the raw audit record on demand', async () => {
     fetchMock.mockResolvedValueOnce(json({
       audit_logs: [newest, older],
       has_more: false,
@@ -277,6 +299,7 @@ describe('audit log page with injected fetch', () => {
 
     const detailAdvanced = detailSection.querySelector('details.advanced-details') as HTMLElement;
     expect(detailAdvanced).not.toBeNull();
+    expect(within(detailSection).getByText('原始审计记录')).toBeInTheDocument();
     expect(detailAdvanced).toHaveTextContent('102');
     expect(detailAdvanced).toHaveTextContent('req_audit_1');
     expect(detailAdvanced).toHaveTextContent('site_01');

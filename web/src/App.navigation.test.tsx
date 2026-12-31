@@ -7,6 +7,7 @@ import { ApiProvider } from './api/context';
 import { AuthProvider } from './auth/AuthContext';
 import { ToastProvider } from './state/ToastContext';
 import { jsonResponse as json } from './test/http';
+import { NAV_ITEMS } from './components/AppShell';
 
 const fetchMock = vi.fn();
 
@@ -153,6 +154,24 @@ beforeEach(() => {
 });
 
 describe('App rule feed navigation', () => {
+  it('keeps the operations menu in the configured order', () => {
+    expect(
+      NAV_ITEMS
+        .filter((item) => item.section === '运营')
+        .map((item) => [item.label, item.to]),
+    ).toEqual([
+      ['总览', '/'],
+      ['监听器', '/listeners'],
+      ['防护站点', '/sites'],
+      ['攻击日志', '/events'],
+      ['防护策略', '/rule-policy'],
+      ['封禁管理', '/bans'],
+      ['证书管理', '/certificates'],
+      ['规则更新', '/rule-feed'],
+      ['拦截页面', '/block-pages'],
+    ]);
+  });
+
   it('registers /rule-feed with an active navigation entry and breadcrumb', async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -179,6 +198,9 @@ describe('App rule feed navigation', () => {
     expect(navLink).toHaveAttribute('aria-current', 'page');
     const breadcrumb = screen.getByRole('navigation', { name: '当前位置' });
     expect(within(breadcrumb).getByText('规则更新')).toBeInTheDocument();
+    expect(document.querySelector('.topbar-subtitle')).toHaveTextContent(
+      '配置在线规则源与订阅 token，立即检查更新，导入离线规则包，并回滚到最近保留版本。',
+    );
     expect(fetchMock.mock.calls.map(([input]) => String(input)))
       .toEqual(expect.arrayContaining(['/api/v1/rule-feed', '/api/v1/rule-catalog']));
   });
@@ -208,7 +230,72 @@ describe('App rule feed navigation', () => {
     expect(navLink).toHaveAttribute('aria-current', 'page');
     const breadcrumb = screen.getByRole('navigation', { name: '当前位置' });
     expect(within(breadcrumb).getByText('日志外发')).toBeInTheDocument();
+    expect(document.querySelector('.topbar-subtitle')).toHaveTextContent(
+      '配置 WAF 安全事件、审计日志与运维日志到远程 Syslog/SIEM；保存后实时应用到 logd，不触发 NGINX reload。',
+    );
     expect(fetchMock.mock.calls.map(([input]) => String(input)))
       .toContain('/api/v1/syslog');
+  });
+
+  it('renders the page subtitle beside the breadcrumb and keeps listener actions in the page toolbar', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/session') {
+        return json({ auth_enabled: false, authenticated: false });
+      }
+      if (url === '/healthz') {
+        return json({
+          status: 'ok',
+          service: 'wafd',
+          role: 'control',
+          time: '2026-12-20T09:00:00Z',
+        });
+      }
+      if (url === '/api/v1/listeners') return json([]);
+      throw new Error(`unexpected request ${url}`);
+    });
+
+    renderRoute('/listeners');
+    expect(await screen.findByText('还没有监听器')).toBeInTheDocument();
+    expect(document.querySelector('.page-head')).toBeNull();
+    const breadcrumb = screen.getByRole('navigation', { name: '当前位置' });
+    const subtitle = document.querySelector('.topbar-subtitle') as HTMLElement;
+    expect(subtitle).toBeInTheDocument();
+    expect(subtitle).toHaveTextContent('监听器是全局共享入口，保存后立即生效；无站点绑定时端口返回 404。');
+    expect(subtitle.previousElementSibling).toBe(breadcrumb);
+    const toolbar = document.querySelector('.page-toolbar') as HTMLElement;
+    expect(within(toolbar).getByRole('button', { name: '刷新' })).toBeInTheDocument();
+    expect(within(toolbar).getByRole('button', { name: '新建监听器' })).toBeInTheDocument();
+    const notices = document.querySelector('.page-notices') as HTMLElement;
+    expect(notices).toBeInTheDocument();
+    expect(notices.nextElementSibling).toBe(toolbar);
+  });
+
+  it('keeps the certificate page notice above the page toolbar', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/session') {
+        return json({ auth_enabled: false, authenticated: false });
+      }
+      if (url === '/healthz') {
+        return json({
+          status: 'ok',
+          service: 'wafd',
+          role: 'control',
+          time: '2026-12-20T09:00:00Z',
+        });
+      }
+      if (url === '/api/v1/certificates') return json([]);
+      throw new Error(`unexpected request ${url}`);
+    });
+
+    renderRoute('/certificates');
+    expect(await screen.findByRole('tab', { name: '证书列表' })).toBeInTheDocument();
+    const toolbar = document.querySelector('.page-toolbar') as HTMLElement;
+    const notices = document.querySelector('.page-notices') as HTMLElement;
+    expect(within(toolbar).getByRole('tablist', { name: '证书管理分区' })).toBeInTheDocument();
+    expect(within(toolbar).getByRole('button', { name: '刷新列表' })).toBeInTheDocument();
+    expect(notices).toHaveTextContent('证书更新会立即保存');
+    expect(notices.nextElementSibling).toBe(toolbar);
   });
 });

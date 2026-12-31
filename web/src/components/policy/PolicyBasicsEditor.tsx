@@ -1,6 +1,10 @@
 import type { PolicyDocument, RuleCatalog } from '../../api/types';
 import { MODE_OPTIONS, FAIL_MODE_OPTIONS } from '../../lib/policyDisplay';
-import { blockLevelLabel } from '../../lib/policyDisplay';
+import {
+  BLOCK_LEVEL_OPTIONS,
+  blockLevelDescription,
+  blockLevelLabel,
+} from '../../lib/policyDisplay';
 import { Field, Toggle } from '../ui';
 import { CommonFamilySwitches } from './CommonFamilySwitches';
 import { VulnRulesEditor } from './VulnRulesEditor';
@@ -77,7 +81,11 @@ export function PolicyBasicsEditor({
               })}
             />
           </div>
-          <Field label="通用漏洞防护档位" htmlFor="policy-block-level">
+          <Field
+            label="通用漏洞防护档位"
+            htmlFor="policy-block-level"
+            hint={blockLevelDescription(document.waf.common.block_level)}
+          >
             <select
               id="policy-block-level"
               className="select"
@@ -86,9 +94,11 @@ export function PolicyBasicsEditor({
                 next.waf.common.block_level = event.target.value as PolicyDocument['waf']['common']['block_level'];
               })}
             >
-              <option value="high">高</option>
-              <option value="medium">中</option>
-              <option value="low">低</option>
+              {BLOCK_LEVEL_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}（{option.description}）
+                </option>
+              ))}
             </select>
           </Field>
         </div>

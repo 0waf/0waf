@@ -55,6 +55,12 @@ export interface EventEndpoints {
     expiresAt?: string,
     etag?: string | null,
   ): Promise<SiteRecord>;
+  createEventAllowlist(
+    siteId: string,
+    eventId: string,
+    expiresAt?: string,
+    etag?: string | null,
+  ): Promise<SiteRecord>;
   listEventArchives(query?: EventArchiveQuery): Promise<EventArchivePage>;
   downloadEventArchive(siteId: string, filename: string): Promise<EventArchiveDownload>;
   getEventRetention(): Promise<EventRetentionResponse>;
@@ -189,6 +195,17 @@ export function createEventEndpoints(transport: Transport): EventEndpoints {
         'POST',
         expiry ? { expires_at: expiry } : {},
         { etag: optionalStrongETag(etag, '添加例外') },
+      );
+      return { ...body, etag: responseEtag };
+    },
+
+    async createEventAllowlist(siteId, eventId, expiresAt, etag) {
+      const expiry = expiresAt?.trim();
+      const { body, etag: responseEtag } = await transport.jsonRequest<SiteDetail>(
+        `/sites/${encodeURIComponent(siteId)}/events/${encodeURIComponent(eventId)}/allowlist`,
+        'POST',
+        expiry ? { expires_at: expiry } : {},
+        { etag: optionalStrongETag(etag, '添加白名单') },
       );
       return { ...body, etag: responseEtag };
     },

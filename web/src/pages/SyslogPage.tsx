@@ -40,6 +40,8 @@ import {
   Toggle,
   humanizeProblem,
 } from '../components/ui';
+import { usePageSubtitle } from '../components/PageChrome';
+import { PageNotices, PageToolbar } from '../components/PageToolbar';
 
 type SyslogAction = 'save' | 'reset' | 'test';
 
@@ -207,41 +209,48 @@ export function SyslogPage() {
   const runtimePresentation = snapshot && runtime
     ? syslogRuntimePresentation(snapshot.config, runtime)
     : null;
+  usePageSubtitle('配置 WAF 安全事件、审计日志与运维日志到远程 Syslog/SIEM；保存后实时应用到 logd，不触发 NGINX reload。');
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">系统配置</p>
-          <h1 className="page-title">日志外发</h1>
-          <p className="page-subtitle">
-            配置 WAF 安全事件、审计日志与运维日志到远程 Syslog/SIEM；保存后实时应用到 logd，不触发 NGINX reload。
-          </p>
-        </div>
-        <div className="actions">
-          <button
-            type="button"
-            className="button"
-            onClick={() => { void refresh(!dirty); }}
-            disabled={loading || busy}
-          >
-            <RefreshCw size={15} /> {loading ? '刷新中…' : '刷新状态'}
-          </button>
-          <button
-            type="button"
-            className="button primary"
-            onClick={() => { void test(); }}
-            disabled={!snapshot || busy || loading}
-          >
-            {action.isBusy('test') ? (
-              <span className="spinner" aria-hidden="true" />
-            ) : (
-              <Send size={15} />
-            )}
-            {action.isBusy('test') ? '发送中…' : '发送测试日志'}
-          </button>
-        </div>
-      </div>
+      <h1 className="sr-only">日志外发</h1>
+
+      {snapshot?.override_error && (
+        <PageNotices>
+          <InlineNote tone="danger">
+            <span><strong>已保存的 UI 覆盖配置无效：</strong>{snapshot.override_error}</span>
+          </InlineNote>
+        </PageNotices>
+      )}
+
+      <PageToolbar
+        actions={(
+          <>
+            <button
+              type="button"
+              className="button small"
+              onClick={() => { void refresh(!dirty); }}
+              disabled={loading || busy}
+            >
+              <RefreshCw size={14} /> {loading ? '刷新中…' : '刷新状态'}
+            </button>
+            <button
+              type="button"
+              className="button small primary"
+              onClick={() => { void test(); }}
+              disabled={!snapshot || busy || loading}
+            >
+              {action.isBusy('test') ? (
+                <span className="spinner" aria-hidden="true" />
+              ) : (
+                <Send size={14} />
+              )}
+              {action.isBusy('test') ? '发送中…' : '发送测试日志'}
+            </button>
+          </>
+        )}
+        actionsLabel="日志外发操作"
+      />
 
       {loading && !snapshot ? (
         <Panel>
@@ -253,12 +262,6 @@ export function SyslogPage() {
         </Panel>
       ) : snapshot && form ? (
         <div className="stack">
-          {snapshot.override_error && (
-            <InlineNote tone="danger">
-              <span><strong>已保存的 UI 覆盖配置无效：</strong>{snapshot.override_error}</span>
-            </InlineNote>
-          )}
-
           <Panel
             title="运行状态"
             subtitle="当前已应用配置、连接状态与各来源队列计数"

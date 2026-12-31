@@ -294,6 +294,12 @@ var apiRoutes = []routeSpec{
 		audit:   true,
 	},
 	{
+		pattern: "/api/v1/sites/{site_id}/events/{event_id}/allowlist",
+		methods: []string{http.MethodPost},
+		handler: (*API).handleEventAllowlist,
+		audit:   true,
+	},
+	{
 		pattern: "/api/v1/listeners",
 		methods: []string{http.MethodGet, http.MethodPost},
 		handler: (*API).handleListeners,

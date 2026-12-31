@@ -288,6 +288,7 @@ waf {
 | GET/POST | `/api/v1/sites/{site_id}/events` | 站点事件查询 |
 | GET | `/api/v1/sites/{site_id}/events/export`、`/events/stats` | 站点事件导出/统计 |
 | POST | `/api/v1/sites/{site_id}/events/{event_id}/exception` | 从事件添加例外并立即生效 |
+| POST | `/api/v1/sites/{site_id}/events/{event_id}/allowlist` | 从事件添加站点白名单并立即生效（按可信客户端 IP、路径、方法生成规则并跳过防护模块） |
 | GET | `/api/v1/system/status` | 系统状态、deployer 可用性、运行同步摘要与 `syslog`（`ok|degraded|disabled|unavailable`）摘要 |
 | GET | `/api/v1/system/deployer` | 部署器状态与只读漂移 |
 | GET | `/api/v1/audit-logs`、`/audit-logs/export` | 审计查询/CSV 或 JSONL 导出 |
@@ -396,8 +397,10 @@ waf {
 - `wafd logd` 是事件库唯一写者；事件按行存入摘要列与 `payload_json`；
 - 事件 schema 固定为 `schema_version=1`，单事件最大 `32 KiB`，严格拒绝未知字段、非法 UTF-8 与超限值；
 - `GET /api/v1/events` 支持按 `site_id`、时间 `from`/`to`、`action`、`rule_id`、`event_type`、`event_id`、`stage`、`family`、`client_ip`、`request_id`、`cursor`、`limit` 过滤；
+- 事件列表与审计日志列表返回 `total`，表示匹配当前筛选条件的总条数（不含 cursor/limit 分页限制）；
 - 默认每页 50 条，最大 200；按 `(ts_unix_ms DESC, event_id DESC)` 稳定分页；
-- 导出支持 CSV/JSONL，默认 1000、最大 10000 条，写入 `event.export` 审计；
+- 白名单放行事件（`stage=allowlist`）不进入攻击日志查询、导出与统计；`logd` 接收时忽略并记录 `allowlist_ignored` 计数，历史事件库中的同类记录也会在查询时过滤；
+- 导出支持 CSV/JSONL，默认 1000、最大 10000 条，写入 `event.export` 审计；导出值按控制台中文标签翻译（事件类型、动作/观察、阶段、家族、字段、置信度、解码路径、国家/地区以及审计操作、资源、结果、错误和详情键值），CSV 列名与 JSONL 字段名保持稳定，时间保持 UTC；国家/地区名称中台湾写作“中国台湾”；
 - 事件统计默认最近 24 小时，最长 31 天，按 hour/day 分桶，返回总数、blocked、observed、allowed、would_block、by_stage、by_family、top_rules、buckets、`previous`（前一个等长窗口的汇总）与 `by_site`（按事件总数降序的 Top 10 站点及动作分布）；
 - 存储事件证据遵守 schema v1 边界：安全 Header 白名单、脱敏 Query、可选 `body_excerpt`、命中 `matched_text`；完整 Body、Cookie、Authorization 不落库；
 - 事件数据库不可用或未配置时，查询/导出/统计返回 503，控制面其他功能与数据面不受影响。
@@ -512,8 +515,8 @@ waf {
 - **防护策略**：全局默认策略与全局自定义规则库；
 - **拦截页面**：全局默认/封禁/CC 页面编辑、启用开关、默认模板与沙箱预览；
 - **证书**：PEM 导入、详情、轮换、重新物化与外部 API Key；
-- **攻击日志**：过滤、详情、脱敏请求证据、添加例外与一键封禁；攻击日志详情在独立页面打开（新标签页）；
-- **封禁**：手动规则列表、自动策略、解封；
+- **攻击日志**：过滤、总量显示、详情、脱敏请求证据、添加例外、添加白名单与一键封禁；导出入口位于“攻击记录”标题栏；攻击日志详情在独立页面打开（新标签页）；
+- **封禁管理**：手动规则列表、自动策略、解封；
 - **审计日志**：查询与导出；详情以右侧抽屉展示；
 - **日志外发**：`/syslog` 管理 UDP/TCP/TLS 目标、TLS 文件路径与显式跳过校验、三类来源开关、运维级别与高级队列参数；展示连接状态/各来源计数，支持测试发送、保存并实时应用与恢复配置文件默认；
 - **系统状态**：控制面、存储、事件、规则、证书、认证、审计、日志外发与部署器漂移；

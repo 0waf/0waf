@@ -20,7 +20,7 @@ const (
 	defaultEventExceptionTTL      = 24 * time.Hour
 )
 
-type eventExceptionRequest struct {
+type eventRuleRequest struct {
 	ExpiresAt optionalExpiryValue `json:"expires_at"`
 }
 
@@ -69,12 +69,12 @@ func (a *API) handleEventException(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, r, http.StatusConflict, "事件缺少 rule_id 和 family，无法生成例外规则")
 		return
 	}
-	input, ok := a.decodeEventExceptionRequest(w, r)
+	input, ok := a.decodeEventRuleRequest(w, r)
 	if !ok {
 		return
 	}
 	now := a.now().UTC()
-	expiresAt, err := resolveEventExceptionExpiry(input, now)
+	expiresAt, err := resolveEventRuleExpiry(input, now)
 	if err != nil {
 		a.writeProblem(w, r, http.StatusBadRequest, err.Error())
 		return
@@ -117,30 +117,30 @@ func (a *API) applyEventException(
 	a.writeSiteJSON(w, r, http.StatusOK, updatedSite, updatedRev, normalized, nil)
 }
 
-func (a *API) decodeEventExceptionRequest(
+func (a *API) decodeEventRuleRequest(
 	w http.ResponseWriter,
 	r *http.Request,
-) (eventExceptionRequest, bool) {
+) (eventRuleRequest, bool) {
 	data, ok := a.readJSONBodyBytes(w, r, maxEventExceptionRequestBytes)
 	if !ok {
-		return eventExceptionRequest{}, false
+		return eventRuleRequest{}, false
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
-		return eventExceptionRequest{}, true
+		return eventRuleRequest{}, true
 	}
-	var input *eventExceptionRequest
+	var input *eventRuleRequest
 	if !a.decodeStrictJSON(w, r, data, &input) {
-		return eventExceptionRequest{}, false
+		return eventRuleRequest{}, false
 	}
 	if input == nil {
 		a.writeProblem(w, r, http.StatusBadRequest, "请求体必须包含一个 JSON 对象")
-		return eventExceptionRequest{}, false
+		return eventRuleRequest{}, false
 	}
 	return *input, true
 }
 
-func resolveEventExceptionExpiry(
-	input eventExceptionRequest,
+func resolveEventRuleExpiry(
+	input eventRuleRequest,
 	now time.Time,
 ) (string, error) {
 	if !input.ExpiresAt.Set {

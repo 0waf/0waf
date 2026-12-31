@@ -28,7 +28,6 @@ import {
   type StatusPresentation,
 } from '../lib/systemPresentation';
 import {
-  AdvancedDetails,
   ErrorState,
   InlineNote,
   KvRow,
@@ -42,6 +41,8 @@ import {
   StatusSectionPanel,
   SystemOverviewCards,
 } from '../components/SystemPanels';
+import { usePageSubtitle } from '../components/PageChrome';
+import { PageToolbar } from '../components/PageToolbar';
 
 export function SystemPage() {
   const client = useApiClient();
@@ -68,6 +69,7 @@ export function SystemPage() {
   const auth = authState(statusData?.auth);
   const audit = auditState(statusData?.audit);
   const syslog = syslogState(statusData?.syslog?.status);
+  usePageSubtitle('查看服务运行、存储、规则数据、证书、认证、审计、日志外发与本地部署器的当前状态。');
 
   const refreshAll = () => {
     health.reload();
@@ -77,26 +79,24 @@ export function SystemPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">运行状态</p>
-          <h1 className="page-title">系统状态</h1>
-          <p className="page-subtitle">
-            查看服务运行、存储、规则数据、证书、认证、审计、日志外发与本地部署器的当前状态。
-          </p>
-        </div>
-        <div className="actions">
-          <Link className="button" to="/"><ArrowLeft size={15} /> 返回总览</Link>
-          <button
-            type="button"
-            className="button"
-            onClick={refreshAll}
-            disabled={health.loading || status.loading || deployerDrift.loading}
-          >
-            <RefreshCw size={15} /> 刷新全部
-          </button>
-        </div>
-      </div>
+      <h1 className="sr-only">系统状态</h1>
+
+      <PageToolbar
+        actions={(
+          <>
+            <Link className="button small" to="/"><ArrowLeft size={14} /> 返回总览</Link>
+            <button
+              type="button"
+              className="button small"
+              onClick={refreshAll}
+              disabled={health.loading || status.loading || deployerDrift.loading}
+            >
+              <RefreshCw size={14} /> 刷新全部
+            </button>
+          </>
+        )}
+        actionsLabel="系统状态操作"
+      />
 
       <SystemOverviewCards
         overall={overallPresentation}
@@ -147,19 +147,6 @@ export function SystemPage() {
                       <span>{formatDateTime(healthData.time)}</span>
                     </KvRow>
                   </dl>
-                  <AdvancedDetails>
-                    <dl className="kv">
-                      <KvRow label="服务名称"><span className="mono">{healthData.service}</span></KvRow>
-                      <KvRow label="服务角色"><span className="mono">{healthData.role}</span></KvRow>
-                      <KvRow label="原始状态"><span className="mono">{healthData.status}</span></KvRow>
-                      {statusData && (
-                        <>
-                          <KvRow label="总体状态"><span className="mono">{statusData.status}</span></KvRow>
-                          <KvRow label="状态时间"><span className="mono">{statusData.time}</span></KvRow>
-                        </>
-                      )}
-                    </dl>
-                  </AdvancedDetails>
                 </>
               )}
             </QueryStatusPanel>
@@ -177,13 +164,6 @@ export function SystemPage() {
                   </KvRow>
                 </dl>
               )}
-              details={(data) => (
-                <dl className="kv">
-                  <KvRow label="存储类型"><span className="mono">{data.driver}</span></KvRow>
-                  <KvRow label="原始状态"><span className="mono">{data.status}</span></KvRow>
-                  <KvRow label="日志模式"><span className="mono">{data.journal_mode}</span></KvRow>
-                </dl>
-              )}
             />
 
             <StatusSectionPanel
@@ -197,12 +177,6 @@ export function SystemPage() {
                   <KvRow label="数据状态">
                     <Tag tone={pack.tone}>{pack.label}</Tag>
                   </KvRow>
-                </dl>
-              )}
-              details={(data) => (
-                <dl className="kv">
-                  <KvRow label="格式版本"><span className="mono">v{data.format_version}</span></KvRow>
-                  <KvRow label="原始状态"><span className="mono">{data.status}</span></KvRow>
                 </dl>
               )}
             />
@@ -225,23 +199,6 @@ export function SystemPage() {
                 <div className="actions">
                   <Link className="button small" to="/sites">管理防护站点</Link>
                 </div>
-              )}
-              details={(data) => (
-                <dl className="kv">
-                  <KvRow label="原始状态"><span className="mono">{data.status}</span></KvRow>
-                  <KvRow label="配置产物目录">
-                    <code>{data.artifacts_root ?? '未配置'}</code>
-                  </KvRow>
-                  <KvRow label="已应用标记">
-                    <span className="mono">{String(data.applied)}</span>
-                  </KvRow>
-                  <KvRow label="已生效标记">
-                    <span className="mono">{String(data.reloaded)}</span>
-                  </KvRow>
-                  {data.detail && (
-                    <KvRow label="服务返回说明"><span>{data.detail}</span></KvRow>
-                  )}
-                </dl>
               )}
             />
           </div>
@@ -276,12 +233,6 @@ export function SystemPage() {
                   <InlineNote tone="warn">事件查询当前不可用，请稍后重试。</InlineNote>
                 )
               )}
-              details={(data) => (
-                <dl className="kv">
-                  <KvRow label="原始状态"><span className="mono">{data.status}</span></KvRow>
-                  <KvRow label="服务返回说明"><span>{data.detail}</span></KvRow>
-                </dl>
-              )}
             />
 
             <StatusSectionPanel
@@ -307,15 +258,6 @@ export function SystemPage() {
                 <div>
                   <Link className="button small" to="/syslog">配置日志外发</Link>
                 </div>
-              )}
-              details={(data) => (
-                <dl className="kv">
-                  <KvRow label="原始状态"><span className="mono">{data.status}</span></KvRow>
-                  <KvRow label="已配置目标"><span className="mono">{String(data.configured)}</span></KvRow>
-                  <KvRow label="已连接"><span className="mono">{String(data.connected)}</span></KvRow>
-                  <KvRow label="累计丢弃"><span>{data.dropped}</span></KvRow>
-                  <KvRow label="服务返回说明"><span>{data.detail || '—'}</span></KvRow>
-                </dl>
               )}
             />
 
@@ -351,17 +293,6 @@ export function SystemPage() {
                   <InlineNote tone="warn">证书服务当前不可用，请稍后重试。</InlineNote>
                 )
               )}
-              details={(data) => (
-                <dl className="kv">
-                  <KvRow label="已配置"><span className="mono">{String(data.configured)}</span></KvRow>
-                  <KvRow label="可用"><span className="mono">{String(data.available)}</span></KvRow>
-                  <KvRow label="文件生成已配置">
-                    <span className="mono">{String(data.materialization_configured)}</span>
-                  </KvRow>
-                  <KvRow label="原始状态"><span className="mono">{data.status}</span></KvRow>
-                  <KvRow label="服务返回说明"><span>{data.detail || '—'}</span></KvRow>
-                </dl>
-              )}
             />
 
             <StatusSectionPanel
@@ -384,14 +315,6 @@ export function SystemPage() {
                 !data.available && (
                   <InlineNote tone="warn">登录保护当前不可用，请检查服务配置。</InlineNote>
                 )
-              )}
-              details={(data) => (
-                <dl className="kv">
-                  <KvRow label="已启用"><span className="mono">{String(data.enabled)}</span></KvRow>
-                  <KvRow label="可用"><span className="mono">{String(data.available)}</span></KvRow>
-                  <KvRow label="原始状态"><span className="mono">{data.status}</span></KvRow>
-                  <KvRow label="服务返回说明"><span>{data.detail || '—'}</span></KvRow>
-                </dl>
               )}
             />
 
@@ -419,13 +342,6 @@ export function SystemPage() {
                 ) : (
                   <InlineNote tone="warn">审计服务当前不可用，请稍后重试。</InlineNote>
                 )
-              )}
-              details={(data) => (
-                <dl className="kv">
-                  <KvRow label="可用"><span className="mono">{String(data.available)}</span></KvRow>
-                  <KvRow label="原始状态"><span className="mono">{data.status}</span></KvRow>
-                  <KvRow label="服务返回说明"><span>{data.detail || '—'}</span></KvRow>
-                </dl>
               )}
             />
           </div>

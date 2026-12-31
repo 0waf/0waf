@@ -6,6 +6,7 @@ import {
   Ban,
   CheckCircle2,
   FilePlus2,
+  ShieldPlus,
 } from 'lucide-react';
 import { useApiClient } from '../api/context';
 import type { BanRuleRecord, BanScope, SiteRecord, WafEvent } from '../api/types';
@@ -13,8 +14,13 @@ import { useAsyncAction } from '../hooks/useAsyncAction';
 import { useAsyncData } from '../hooks/useAsyncData';
 import { formatDateTime } from '../lib/format';
 import {
+  EVENT_ALLOWLIST_TTL_HOURS,
   EVENT_EXCEPTION_TTL_HOURS,
   buildRuleCatalogIndex,
+  eventActionLabel,
+  eventAllowlistDraftPlan,
+  eventAllowlistDraftProblemMessage,
+  eventDisplayAction,
   eventExceptionDraftPlan,
   eventExceptionDraftProblemMessage,
   eventFamilyLabel,
@@ -27,13 +33,13 @@ import {
   type RuleCatalogIndex,
 } from '../lib/events';
 import {
-  EventActionTag,
   EventProblemNote,
   EventRequestSection,
   EventRuleHitsSection,
   EventStatusBadges,
 } from '../components/EventDetails';
-import { EventTechnicalDetailsPanel } from '../components/EventTechnicalDetails';
+import { usePageSubtitle } from '../components/PageChrome';
+import { PageToolbar } from '../components/PageToolbar';
 import {
   Field,
   InlineNote,
@@ -78,8 +84,14 @@ function draftMethodsText(plan: EventExceptionDraftPlan): string {
   return plan.methods.length > 0 ? plan.methods.join('、') : '任意方法';
 }
 
-function ExceptionDraftProblemNote({ error }: { error: unknown }) {
-  const { heading, hint, tone } = eventExceptionDraftProblemMessage(error);
+function DraftProblemNote({
+  error,
+  describe,
+}: {
+  error: unknown;
+  describe: (error: unknown) => { heading: string; hint: string; tone: 'warn' | 'danger' };
+}) {
+  const { heading, hint, tone } = describe(error);
   return (
     <InlineNote tone={tone}>
       <div className="problem-note" role="alert">
@@ -104,14 +116,18 @@ function EventDetailContent({
   const sitesQuery = useAsyncData('event-detail-sites', () => client.listSites());
   const rulesQuery = useAsyncData('event-detail-rules', () => client.getRuleCatalog());
   const draftAction = useAsyncAction<'draft'>();
+  const allowlistAction = useAsyncAction<'allowlist'>();
   const banAction = useAsyncAction<'ban'>();
   const [draftResult, setDraftResult] = useState<SiteRecord | null>(null);
+  const [allowlistResult, setAllowlistResult] = useState<SiteRecord | null>(null);
   const [banResult, setBanResult] = useState<BanRuleRecord | null>(null);
   const [banScope, setBanScope] = useState<BanScope>('site');
   const [banTTL, setBanTTL] = useState<'3600' | '14400' | '86400' | '604800' | 'permanent'>('86400');
   const [banNote, setBanNote] = useState('');
   const draftBusy = draftAction.busy === 'draft';
   const draftError = draftAction.error;
+  const allowlistBusy = allowlistAction.busy === 'allowlist';
+  const allowlistError = allowlistAction.error;
   const banBusy = banAction.busy === 'ban';
   const banError = banAction.error;
   const eventIP = event.trusted_client_ip?.trim() ?? '';
@@ -123,9 +139,16 @@ function EventDetailContent({
   const request = normalizedEventRequest(event);
   const requestSummary = formatRequestSummary(event, { includeScheme: true });
   const draftPlan = eventExceptionDraftPlan(event);
+  const allowlistPlan = eventAllowlistDraftPlan(event);
   const draftTarget = draftPlan
     ? draftTargetLabel(draftPlan, event, catalogIndex)
     : null;
+  usePageSubtitle(
+    `${formatDateTime(event.ts)} · `
+      + `${eventActionLabel(eventDisplayAction(event.action, event.would_block))} · `
+      + `${siteName}`
+      + `${primaryRule.ruleName ? ` · ${primaryRule.ruleName}` : ''}`,
+  );
 
   const createExceptionDraft = async () => {
     if (!draftPlan || draftAction.busy !== null) return;
@@ -158,32 +181,39 @@ function EventDetailContent({
     });
   };
 
+  const createAllowlist = async () => {
+    if (!allowlistPlan || allowlistAction.busy !== null) return;
+    if (!window.confirm(
+      '从该事件添加白名单规则并立即生效？\n\n'
+        + '系统会创建新的站点配置版本并立即更新线上配置；生效失败时保持当前版本。',
+    )) return;
+
+    setAllowlistResult(null);
+    await allowlistAction.run('allowlist', async () => {
+      const saved = await client.createEventAllowlist(event.site_id, event.event_id);
+      setAllowlistResult(saved);
+    });
+  };
+
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">攻击日志</p>
-          <h1 className="page-title">事件详情</h1>
-          <p className="page-subtitle">
-            <span>{formatDateTime(event.ts)}</span>
-            {' · '}
-            <EventActionTag action={event.action} wouldBlock={event.would_block} />
-            {' · '}
-            <span>{siteName}</span>
-            {primaryRule.ruleName && (
-              <>
-                {' · '}
-                <span>{primaryRule.ruleName}</span>
-              </>
-            )}
-          </p>
-        </div>
-        <div className="actions">
-          <Link className="button" to={backTo}>
-            <ArrowLeft size={15} /> 返回攻击日志
-          </Link>
-        </div>
-      </div>
+      <h1 className="sr-only">事件详情</h1>
+      <PageToolbar
+        actions={(
+          <>
+            <Link
+              className="button small"
+              to={`/sites/${encodeURIComponent(event.site_id)}`}
+            >
+              查看站点配置
+            </Link>
+            <Link className="button small" to={backTo}>
+              <ArrowLeft size={14} /> 返回攻击日志
+            </Link>
+          </>
+        )}
+        actionsLabel="事件详情操作"
+      />
 
       <div className="stack gap-14">
         <Panel title="事件摘要">
@@ -321,7 +351,112 @@ function EventDetailContent({
                   </InlineNote>
                 )}
 
-                {Boolean(draftError) && <ExceptionDraftProblemNote error={draftError} />}
+                {Boolean(draftError) && (
+                  <DraftProblemNote
+                    error={draftError}
+                    describe={eventExceptionDraftProblemMessage}
+                  />
+                )}
+              </div>
+            </Panel>
+
+            <Panel
+              title="添加白名单"
+              action={(
+                <Tag tone={allowlistPlan ? 'info' : 'neutral'}>
+                  {allowlistPlan ? '可添加' : '无 IP'}
+                </Tag>
+              )}
+            >
+              <div className="panel-body stack gap-14">
+                {allowlistPlan ? (
+                  <>
+                    <dl className="kv">
+                      <KvRow label="客户端 IP">
+                        <span className="mono">{allowlistPlan.cidr}</span>
+                      </KvRow>
+                      <KvRow label="路径">
+                        <span className="mono">
+                          {allowlistPlan.path.type === 'exact'
+                            ? allowlistPlan.path.value
+                            : '任意路径'}
+                        </span>
+                        {allowlistPlan.path.type === 'any' && (
+                          <div className="micro muted">
+                            事件路径不符合精确路径要求，将匹配任意路径。
+                          </div>
+                        )}
+                      </KvRow>
+                      <KvRow label="方法">
+                        <span className="mono">
+                          {allowlistPlan.methods.length > 0
+                            ? allowlistPlan.methods.join('、')
+                            : '任意方法'}
+                        </span>
+                        {allowlistPlan.methods.length === 0 && (
+                          <div className="micro muted">
+                            事件未携带标准 HTTP 方法，将不限制请求方法。
+                          </div>
+                        )}
+                      </KvRow>
+                      <KvRow label="跳过检查">
+                        {allowlistPlan.bypassLabels.join('、')}
+                      </KvRow>
+                      <KvRow label="有效期">
+                        默认 {EVENT_ALLOWLIST_TTL_HOURS} 小时
+                      </KvRow>
+                    </dl>
+                    <div className="micro muted">
+                      白名单不豁免手动封禁与协议硬限制；生效后可在站点配置中调整。
+                    </div>
+                  </>
+                ) : (
+                  <div className="micro muted">
+                    该事件没有可信客户端 IP，无法添加白名单。
+                  </div>
+                )}
+
+                <div className="actions">
+                  <button
+                    type="button"
+                    className="button primary"
+                    onClick={() => void createAllowlist()}
+                    disabled={!allowlistPlan || allowlistBusy}
+                  >
+                    <ShieldPlus size={15} />
+                    {' '}
+                    {allowlistBusy ? '正在添加并生效…' : '添加白名单并生效'}
+                  </button>
+                </div>
+
+                {allowlistResult && (
+                  <InlineNote tone="ok">
+                    <div className="stack gap-10" role="status">
+                      <div>
+                        <CheckCircle2 size={16} aria-hidden="true" />
+                        {' '}
+                        <strong>
+                          已添加白名单并生效（当前版本 {allowlistResult.active_revision}）
+                        </strong>
+                      </div>
+                      <div className="actions">
+                        <Link
+                          className="button small primary"
+                          to={`/sites/${encodeURIComponent(allowlistResult.id)}`}
+                        >
+                          查看站点配置
+                        </Link>
+                      </div>
+                    </div>
+                  </InlineNote>
+                )}
+
+                {Boolean(allowlistError) && (
+                  <DraftProblemNote
+                    error={allowlistError}
+                    describe={eventAllowlistDraftProblemMessage}
+                  />
+                )}
               </div>
             </Panel>
 
@@ -423,9 +558,64 @@ function EventDetailContent({
               </div>
             </Panel>
 
-            <EventTechnicalDetailsPanel event={event} />
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function EventDetailFallback({ backTo }: { backTo: string }) {
+  usePageSubtitle('查看攻击请求、命中规则与处置结果。');
+  return (
+    <div className="page">
+      <h1 className="sr-only">事件详情</h1>
+      <PageToolbar
+        actions={(
+          <Link className="button small" to={backTo}>
+            <ArrowLeft size={14} /> 返回攻击日志
+          </Link>
+        )}
+        actionsLabel="事件详情操作"
+      />
+      <div className="stack gap-14">
+        <Panel><LoadingBlock rows={8} label="正在加载事件详情" /></Panel>
+      </div>
+    </div>
+  );
+}
+
+function EventDetailLoadError({
+  backTo,
+  error,
+  onReload,
+}: {
+  backTo: string;
+  error: unknown;
+  onReload: () => void;
+}) {
+  usePageSubtitle('查看攻击请求、命中规则与处置结果。');
+  return (
+    <div className="page">
+      <h1 className="sr-only">事件详情</h1>
+      <PageToolbar
+        actions={(
+          <Link className="button small" to={backTo}>
+            <ArrowLeft size={14} /> 返回攻击日志
+          </Link>
+        )}
+        actionsLabel="事件详情操作"
+      />
+      <div className="stack gap-14">
+        <Panel>
+          <div className="panel-body">
+            <EventProblemNote
+              error={error}
+              context="detail"
+              onReload={onReload}
+            />
+          </div>
+        </Panel>
       </div>
     </div>
   );
@@ -445,37 +635,14 @@ export function EventDetailPage() {
   if (event) {
     return <EventDetailContent key={event.event_id} event={event} backTo={backTo} />;
   }
-
-  return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">攻击日志</p>
-          <h1 className="page-title">事件详情</h1>
-          <p className="page-subtitle">查看攻击请求、命中规则与处置结果。</p>
-        </div>
-        <div className="actions">
-          <Link className="button" to={backTo}>
-            <ArrowLeft size={15} /> 返回攻击日志
-          </Link>
-        </div>
-      </div>
-      <div className="stack gap-14">
-        {query.loading && (
-          <Panel><LoadingBlock rows={8} label="正在加载事件详情" /></Panel>
-        )}
-        {Boolean(query.error) && (
-          <Panel>
-            <div className="panel-body">
-              <EventProblemNote
-                error={query.error}
-                context="detail"
-                onReload={query.reload}
-              />
-            </div>
-          </Panel>
-        )}
-      </div>
-    </div>
-  );
+  if (query.error) {
+    return (
+      <EventDetailLoadError
+        backTo={backTo}
+        error={query.error}
+        onReload={query.reload}
+      />
+    );
+  }
+  return <EventDetailFallback backTo={backTo} />;
 }

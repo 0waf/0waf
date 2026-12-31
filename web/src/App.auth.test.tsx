@@ -483,10 +483,10 @@ describe('ban route and navigation', () => {
 
     renderApp('/bans');
 
-    expect(await screen.findByRole('heading', { name: '封禁', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '封禁管理', level: 1 })).toBeInTheDocument();
     expect(await screen.findByText('当前没有自动封禁')).toBeInTheDocument();
     const navigation = screen.getByRole('navigation', { name: '主导航' });
-    const banLink = within(navigation).getByRole('link', { name: '封禁' });
+    const banLink = within(navigation).getByRole('link', { name: '封禁管理' });
     expect(banLink).toHaveAttribute('href', '/bans');
     expect(banLink).toHaveAttribute('aria-current', 'page');
     const group = banLink.closest('.nav-group') as HTMLElement;

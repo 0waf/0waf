@@ -24,6 +24,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useAsyncData } from '../hooks/useAsyncData';
 import { formatDateTime } from '../lib/format';
 import { serviceState, type StatusPresentation } from '../lib/systemPresentation';
+import { PageChromeProvider, usePageChromeState } from './PageChrome';
 import { InlineNote, humanizeProblem } from './ui';
 
 export interface NavItem {
@@ -37,12 +38,12 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/', label: '总览', icon: LayoutDashboard, section: '运营' },
   { to: '/listeners', label: '监听器', icon: Network, section: '运营' },
   { to: '/sites', label: '防护站点', icon: Globe2, section: '运营' },
+  { to: '/events', label: '攻击日志', icon: ShieldAlert, section: '运营' },
   { to: '/rule-policy', label: '防护策略', icon: ShieldCheck, section: '运营' },
+  { to: '/bans', label: '封禁管理', icon: Ban, section: '运营' },
+  { to: '/certificates', label: '证书管理', icon: KeyRound, section: '运营' },
   { to: '/rule-feed', label: '规则更新', icon: RefreshCw, section: '运营' },
   { to: '/block-pages', label: '拦截页面', icon: FileText, section: '运营' },
-  { to: '/certificates', label: '证书管理', icon: KeyRound, section: '运营' },
-  { to: '/events', label: '攻击日志', icon: ShieldAlert, section: '运营' },
-  { to: '/bans', label: '封禁', icon: Ban, section: '运营' },
   { to: '/audit', label: '审计日志', icon: ScrollText, section: '系统' },
   { to: '/syslog', label: '日志外发', icon: Send, section: '系统' },
   { to: '/system', label: '系统状态', icon: Settings2, section: '系统' },
@@ -160,6 +161,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const health = useAsyncData('shell-health', () => client.getHealth());
   const presentation = healthPresentation(health.loading, health.error, health.data?.status);
   const crumbs = breadcrumb(location.pathname);
+  const pageChrome = usePageChromeState();
 
   useEffect(() => {
     setMobileOpen(false);
@@ -194,73 +196,82 @@ export function AppShell({ children }: { children: ReactNode }) {
         />
       )}
       <div className="shell">
-        <header className="topbar">
-          <button
-            type="button"
-            className="icon-button mobile-menu"
-            onClick={() => setMobileOpen((open) => !open)}
-            aria-label={mobileOpen ? '关闭导航' : '打开导航'}
-            aria-expanded={mobileOpen}
-          >
-            <Menu size={20} />
-          </button>
-          <nav className="breadcrumb" aria-label="当前位置">
-            {crumbs.map((crumb, index) => (
-              <span key={`${crumb}-${index}`}>
-                {index > 0 && <span className="crumb-sep" aria-hidden="true">/</span>}
-                {index === crumbs.length - 1 ? <strong>{crumb}</strong> : <span>{crumb}</span>}
-              </span>
-            ))}
-          </nav>
-          <span className="topbar-status">
-            <span className={`status-dot ${presentation.tone}`} aria-hidden="true" />
-            {presentation.label}
-          </span>
-          {auth.phase === 'authenticated' && (
-            <div className="topbar-auth">
-              <span
-                className="topbar-actor"
-                title={auth.actor ? `当前登录管理员：${auth.actor}` : '当前登录管理员'}
-              >
-                <User size={14} aria-hidden="true" />
-                <strong>{auth.actor ?? '未知管理员'}</strong>
-              </span>
-              <span
-                className="topbar-expiry"
-                title={auth.expiresAt ? formatDateTime(auth.expiresAt) : undefined}
-              >
-                登录有效期至 {auth.expiresAt ? formatDateTime(auth.expiresAt) : '未知'}
-              </span>
-              <button
-                type="button"
-                className="button small"
-                onClick={() => { void handleLogout(); }}
-                disabled={loggingOut}
-              >
-                <LogOut size={14} aria-hidden="true" />
-                {loggingOut ? '退出中…' : '退出登录'}
-              </button>
-            </div>
-          )}
-          {auth.phase === 'disabled' && (
-            <span
-              className="tag tag-warn"
-              title="当前未启用管理员登录保护"
+        <PageChromeProvider value={pageChrome.contextValue}>
+          <header className="topbar">
+            <button
+              type="button"
+              className="icon-button mobile-menu"
+              onClick={() => setMobileOpen((open) => !open)}
+              aria-label={mobileOpen ? '关闭导航' : '打开导航'}
+              aria-expanded={mobileOpen}
             >
-              认证已禁用
-            </span>
-          )}
-        </header>
-        <main className="content" id="main-content">
-          {logoutError && (
-            <div className="logout-error">
-              <InlineNote tone="danger">
-                <span role="alert"><strong>退出登录失败：</strong>{logoutError}</span>
-              </InlineNote>
+              <Menu size={20} />
+            </button>
+            <div className="topbar-context">
+              <nav className="breadcrumb" aria-label="当前位置">
+                {crumbs.map((crumb, index) => (
+                  <span key={`${crumb}-${index}`}>
+                    {index > 0 && <span className="crumb-sep" aria-hidden="true">/</span>}
+                    {index === crumbs.length - 1 ? <strong>{crumb}</strong> : <span>{crumb}</span>}
+                  </span>
+                ))}
+              </nav>
+              {pageChrome.subtitle && (
+                <span className="topbar-subtitle" title={pageChrome.subtitle}>
+                  {pageChrome.subtitle}
+                </span>
+              )}
             </div>
-          )}
-          {children}
-        </main>
+            <span className="topbar-status">
+              <span className={`status-dot ${presentation.tone}`} aria-hidden="true" />
+              {presentation.label}
+            </span>
+            {auth.phase === 'authenticated' && (
+              <div className="topbar-auth">
+                <span
+                  className="topbar-actor"
+                  title={auth.actor ? `当前登录管理员：${auth.actor}` : '当前登录管理员'}
+                >
+                  <User size={14} aria-hidden="true" />
+                  <strong>{auth.actor ?? '未知管理员'}</strong>
+                </span>
+                <span
+                  className="topbar-expiry"
+                  title={auth.expiresAt ? formatDateTime(auth.expiresAt) : undefined}
+                >
+                  登录有效期至 {auth.expiresAt ? formatDateTime(auth.expiresAt) : '未知'}
+                </span>
+                <button
+                  type="button"
+                  className="button small"
+                  onClick={() => { void handleLogout(); }}
+                  disabled={loggingOut}
+                >
+                  <LogOut size={14} aria-hidden="true" />
+                  {loggingOut ? '退出中…' : '退出登录'}
+                </button>
+              </div>
+            )}
+            {auth.phase === 'disabled' && (
+              <span
+                className="tag tag-warn"
+                title="当前未启用管理员登录保护"
+              >
+                认证已禁用
+              </span>
+            )}
+          </header>
+          <main className="content" id="main-content">
+            {logoutError && (
+              <div className="logout-error">
+                <InlineNote tone="danger">
+                  <span role="alert"><strong>退出登录失败：</strong>{logoutError}</span>
+                </InlineNote>
+              </div>
+            )}
+            {children}
+          </main>
+        </PageChromeProvider>
       </div>
     </div>
   );

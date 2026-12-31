@@ -36,6 +36,9 @@ function prettyPolicy(document: PolicyDocument): string {
 }
 
 import {
+  BLOCK_LEVEL_OPTIONS,
+  blockLevelDescription,
+  countryDisplayName,
   countryOptionLabel,
   ISO_COUNTRY_CODES,
 } from './policyDisplay';
@@ -538,5 +541,11 @@ describe('policy display helpers', () => {
     expect(ISO_COUNTRY_CODES).toContain('US');
     expect(countryOptionLabel('CN')).toContain('中国');
     expect(countryOptionLabel('CN')).toContain('(CN)');
+    expect(countryDisplayName('TW')).toBe('中国台湾');
+    expect(countryOptionLabel('TW')).toBe('中国台湾 (TW)');
+    expect(BLOCK_LEVEL_OPTIONS.map((option) => option.value)).toEqual(['high', 'medium', 'low']);
+    expect(blockLevelDescription('high')).toContain('高置信度');
+    expect(blockLevelDescription('medium')).toContain('中置信度');
+    expect(blockLevelDescription('low')).toContain('2 条及以上不同规则');
   });
 });

@@ -129,7 +129,9 @@ export function eventStageLabel(stage: string | undefined): string {
 }
 
 export const EVENT_STAGE_OPTIONS: Array<{ value: string; label: string }> =
-  Object.entries(EVENT_STAGE_LABELS).map(([value, label]) => ({ value, label }));
+  Object.entries(EVENT_STAGE_LABELS)
+    .filter(([value]) => value !== 'allowlist')
+    .map(([value, label]) => ({ value, label }));
 
 const EVENT_FAMILY_FALLBACK_KEYS = [
   'sqli',
@@ -151,7 +153,6 @@ const EVENT_FAMILY_FALLBACK_KEYS = [
   'cc',
   'geo',
   'http',
-  'allowlist',
   'vuln',
   'common',
   'exception',

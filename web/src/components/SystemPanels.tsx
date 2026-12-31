@@ -17,7 +17,6 @@ import type {
   StatusPresentation,
 } from '../lib/systemPresentation';
 import {
-  AdvancedDetails,
   ErrorState,
   InlineNote,
   KvRow,
@@ -147,7 +146,6 @@ export function StatusSectionPanel<T>({
   missingNote,
   summary,
   actions,
-  details,
 }: {
   title: string;
   subtitle: string;
@@ -156,7 +154,6 @@ export function StatusSectionPanel<T>({
   missingNote: string;
   summary: (data: T) => ReactNode;
   actions?: (data: T) => ReactNode;
-  details: (data: T) => ReactNode;
 }) {
   return (
     <Panel title={title} subtitle={subtitle} action={icon}>
@@ -166,7 +163,6 @@ export function StatusSectionPanel<T>({
             <>
               {summary(data)}
               {actions?.(data)}
-              <AdvancedDetails>{details(data)}</AdvancedDetails>
             </>
           ) : (
             <InlineNote tone="warn">{missingNote}</InlineNote>
@@ -269,58 +265,6 @@ export function DeployerStatusPanel({
               </InlineNote>
             )}
 
-            <AdvancedDetails>
-              <dl className="kv">
-                <KvRow label="传输方式">
-                  <span className="mono">{driftQuery.data?.transport || '—'}</span>
-                </KvRow>
-                <KvRow label="部署器原始状态">
-                  <span className="mono">{driftQuery.data?.status || '—'}</span>
-                </KvRow>
-                {driftQuery.data?.detail && (
-                  <KvRow label="服务返回说明"><span>{driftQuery.data.detail}</span></KvRow>
-                )}
-                <KvRow label="原始同步状态"><span className="mono">{drift.state}</span></KvRow>
-                {drift.reason && (
-                  <KvRow label="原因编码"><span className="mono">{drift.reason}</span></KvRow>
-                )}
-                {drift.detail && (
-                  <KvRow label="同步详情"><span>{drift.detail}</span></KvRow>
-                )}
-                {drift.checked_at && (
-                  <KvRow label="检查时间原始值">
-                    <span className="mono">{drift.checked_at}</span>
-                  </KvRow>
-                )}
-                <KvRow label="当前生效记录">
-                  {drift.active_apply_id ? (
-                    <span className="mono">{drift.active_apply_id}</span>
-                  ) : (
-                    <span>—</span>
-                  )}
-                </KvRow>
-                <KvRow label="生效配置摘要">
-                  {drift.active_config_sha256
-                    ? <code className="hash-cell">{drift.active_config_sha256}</code>
-                    : <span>—</span>}
-                </KvRow>
-                <KvRow label="生效规则包摘要">
-                  {drift.active_pack_sha256
-                    ? <code className="hash-cell">{drift.active_pack_sha256}</code>
-                    : <span>—</span>}
-                </KvRow>
-                <KvRow label="观测配置摘要">
-                  {drift.observed_config_sha256
-                    ? <code className="hash-cell">{drift.observed_config_sha256}</code>
-                    : <span>—</span>}
-                </KvRow>
-                <KvRow label="观测规则包摘要">
-                  {drift.observed_pack_id
-                    ? <code className="hash-cell">{drift.observed_pack_id}</code>
-                    : <span>—</span>}
-                </KvRow>
-              </dl>
-            </AdvancedDetails>
           </>
         )}
       </div>

@@ -54,7 +54,7 @@ export function humanizeProblem(error: unknown): HumanProblem {
 export function AdvancedDetails({
   children,
   defaultOpen = false,
-  summary = '技术详情',
+  summary = '更多信息',
 }: {
   children: ReactNode;
   defaultOpen?: boolean;
@@ -144,7 +144,7 @@ export function ProblemDiagnostics({ problem }: { problem: ReturnType<typeof toP
   const hasDetail = problem.status > 0 || Boolean(problem.title) || Boolean(problem.detail);
   if (!hasDetail) return null;
   return (
-    <AdvancedDetails>
+    <AdvancedDetails summary="诊断信息">
       <div className="micro muted">
         状态：{problem.status > 0 ? problem.status : '连接失败'}
       </div>

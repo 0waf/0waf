@@ -28,6 +28,8 @@ import { SiteAdvancedPanel } from '../components/SiteAdvancedPanel';
 import { BlockPageEditor } from '../components/BlockPageEditor';
 import { CustomRuleRefsEditor } from '../components/policy/CustomRuleRefsEditor';
 import { PolicySectionEditor } from '../components/policy/PolicySectionEditor';
+import { usePageSubtitle } from '../components/PageChrome';
+import { PageToolbar } from '../components/PageToolbar';
 
 export function SiteConfigPage() {
   const {
@@ -45,7 +47,6 @@ export function SiteConfigPage() {
       form,
       etag,
       activeRevision,
-      configSha,
       updatedAt,
       revisions,
       saveError,
@@ -89,33 +90,37 @@ export function SiteConfigPage() {
     setActivePolicyTab('basics');
   }, [siteId]);
 
-  if (!form && (listenersQuery.loading || (siteId && siteQuery.loading))) {
+  const isLoading = !form && (listenersQuery.loading || (siteId && siteQuery.loading));
+  const hasLoadError = !form && Boolean(siteQuery.error || listenersQuery.error);
+  usePageSubtitle(
+    isLoading
+      ? '正在加载站点配置。'
+      : hasLoadError
+        ? '无法读取站点配置。'
+        : isNew
+          ? '填写站点名称、监听器、域名、证书、上游与防护策略；保存后立即生效。'
+          : '按页签修改站点配置并保存后立即生效；失败时会自动恢复上一版本。',
+  );
+  const backLink = (
+    <Link className="button small" to="/sites"><ArrowLeft size={14} /> 返回站点</Link>
+  );
+
+  if (isLoading) {
     return (
       <div className="page">
-        <div className="page-head">
-          <div>
-            <p className="eyebrow">{isNew ? '防护站点' : '站点配置'}</p>
-            <h1 className="page-title">{siteName}</h1>
-            <p className="page-subtitle">正在加载站点配置。</p>
-          </div>
-        </div>
+        <h1 className="sr-only">{siteName}</h1>
+        <PageToolbar actions={backLink} actionsLabel="站点配置操作" />
         <Panel><LoadingBlock rows={8} label="正在加载站点配置" /></Panel>
       </div>
     );
   }
 
-  if (!form && (siteQuery.error || listenersQuery.error)) {
+  if (hasLoadError) {
     const loadError = siteQuery.error ?? listenersQuery.error;
     return (
       <div className="page">
-        <div className="page-head">
-          <div>
-            <p className="eyebrow">{isNew ? '防护站点' : '站点配置'}</p>
-            <h1 className="page-title">{siteName}</h1>
-            <p className="page-subtitle">无法读取站点配置。</p>
-          </div>
-          <div className="actions"><Link className="button" to="/sites"><ArrowLeft size={15} /> 返回站点</Link></div>
-        </div>
+        <h1 className="sr-only">{siteName}</h1>
+        <PageToolbar actions={backLink} actionsLabel="站点配置操作" />
         <Panel>
           <div className="panel-body">
             <ErrorState
@@ -171,46 +176,42 @@ export function SiteConfigPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">{isNew ? '防护站点' : '站点配置'}</p>
-          <h1 className="page-title">{displayName}</h1>
-          <p className="page-subtitle">
-            {isNew
-              ? '填写站点名称、监听器、域名、证书、上游与防护策略；保存后立即生效。'
-              : '按页签修改站点配置并保存后立即生效；失败时会自动恢复上一版本。'}
-          </p>
-        </div>
-        <div className="actions">
-          <Link className="button" to="/sites"><ArrowLeft size={15} /> 返回站点</Link>
-          <button
-            type="button"
-            className="button"
-            onClick={reload}
-            disabled={busy !== null}
-          >
-            <RotateCw size={14} /> {isNew ? '重置' : '重新加载'}
-          </button>
-          {!isNew && (
+      <h1 className="sr-only">{displayName}</h1>
+
+      <PageToolbar
+        actions={(
+          <>
+            {backLink}
             <button
               type="button"
-              className="button"
-              disabled={busy !== null || deleting}
-              onClick={() => {
-                if (!window.confirm(
-                  `确定删除防护站点“${displayName}”？\n\n`
-                    + '删除后将立即停止该站点转发并移除全部配置版本，无法恢复。',
-                )) {
-                  return;
-                }
-                void remove();
-              }}
+              className="button small"
+              onClick={reload}
+              disabled={busy !== null}
             >
-              <Trash2 size={14} /> {deleting ? '正在删除…' : '删除站点'}
+              <RotateCw size={14} /> {isNew ? '重置' : '重新加载'}
             </button>
-          )}
-        </div>
-      </div>
+            {!isNew && (
+              <button
+                type="button"
+                className="button small"
+                disabled={busy !== null || deleting}
+                onClick={() => {
+                  if (!window.confirm(
+                    `确定删除防护站点“${displayName}”？\n\n`
+                      + '删除后将立即停止该站点转发并移除全部配置版本，无法恢复。',
+                  )) {
+                    return;
+                  }
+                  void remove();
+                }}
+              >
+                <Trash2 size={14} /> {deleting ? '正在删除…' : '删除站点'}
+              </button>
+            )}
+          </>
+        )}
+        actionsLabel="站点配置操作"
+      />
 
       <div className="policy-layout">
         <form
@@ -327,7 +328,7 @@ export function SiteConfigPage() {
                         error={validation.nameError}
                         hint={isNew
                           ? '1-64 个字母、数字、-、_ 或 .。'
-                          : '1-64 个字母、数字、-、_ 或 .；修改名称后保存生效，站点标识保持不变。'}
+                          : '1-64 个字母、数字、-、_ 或 .；修改名称后保存生效。'}
                       >
                         <input
                           id="site-name"
@@ -497,13 +498,10 @@ export function SiteConfigPage() {
 
         <div className="stack">
           <SiteConfigOverview
-            siteId={siteId}
             isNew={isNew}
             siteName={displayName}
             activeRevision={activeRevision}
             updatedAt={updatedAt}
-            etag={etag}
-            configSha={configSha}
             form={form}
             document={document}
           />

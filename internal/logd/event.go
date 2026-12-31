@@ -183,3 +183,9 @@ func (e Event) OccurredAt() time.Time {
 	ts, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
 	return ts
 }
+
+// IsAllowlistBypass reports whether the event only records a whitelist
+// bypass decision rather than an attack, observation, or exception hit.
+func (e Event) IsAllowlistBypass() bool {
+	return e.Stage == "allowlist"
+}

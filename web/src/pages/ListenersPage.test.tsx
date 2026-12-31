@@ -72,6 +72,10 @@ describe('ListenersPage workflow with injected fetch', () => {
     const { container } = renderPage();
     expect(await screen.findByText('还没有监听器')).toBeInTheDocument();
     expect(screen.getByText(/只有选择 HTTPS 监听器的站点才需要选择证书/)).toBeInTheDocument();
+    expect(document.querySelector('.page-head')).toBeNull();
+    const toolbar = document.querySelector('.page-toolbar') as HTMLElement;
+    expect(within(toolbar).getByRole('button', { name: '刷新' })).toBeInTheDocument();
+    expect(within(toolbar).getByRole('button', { name: '新建监听器' })).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: '新建监听器' })[0]);
     fireEvent.change(screen.getByLabelText(/绑定地址/), {

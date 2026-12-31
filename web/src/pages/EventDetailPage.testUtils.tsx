@@ -194,9 +194,37 @@ export function exceptionResponse(
   };
 }
 
+export function allowlistResponse(
+  allowlistId = 'alw_evt_evt_newest',
+  overrides: Partial<SiteRecord> = {},
+): SiteRecord {
+  const base = exceptionResponse(undefined, overrides);
+  return {
+    ...base,
+    active_revision: 8,
+    policy: {
+      ...base.policy,
+      allowlist: {
+        enabled: true,
+        rules: [{
+          id: allowlistId,
+          cidr: '203.0.113.9',
+          path: { type: 'exact', value: '/api/login' },
+          methods: ['POST'],
+          expires_at: '2026-12-16T10:00:00Z',
+          bypass_mask: 63,
+          enabled: true,
+        }],
+      },
+    },
+    ...overrides,
+  };
+}
+
 export type FetchOverrides = {
   event?: WafEvent | (() => Response);
   draft?: (init: RequestInit) => Response;
+  allowlist?: (init: RequestInit) => Response;
   ban?: (init: RequestInit) => Response;
   sites?: () => Response;
   rules?: () => Response;
@@ -214,6 +242,14 @@ export function installFetch(overrides: FetchOverrides = {}) {
     if (url.pathname.endsWith('/exception')) {
       if (!overrides.draft) throw new Error('unexpected exception request');
       const response = overrides.draft(init ?? {});
+      if (!response.headers.has('etag')) {
+        response.headers.set('etag', `"${'b'.repeat(64)}"`);
+      }
+      return response;
+    }
+    if (url.pathname.endsWith('/allowlist')) {
+      if (!overrides.allowlist) throw new Error('unexpected event allowlist request');
+      const response = overrides.allowlist(init ?? {});
       if (!response.headers.has('etag')) {
         response.headers.set('etag', `"${'b'.repeat(64)}"`);
       }

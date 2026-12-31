@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Download, RefreshCw } from 'lucide-react';
 import { useApiClient } from '../api/context';
 import type { EventExportFormat } from '../api/types';
 import { useAsyncData } from '../hooks/useAsyncData';
@@ -25,17 +25,24 @@ import {
   withoutSiteId,
   type EventFilterValues,
 } from '../lib/events';
+import { formatBytes } from '../lib/format';
 import { describeProblem } from '../lib/problemPresentation';
 import {
   EmptyState,
+  InlineNote,
   LoadingBlock,
   Panel,
+  fieldClass,
 } from '../components/ui';
+import { usePageSubtitle } from '../components/PageChrome';
+import { PageToolbar } from '../components/PageToolbar';
 import { EventProblemNote } from '../components/EventDetails';
 import { EventArchivesPanel } from '../components/EventArchivesPanel';
 import { EventRetentionPanel } from '../components/EventRetentionPanel';
-import type { ExportFailureNoteCopy } from '../components/ExportFailureNote';
-import { ListExportPanel } from '../components/ListExportPanel';
+import {
+  ExportFailureNote,
+  type ExportFailureNoteCopy,
+} from '../components/ExportFailureNote';
 import { CursorPaginationBar } from '../components/CursorPaginationBar';
 import { EventFiltersPanel } from '../components/EventFiltersPanel';
 import { EventTable } from '../components/EventTable';
@@ -175,20 +182,36 @@ export function EventsPage() {
     && !EVENT_STAGE_OPTIONS.some((option) => option.value === draft.stage);
   const missingFamily = draft.family !== ''
     && !familyOptions.some((option) => option.value === draft.family);
+  const total = eventsQuery.data?.total ?? events.length;
+  usePageSubtitle('查看请求详情、命中规则与处置结果，管理归档文件与保留设置。');
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">攻击日志</h1>
-          <p className="page-subtitle">
-            查看请求详情、命中规则与处置结果，管理归档文件与保留设置。
-          </p>
-        </div>
-        <div className="actions">
+      <h1 className="sr-only">攻击日志</h1>
+
+      <PageToolbar
+        leading={(
+          <div className="tab-bar" role="tablist" aria-label="攻击日志分区">
+            {EVENT_TABS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                id={`events-tab-${item.id}`}
+                aria-selected={tab === item.id}
+                aria-controls={`events-panel-${item.id}`}
+                className={`tab ${tab === item.id ? 'active' : ''}`}
+                onClick={() => setTab(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+        actions={(
           <button
             type="button"
-            className="button"
+            className="button small"
             onClick={() => {
               if (tab === 'events') {
                 sitesQuery.reload();
@@ -202,27 +225,11 @@ export function EventsPage() {
             }}
             disabled={tab === 'events' && eventsQuery.loading}
           >
-            <RefreshCw size={15} /> 刷新
+            <RefreshCw size={14} /> 刷新
           </button>
-        </div>
-      </div>
-
-      <div className="tab-bar" role="tablist" aria-label="攻击日志分区">
-        {EVENT_TABS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            id={`events-tab-${item.id}`}
-            aria-selected={tab === item.id}
-            aria-controls={`events-panel-${item.id}`}
-            className={`tab ${tab === item.id ? 'active' : ''}`}
-            onClick={() => setTab(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+        )}
+        actionsLabel="攻击日志操作"
+      />
 
       {tab === 'events' && (
         <div
@@ -254,34 +261,73 @@ export function EventsPage() {
             onReloadSites={sitesQuery.reload}
           />
 
-          <ListExportPanel
-            title="导出攻击日志"
-            inputId="event-export-limit"
-            limitHint={`${EVENT_EXPORT_LIMIT_MIN}–${EVENT_EXPORT_LIMIT_MAX}，留空默认 ${EVENT_EXPORT_DEFAULT_LIMIT} 条；按当前筛选条件导出`}
-            monoInput
-            note="按当前筛选条件导出"
-            formats={[
-              { value: 'csv', label: 'CSV' },
-              { value: 'jsonl', label: 'JSONL' },
-            ]}
-            exportLimit={exportLimit}
-            onLimitChange={updateExportLimit}
-            exportLimitError={exportLimitError}
-            exportBusy={exportBusy}
-            onExport={(format) => void runExport(format)}
-            exportResult={exportResult}
-            exportFailure={exportFailure}
-            failureCopy={EVENT_EXPORT_FAILURE_COPY}
-          />
-
           <Panel
             title="攻击记录"
             action={(
-              <span className="toolbar-meta">
-                {eventsQuery.data ? `${events.length} 条记录` : ''}
-              </span>
+              <div className="panel-toolbar" role="group" aria-label="攻击记录操作">
+                <span className="toolbar-meta">
+                  {eventsQuery.data ? `共 ${total} 条记录` : '正在加载'}
+                </span>
+                <label className="sr-only" htmlFor="event-export-limit">导出条数</label>
+                <input
+                  id="event-export-limit"
+                  className={fieldClass('input export-limit-input mono', exportLimitError)}
+                  inputMode="numeric"
+                  value={exportLimit}
+                  autoComplete="off"
+                  placeholder="1000"
+                  title={`导出条数（${EVENT_EXPORT_LIMIT_MIN}–${EVENT_EXPORT_LIMIT_MAX}，留空默认 ${EVENT_EXPORT_DEFAULT_LIMIT} 条）`}
+                  onChange={(event) => updateExportLimit(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="button small"
+                  onClick={() => void runExport('csv')}
+                  disabled={exportBusy !== null}
+                  aria-label="导出 CSV"
+                  title="按当前筛选条件导出 CSV"
+                >
+                  <Download size={13} aria-hidden="true" />
+                  导出 CSV
+                </button>
+                <button
+                  type="button"
+                  className="button small"
+                  onClick={() => void runExport('jsonl')}
+                  disabled={exportBusy !== null}
+                  aria-label="导出 JSONL"
+                  title="按当前筛选条件导出 JSONL"
+                >
+                  <Download size={13} aria-hidden="true" />
+                  导出 JSONL
+                </button>
+              </div>
             )}
           >
+            {(exportLimitError || exportResult || exportFailure) && (
+              <div className="panel-body stack gap-10">
+                {exportLimitError && (
+                  <InlineNote tone="danger">
+                    <span role="alert">{exportLimitError}</span>
+                  </InlineNote>
+                )}
+                {exportResult && (
+                  <InlineNote tone="ok">
+                    <span role="status">
+                      已导出 {exportResult.format.toUpperCase()}：
+                      {exportResult.filename}
+                      （{formatBytes(exportResult.bytes)}）
+                    </span>
+                  </InlineNote>
+                )}
+                {exportFailure && (
+                  <ExportFailureNote
+                    failure={exportFailure}
+                    copy={EVENT_EXPORT_FAILURE_COPY}
+                  />
+                )}
+              </div>
+            )}
             {eventsQuery.loading && <LoadingBlock rows={7} label="正在加载攻击日志" />}
             {Boolean(eventsQuery.error) && (
               <div className="panel-body">

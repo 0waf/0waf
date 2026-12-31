@@ -124,6 +124,8 @@ export interface WafEvent {
 /** One newest-first page of events from `GET /api/v1/events`. */
 export interface EventPage {
   events: WafEvent[];
+  /** Total matching events across all pages (excluding cursor pagination). */
+  total?: number;
   next_cursor?: string;
   has_more: boolean;
 }

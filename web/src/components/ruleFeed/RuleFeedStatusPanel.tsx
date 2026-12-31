@@ -14,7 +14,6 @@ import {
   sourceLabel,
 } from '../../lib/ruleFeed';
 import {
-  AdvancedDetails,
   InlineNote,
   KvRow,
   Panel,
@@ -211,47 +210,6 @@ export function RuleFeedStatusPanel({
           </InlineNote>
         )}
 
-        <AdvancedDetails>
-          <dl className="kv">
-            <KvRow label="控制台覆盖地址">
-              <code>
-                {status.url_override
-                  ? redactURLSecrets(status.url_override)
-                  : '未设置（使用默认配置）'}
-              </code>
-            </KvRow>
-            <KvRow label="自动检查间隔">
-              <span className="mono">{status.interval || '—'}</span>
-            </KvRow>
-            <KvRow label="允许不安全地址">
-              <span className="mono">{String(status.allow_insecure)}</span>
-            </KvRow>
-            <KvRow label="验签公钥">
-              <span className="mono">
-                {status.public_key_configured ? '已配置' : '未配置'}
-                {status.key_ids.length > 0 ? `（${status.key_ids.join(', ')}）` : ''}
-              </span>
-            </KvRow>
-            <KvRow label="生效序列">
-              <span className="mono">{status.active_sequence}</span>
-            </KvRow>
-            {status.accepted_ruleset_version && (
-              <KvRow label="已接受版本">
-                <span className="mono">{status.accepted_ruleset_version}</span>
-              </KvRow>
-            )}
-            {status.active_history_id && (
-              <KvRow label="生效历史条目">
-                <span className="mono">{status.active_history_id}</span>
-              </KvRow>
-            )}
-            {status.last_error_at && (
-              <KvRow label="错误记录时间">
-                <span className="mono">{status.last_error_at}</span>
-              </KvRow>
-            )}
-          </dl>
-        </AdvancedDetails>
       </div>
     </Panel>
   );

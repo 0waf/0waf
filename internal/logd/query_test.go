@@ -41,6 +41,9 @@ func TestEventReaderFiltersPaginationAndOrdering(t *testing.T) {
 		t.Fatalf("QueryEvents first page: %v", err)
 	}
 	assertEventIDs(t, first.Events, "evt_query_05", "evt_query_04")
+	if first.Total != 5 {
+		t.Fatalf("first page total = %d, want 5", first.Total)
+	}
 	if !first.HasMore || first.NextCursor == "" {
 		t.Fatalf("first page = %+v, want more and next cursor", first)
 	}
@@ -50,6 +53,9 @@ func TestEventReaderFiltersPaginationAndOrdering(t *testing.T) {
 		t.Fatalf("QueryEvents second page: %v", err)
 	}
 	assertEventIDs(t, second.Events, "evt_query_03", "evt_query_02")
+	if second.Total != 5 {
+		t.Fatalf("second page total = %d, want 5", second.Total)
+	}
 	if !second.HasMore || second.NextCursor == "" {
 		t.Fatalf("second page = %+v, want more and next cursor", second)
 	}
@@ -59,6 +65,9 @@ func TestEventReaderFiltersPaginationAndOrdering(t *testing.T) {
 		t.Fatalf("QueryEvents last page: %v", err)
 	}
 	assertEventIDs(t, last.Events, "evt_query_01")
+	if last.Total != 5 {
+		t.Fatalf("last page total = %d, want 5", last.Total)
+	}
 	if last.HasMore || last.NextCursor != "" {
 		t.Fatalf("last page = %+v, want no more", last)
 	}
@@ -119,6 +128,9 @@ func TestEventReaderFiltersPaginationAndOrdering(t *testing.T) {
 				t.Fatalf("QueryEvents: %v", err)
 			}
 			assertEventIDs(t, page.Events, test.want...)
+			if page.Total != int64(len(test.want)) {
+				t.Fatalf("page total = %d, want %d", page.Total, len(test.want))
+			}
 			if page.HasMore {
 				t.Fatalf("page = %+v, want no more", page)
 			}
@@ -126,6 +138,50 @@ func TestEventReaderFiltersPaginationAndOrdering(t *testing.T) {
 				t.Fatal("events must be an empty array, not null")
 			}
 		})
+	}
+}
+
+func TestEventReaderExcludesAllowlistEvents(t *testing.T) {
+	base := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	allowlist := queryTestEvent(
+		"evt_allowlist", base.Add(time.Minute), "site_a", "allow", "", "attack",
+	)
+	allowlist.Stage = "allowlist"
+	allowlist.RuleSet = "allowlist"
+	allowlist.Hits = nil
+	path := seedQueryEventStore(t,
+		queryTestEvent("evt_attack_01", base, "site_a", "block", "r1", "attack"),
+		allowlist,
+		queryTestEvent("evt_attack_02", base.Add(2*time.Minute), "site_a", "block", "r1", "attack"),
+	)
+	reader, err := OpenEventReader(path)
+	if err != nil {
+		t.Fatalf("OpenEventReader: %v", err)
+	}
+	defer reader.Close()
+	ctx := t.Context()
+
+	page, err := reader.QueryEvents(ctx, EventQuery{Limit: 1})
+	if err != nil {
+		t.Fatalf("QueryEvents: %v", err)
+	}
+	assertEventIDs(t, page.Events, "evt_attack_02")
+	if page.Total != 2 {
+		t.Fatalf("total = %d, want 2 (allowlist event excluded)", page.Total)
+	}
+
+	export, err := reader.QueryEventsExport(ctx, EventQuery{Limit: 10})
+	if err != nil {
+		t.Fatalf("QueryEventsExport: %v", err)
+	}
+	assertEventIDs(t, export.Events, "evt_attack_02", "evt_attack_01")
+
+	stats, err := reader.QueryEventStatsAt(ctx, EventStatsQuery{}, base.Add(3*time.Minute))
+	if err != nil {
+		t.Fatalf("QueryEventStatsAt: %v", err)
+	}
+	if stats.TotalEvents != 2 {
+		t.Fatalf("stats total = %d, want 2 (allowlist event excluded)", stats.TotalEvents)
 	}
 }
 

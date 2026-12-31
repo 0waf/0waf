@@ -251,7 +251,7 @@ Body 策略边界：
 ## 10. 事件出口
 
 - NGINX worker 向 `/run/waf-events/events.sock`（容器内由专用 `waf-events` 组授权）发送非阻塞 Unix datagram，单事件最大 `32 KiB`；
-- 每个请求最多一条攻击/观察事件；被例外抑制的命中发送 `event_type=waf_exception_hit`；
+- 每个请求最多一条攻击/观察事件；被例外抑制的命中发送 `event_type=waf_exception_hit`；纯白名单放行事件即使到达 `logd` 也会被忽略，不进入攻击日志、归档或统计；
 - 事件发送失败不改变 verdict；`EAGAIN`/`ENOBUFS` 等情况丢弃并增加 `waf_event_dropped_total{reason}`；
 - 事件只包含 schema v1 字段、安全 Header 白名单、脱敏 Query、有界 `body_excerpt` 与命中摘要，不记录完整 Body、Cookie、Authorization 或完整原始 Header；
 - `action` 仅取 `allow` 或 `block`；`observe` 判定输出 `action=allow` + `would_block=true`；

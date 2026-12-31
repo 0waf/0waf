@@ -77,8 +77,6 @@ describe('CertificatesPage import flow', () => {
     await waitFor(() => {
       const detailPanel = panelFor('证书详情');
       expect(primaryText(detailPanel)).toContain('created_example_com');
-      expect(advancedText(detailPanel)).toContain('cert_created');
-      expect(advancedText(detailPanel)).toContain('"cert-created"');
     });
 
     const postCall = fetchMock.mock.calls.find(([, init]) =>
@@ -211,7 +209,7 @@ describe('CertificatesPage rotate flow', () => {
     const table = await screen.findByRole('region', { name: '证书列表表格' });
     fireEvent.click(within(table).getByRole('button', { name: '查看详情' }));
     const detailPanel = panelFor('证书详情');
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v1"'));
+    await waitFor(() => expect(primaryText(detailPanel)).toContain('example_com_2026'));
 
     fireEvent.click(within(detailPanel).getByRole('button', { name: '轮换证书' }));
     const rotateForm = within(detailPanel).getByRole('form', { name: '轮换证书表单' });
@@ -229,7 +227,7 @@ describe('CertificatesPage rotate flow', () => {
     });
     fireEvent.click(within(rotateForm).getByRole('button', { name: '确认轮换' }));
 
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v2"'));
+    await waitFor(() => expect(primaryText(detailPanel)).toContain('rotated.example.com'));
     expect(confirm).toHaveBeenCalledTimes(1);
     const confirmText = String(confirm.mock.calls[0][0]);
     expect(confirmText).toContain('确认轮换证书');
@@ -252,7 +250,7 @@ describe('CertificatesPage rotate flow', () => {
     const updatedRotateForm = within(detailPanel).getByRole('form', { name: '轮换证书表单' });
     expect(within(updatedRotateForm).getByLabelText(/新私钥 PEM/)).toHaveValue('');
     expect(within(updatedRotateForm).getByLabelText(/新证书链 PEM/)).toHaveValue('');
-    expect(advancedText(detailPanel)).toContain('"cert-v2"');
+    expect(detailPanel.querySelector('details.advanced-details')).toBeNull();
     expect(primaryText(detailPanel)).not.toMatch(/ETag|If-Match|HTTP|已生效|reloaded=true/);
     expect(listCalls).toBeGreaterThanOrEqual(2);
     expect(window.localStorage.length).toBe(0);
@@ -288,7 +286,7 @@ describe('CertificatesPage rotate flow', () => {
     const table = await screen.findByRole('region', { name: '证书列表表格' });
     fireEvent.click(within(table).getByRole('button', { name: '查看详情' }));
     const detailPanel = panelFor('证书详情');
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v1"'));
+    await waitFor(() => expect(primaryText(detailPanel)).toContain('example_com_2026'));
     fireEvent.click(within(detailPanel).getByRole('button', { name: '轮换证书' }));
     const rotateForm = within(detailPanel).getByRole('form', { name: '轮换证书表单' });
     fireEvent.change(within(rotateForm).getByLabelText(/新证书链 PEM/), {
@@ -300,12 +298,14 @@ describe('CertificatesPage rotate flow', () => {
     fireEvent.click(within(rotateForm).getByRole('button', { name: '确认轮换' }));
 
     expect(await screen.findByText(/已重新加载最新内容/)).toBeInTheDocument();
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v2"'));
+    await waitFor(() => {
+      expect(within(detailPanel).getByRole('button', { name: '确认轮换' })).toBeEnabled();
+    });
     const refreshedForm = within(detailPanel).getByRole('form', { name: '轮换证书表单' });
     expect(within(refreshedForm).getByLabelText(/新私钥 PEM/)).toHaveValue(fakePrivateKeyPem);
 
     fireEvent.click(within(refreshedForm).getByRole('button', { name: '确认轮换' }));
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v3"'));
+    await waitFor(() => expect(rotateEtags).toHaveLength(2));
     expect(rotateEtags).toEqual(['"cert-v1"', '"cert-v2"']);
     expect(confirm).toHaveBeenCalledTimes(2);
   });
@@ -336,7 +336,7 @@ describe('CertificatesPage rotate flow', () => {
     const table = await screen.findByRole('region', { name: '证书列表表格' });
     fireEvent.click(within(table).getByRole('button', { name: '查看详情' }));
     const detailPanel = panelFor('证书详情');
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v1"'));
+    await waitFor(() => expect(primaryText(detailPanel)).toContain('example_com_2026'));
     fireEvent.click(within(detailPanel).getByRole('button', { name: '轮换证书' }));
     const rotateForm = within(detailPanel).getByRole('form', { name: '轮换证书表单' });
     fireEvent.change(within(rotateForm).getByLabelText(/新证书链 PEM/), {
@@ -391,7 +391,7 @@ describe('CertificatesPage rotate flow', () => {
     const table = await screen.findByRole('region', { name: '证书列表表格' });
     fireEvent.click(within(table).getByRole('button', { name: '查看详情' }));
     const detailPanel = panelFor('证书详情');
-    await waitFor(() => expect(advancedText(detailPanel)).toContain('"cert-v1"'));
+    await waitFor(() => expect(primaryText(detailPanel)).toContain('example_com_2026'));
     fireEvent.click(within(detailPanel).getByRole('button', { name: '轮换证书' }));
     const rotateForm = within(detailPanel).getByRole('form', { name: '轮换证书表单' });
     fireEvent.change(within(rotateForm).getByLabelText(/新证书链 PEM/), {

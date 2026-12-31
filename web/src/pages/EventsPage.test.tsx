@@ -19,6 +19,29 @@ beforeEach(() => {
 });
 
 describe('attack log list page', () => {
+  it('shows the total matching count and keeps compact export controls in the records title bar', async () => {
+    installFetch({
+      events: json({
+        events: [newest, older],
+        total: 1234,
+        has_more: true,
+        next_cursor: 'cursor_page_2',
+      } satisfies EventPage),
+    });
+
+    renderEvents();
+    await screen.findByText('联合查询注入');
+    expect(screen.getByText('共 1234 条记录')).toBeInTheDocument();
+    expect(document.querySelector('.page-head')).toBeNull();
+    const records = screen.getByRole('heading', { name: '攻击记录' })
+      .closest('section') as HTMLElement;
+    const panelHead = records.querySelector('.panel-head') as HTMLElement;
+    expect(within(panelHead).getByLabelText('导出条数')).toHaveValue('1000');
+    expect(within(panelHead).getByRole('button', { name: '导出 CSV' })).toBeInTheDocument();
+    expect(within(panelHead).getByRole('button', { name: '导出 JSONL' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '导出攻击日志' })).not.toBeInTheDocument();
+  });
+
   it('lists readable site/rule/request columns and opens detail with request and hit evidence', async () => {
     installFetch({
       detail: (id) => {

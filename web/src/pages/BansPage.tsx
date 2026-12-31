@@ -14,6 +14,8 @@ import { remainingBanSeconds, visibleActiveAutoBans } from '../lib/banDisplay';
 import { formatDateTime } from '../lib/format';
 import { missingETagError } from '../lib/problemPresentation';
 import { ResourceProblem } from '../components/ResourceProblem';
+import { usePageSubtitle } from '../components/PageChrome';
+import { PageToolbar } from '../components/PageToolbar';
 import {
   EmptyState,
   Field,
@@ -277,64 +279,63 @@ export function BansPage() {
       return { ...current, tiers };
     });
   };
+  usePageSubtitle('手动封禁与自动临时封禁；配置修改通过本地管理通道热更新，不触发 NGINX reload。');
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">安全运营</p>
-          <h1 className="page-title">封禁</h1>
-          <p className="page-subtitle">
-            手动封禁与自动临时封禁；配置修改通过本地管理通道热更新，不触发 NGINX reload。
-          </p>
-        </div>
-        <div className="actions">
-          <button
-            type="button"
-            className="button small"
-            onClick={reloadAll}
-            disabled={manualQuery.loading || autoQuery.loading || policyQuery.loading}
-          >
-            <RefreshCw size={14} /> 刷新
-          </button>
-        </div>
-      </div>
+      <h1 className="sr-only">封禁管理</h1>
 
-      <div className="tab-bar" role="tablist" aria-label="封禁页签">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'list'}
-          className={`tab ${tab === 'list' ? 'active' : ''}`}
-          onClick={() => setTab('list')}
-        >
-          封禁列表
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'config'}
-          className={`tab ${tab === 'config' ? 'active' : ''}`}
-          onClick={() => setTab('config')}
-        >
-          封禁配置
-        </button>
-      </div>
-
-      {tab === 'list' && (
-        <div className="stack gap-14 top-gap">
-          <div className="actions">
+      <PageToolbar
+        leading={(
+          <div className="tab-bar" role="tablist" aria-label="封禁页签">
             <button
               type="button"
-              className="button primary"
-              onClick={() => setShowCreate((current) => !current)}
-              disabled={busy}
+              role="tab"
+              aria-selected={tab === 'list'}
+              className={`tab ${tab === 'list' ? 'active' : ''}`}
+              onClick={() => setTab('list')}
             >
-              {showCreate ? <ShieldOff size={15} /> : <Plus size={15} />}
-              {showCreate ? '收起表单' : '添加封禁 IP'}
+              封禁列表
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'config'}
+              className={`tab ${tab === 'config' ? 'active' : ''}`}
+              onClick={() => setTab('config')}
+            >
+              封禁配置
             </button>
           </div>
+        )}
+        actions={(
+          <>
+            <button
+              type="button"
+              className="button small"
+              onClick={reloadAll}
+              disabled={manualQuery.loading || autoQuery.loading || policyQuery.loading}
+            >
+              <RefreshCw size={14} /> 刷新
+            </button>
+            {tab === 'list' && (
+              <button
+                type="button"
+                className="button small primary"
+                onClick={() => setShowCreate((current) => !current)}
+                disabled={busy}
+              >
+                {showCreate ? <ShieldOff size={14} /> : <Plus size={14} />}
+                {showCreate ? '收起表单' : '添加封禁 IP'}
+              </button>
+            )}
+          </>
+        )}
+        actionsLabel="封禁操作"
+      />
 
+      {tab === 'list' && (
+        <div className="stack gap-14">
           {showCreate && (
             <Panel title="添加手动封禁" subtitle="手动封禁不受自动封禁开关影响，仍然生效。">
               <form className="panel-body stack gap-14" onSubmit={(event) => void createBan(event)}>
@@ -540,7 +541,7 @@ export function BansPage() {
       )}
 
       {tab === 'config' && (
-        <div className="stack gap-14 top-gap">
+        <div className="stack gap-14">
           {policyQuery.error ? (
             <ResourceProblem error={policyQuery.error} onReload={policyQuery.reload} />
           ) : null}

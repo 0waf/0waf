@@ -12,14 +12,13 @@ import { CertificateDetailPanel } from '../components/certificates/CertificateDe
 import { CertificateImportForm } from '../components/certificates/CertificateImportForm';
 import { CertificateListPanel } from '../components/certificates/CertificateListPanel';
 import { CertificateProblem } from '../components/certificates/CertificateProblem';
+import { usePageSubtitle } from '../components/PageChrome';
+import { PageNotices, PageToolbar } from '../components/PageToolbar';
 import {
   validateCertificateForm,
   validateRotateForm,
 } from '../lib/certificates/forms';
-import {
-  copyCertificatePath,
-  operationErrorHint,
-} from '../lib/certificates/operations';
+import { operationErrorHint } from '../lib/certificates/operations';
 import { useCertificateDetailMutation } from '../hooks/useCertificateDetailMutation';
 import { useToast } from '../state/ToastContext';
 
@@ -186,12 +185,10 @@ export function CertificatesPage() {
     });
   };
 
-  const copyPath = (label: string, value: string) =>
-    copyCertificatePath(toast, label, value);
-
   const resetForm = () => {
     resetImport();
   };
+  usePageSubtitle('管理站点使用的 TLS 证书，支持证书列表、证书导入和接口导入。');
 
   const reloadDetail = detailTargetId
     ? () => { void loadDetail(detailTargetId); }
@@ -199,65 +196,64 @@ export function CertificatesPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <p className="eyebrow">TLS 证书</p>
-          <h1 className="page-title">证书管理</h1>
-          <p className="page-subtitle">
-            管理站点使用的 TLS 证书，支持证书列表、证书导入和接口导入。
-          </p>
-        </div>
-        <div className="actions">
+      <h1 className="sr-only">证书管理</h1>
+
+      <PageNotices>
+        <InlineNote tone="info">
+          证书更新会立即保存；若被站点引用，会立即重新应用生效，失败自动回滚。
+        </InlineNote>
+      </PageNotices>
+
+      <PageToolbar
+        leading={(
+          <div className="tab-bar" role="tablist" aria-label="证书管理分区">
+            <button
+              type="button"
+              role="tab"
+              id="certificates-tab-list"
+              aria-selected={tab === 'list'}
+              aria-controls="certificates-panel-list"
+              className={`tab ${tab === 'list' ? 'active' : ''}`}
+              onClick={() => setTab('list')}
+            >
+              证书列表
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="certificates-tab-import"
+              aria-selected={tab === 'import'}
+              aria-controls="certificates-panel-import"
+              className={`tab ${tab === 'import' ? 'active' : ''}`}
+              onClick={() => setTab('import')}
+            >
+              证书导入
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="certificates-tab-api"
+              aria-selected={tab === 'api'}
+              aria-controls="certificates-panel-api"
+              className={`tab ${tab === 'api' ? 'active' : ''}`}
+              onClick={() => setTab('api')}
+            >
+              接口导入
+            </button>
+          </div>
+        )}
+        actions={(
           <button
             type="button"
-            className="button"
+            className="button small"
             onClick={certificates.reload}
             disabled={certificates.loading}
           >
-            <RefreshCw size={15} /> 刷新列表
+            <RefreshCw size={14} /> 刷新列表
           </button>
-        </div>
-      </div>
-
-      <InlineNote tone="info">
-        证书更新会立即保存；若被站点引用，会立即重新应用生效，失败自动回滚。
-      </InlineNote>
-
-      <div className="tab-bar top-gap" role="tablist" aria-label="证书管理分区">
-        <button
-          type="button"
-          role="tab"
-          id="certificates-tab-list"
-          aria-selected={tab === 'list'}
-          aria-controls="certificates-panel-list"
-          className={`tab ${tab === 'list' ? 'active' : ''}`}
-          onClick={() => setTab('list')}
-        >
-          证书列表
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="certificates-tab-import"
-          aria-selected={tab === 'import'}
-          aria-controls="certificates-panel-import"
-          className={`tab ${tab === 'import' ? 'active' : ''}`}
-          onClick={() => setTab('import')}
-        >
-          证书导入
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="certificates-tab-api"
-          aria-selected={tab === 'api'}
-          aria-controls="certificates-panel-api"
-          className={`tab ${tab === 'api' ? 'active' : ''}`}
-          onClick={() => setTab('api')}
-        >
-          接口导入
-        </button>
-      </div>
+        )}
+        actionsLabel="证书管理操作"
+      />
 
       {tab === 'list' && (
         <div
@@ -332,7 +328,6 @@ export function CertificatesPage() {
                   onSubmitRotate: submitRotate,
                   onRematerialize: rematerializeCertificate,
                   onDelete: removeCertificate,
-                  onCopyPath: copyPath,
                 }}
               />
             </div>

@@ -131,6 +131,55 @@ func TestServeValidInvalidAndOversizedDatagrams(t *testing.T) {
 	}
 }
 
+func TestAllowlistBypassEventsDoNotEnterAttackLog(t *testing.T) {
+	base := t.TempDir()
+	socket := filepath.Join(base, "events.sock")
+	dbPath := filepath.Join(base, "events.db")
+	opts := Options{
+		SocketPath:    socket,
+		EventDBPath:   dbPath,
+		ArchiveDir:    filepath.Join(base, "archive"),
+		QueueCapacity: 16,
+	}
+	srv, stop := startTestServer(t, opts)
+
+	attack := testEvent("evt_attack_keep")
+	allowlist := testEvent("evt_allowlist_drop")
+	allowlist.Action = "allow"
+	allowlist.WouldBlock = false
+	allowlist.Stage = "allowlist"
+	allowlist.RuleSet = "allowlist"
+	allowlist.RuleID = ""
+	allowlist.Family = ""
+	allowlist.Field = ""
+	allowlist.Confidence = ""
+
+	sendDatagram(t, socket, mustEventJSON(t, attack))
+	sendDatagram(t, socket, mustEventJSON(t, allowlist))
+	waitFor(t, "allowlist bypass event ignored", func() bool {
+		stats := srv.Stats()
+		return stats.Accepted == 2 &&
+			stats.AllowlistIgnored == 1 &&
+			stats.Persisted == 1 &&
+			stats.Archived == 1
+	})
+
+	reader, err := OpenEventReader(dbPath)
+	if err != nil {
+		t.Fatalf("OpenEventReader: %v", err)
+	}
+	defer reader.Close()
+	page, err := reader.QueryEvents(t.Context(), EventQuery{})
+	if err != nil {
+		t.Fatalf("QueryEvents: %v", err)
+	}
+	if page.Total != 1 {
+		t.Fatalf("stored total = %d, want 1", page.Total)
+	}
+	assertEventIDs(t, page.Events, "evt_attack_keep")
+	stop()
+}
+
 func TestQueueFullDropCounterThroughSocket(t *testing.T) {
 	base := t.TempDir()
 	socket := filepath.Join(base, "events.sock")

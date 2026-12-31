@@ -348,12 +348,6 @@ function primaryText(root: HTMLElement): string {
   return clone.textContent ?? '';
 }
 
-function advancedText(root: HTMLElement): string {
-  return Array.from(root.querySelectorAll('details.advanced-details'))
-    .map((element) => element.textContent ?? '')
-    .join(' ');
-}
-
 function kpiCard(root: HTMLElement, title: string): HTMLElement {
   const label = within(root).getByText(title, { selector: '.overview-kpi .metric-head span' });
   return label.closest('.overview-kpi') as HTMLElement;
@@ -470,7 +464,7 @@ describe('OverviewPage redesigned dashboard', () => {
     expect(attention).toHaveTextContent('api.example');
     expect(attention).toHaveTextContent('1 张证书将在 30 天内到期');
 
-    const primary = primaryText(container);
+    const visible = container.textContent ?? '';
     for (const forbidden of [
       'site_shop',
       'site_api',
@@ -485,17 +479,10 @@ describe('OverviewPage redesigned dashboard', () => {
       'sqlite',
       'wal',
     ]) {
-      expect(primary).not.toContain(forbidden);
+      expect(visible).not.toContain(forbidden);
     }
-
-    const advanced = advancedText(container);
-    expect(advanced).toContain('stored_waf_events');
-    expect(advanced).toContain('nginx_waf_requests_total');
-    expect(advanced).toContain('/__waf/metrics');
-    expect(advanced).toContain('would_block');
-    expect(advanced).toContain('site_shop');
-    expect(advanced).toContain('semantic.sqli.union_select');
-    expect(advanced).toContain('in_sync');
+    expect(container.querySelectorAll('details.advanced-details')).toHaveLength(0);
+    expect(container.querySelector('.overview-technical')).toBeNull();
 
     const urls = fetchMock.mock.calls.map(([input]) => String(input));
     expect(urls.filter((url) => url.startsWith('/api/v1/events/stats'))).toHaveLength(1);
