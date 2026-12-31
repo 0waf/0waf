@@ -54,15 +54,16 @@ describe('BlockPagesPage', () => {
 
     renderPage();
     expect(await screen.findByRole('switch', { name: '启用自定义拦截页面' })).not.toBeChecked();
-    expect(
-      await screen.findByRole('textbox', { name: '默认拦截页 HTML' }),
-    ).toHaveValue('<h1>old</h1>');
+    const htmlEditor = await screen.findByRole('textbox', {
+      name: '默认拦截页 HTML',
+    });
+    await waitFor(() => expect(htmlEditor).toHaveValue('<h1>old</h1>'));
     expect(
       (await screen.findByTitle('拦截页预览')).getAttribute('srcdoc'),
     ).toContain('Content-Security-Policy');
 
     fireEvent.click(screen.getByRole('switch', { name: '启用自定义拦截页面' }));
-    fireEvent.change(screen.getByRole('textbox', { name: '默认拦截页 HTML' }), {
+    fireEvent.change(htmlEditor, {
       target: { value: '<h1>blocked</h1>' },
     });
     fireEvent.click(screen.getByRole('button', { name: '保存并生效' }));
@@ -103,6 +104,7 @@ describe('BlockPagesPage', () => {
     expect(
       await screen.findByRole('switch', { name: '启用自定义拦截页面' }),
     ).toBeInTheDocument();
+    await screen.findByText('当前页面配置与已保存版本一致。');
     fireEvent.click(screen.getByRole('switch', { name: '启用自定义拦截页面' }));
     fireEvent.change(screen.getByRole('textbox', { name: '默认拦截页 HTML' }), {
       target: { value: '<h1>blocked</h1>' },
