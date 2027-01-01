@@ -157,55 +157,67 @@ def _run(
     state_dir.chmod(0o777)
     try:
         if control_port == 0:
-            control_port, status_port, listener_port = harness.allocate_ports(3)
+            control_port, status_port, listener_port, feedback_port = harness.allocate_ports(4)
         else:
-            status_port, listener_port = harness.allocate_ports(
-                2,
+            status_port, listener_port, feedback_port = harness.allocate_ports(
+                3,
                 exclude={control_port},
             )
         password = ""
-        with harness.ImageBuilder(reporter, tmp) as image:
-            with harness.ComposeAppliance(
+        with harness.LocalFeedbackReceiver(feedback_port) as feedback_receiver:
+            with harness.ImageBuilder(
                 reporter,
-                image=image.image,
-                control_port=control_port,
-                status_port=status_port,
-                extra_volumes=[f"{state_dir}:/run/waf-events"],
-                tmp_prefix="waf-web-ui-work",
-            ) as appliance:
-                password = appliance.read_initial_password()
-                client = harness.ControlClient(
-                    f"http://127.0.0.1:{control_port}",
+                tmp,
+                build_args={
+                    "WAF_FEEDBACK_DEFAULT_URL": feedback_receiver.url,
+                },
+            ) as image:
+                with harness.ComposeAppliance(
                     reporter,
-                )
-                client.login(password)
-                _import_test_rule_catalog(reporter, client)
-                _verify_spa_shell(reporter, control_port)
-                _create_listener(reporter, client, listener_port)
-                _seed_event(
-                    reporter,
-                    appliance,
-                    client,
-                    state_dir,
+                    image=image.image,
                     control_port=control_port,
-                )
-                _run_browser_flow(
-                    reporter,
-                    tmp,
-                    control_port=control_port,
-                    explicit_chrome=explicit_chrome,
-                    password=password,
-                    listener_port=listener_port,
-                    require=require,
-                )
-                _verify_persisted_state(
-                    reporter,
-                    appliance,
-                    client,
-                    password=password,
-                    listener_port=listener_port,
-                    browser_result=tmp / "browser-result.json",
-                )
+                    status_port=status_port,
+                    extra_volumes=[f"{state_dir}:/run/waf-events"],
+                    tmp_prefix="waf-web-ui-work",
+                ) as appliance:
+                    password = appliance.read_initial_password()
+                    client = harness.ControlClient(
+                        f"http://127.0.0.1:{control_port}",
+                        reporter,
+                    )
+                    client.login(password)
+                    _import_test_rule_catalog(reporter, client)
+                    _verify_spa_shell(reporter, control_port)
+                    _create_listener(reporter, client, listener_port)
+                    _seed_event(
+                        reporter,
+                        appliance,
+                        client,
+                        state_dir,
+                        control_port=control_port,
+                    )
+                    _run_browser_flow(
+                        reporter,
+                        tmp,
+                        control_port=control_port,
+                        explicit_chrome=explicit_chrome,
+                        password=password,
+                        listener_port=listener_port,
+                        feedback_destination=feedback_receiver.destination,
+                        require=require,
+                    )
+                    _verify_feedback_capture(
+                        reporter,
+                        feedback_receiver,
+                    )
+                    _verify_persisted_state(
+                        reporter,
+                        appliance,
+                        client,
+                        password=password,
+                        listener_port=listener_port,
+                        browser_result=tmp / "browser-result.json",
+                    )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -218,6 +230,7 @@ def _run_browser_flow(
     explicit_chrome: str,
     password: str,
     listener_port: int,
+    feedback_destination: str,
     require: bool,
 ) -> None:
     result_path = tmp / "browser-result.json"
@@ -232,6 +245,7 @@ def _run_browser_flow(
             seed_rule_id="e2e.web.ui.seed",
             seed_path="/e2e-seeded-attack",
             seed_match_text="union select",
+            feedback_destination=feedback_destination,
             timeout_ms=30000,
             chrome_bin=explicit_chrome,
             on_browser_launched=lambda desc: reporter.pass_(
@@ -256,6 +270,70 @@ def _run_browser_flow(
         reporter.pass_(str(item))
     if result.failures:
         reporter.fail(str(result.failures[0]))
+
+
+def _verify_feedback_capture(
+    reporter: Reporter,
+    receiver: harness.LocalFeedbackReceiver,
+) -> None:
+    reporter.require_eq(
+        len(receiver.requests),
+        1,
+        "real browser submitted exactly one feedback request",
+    )
+    request = receiver.requests[0]
+    reporter.require_eq(
+        request.get("path"),
+        "/api/v1/feedback",
+        "feedback capture path",
+    )
+    headers = request.get("headers") or {}
+    reporter.require(
+        str(headers.get("content-type", "")).startswith("application/json"),
+        "feedback capture content type",
+    )
+    reporter.require(
+        len(str(headers.get("idempotency-key", ""))) >= 16,
+        "feedback capture idempotency key",
+    )
+    payload = request.get("json")
+    reporter.require(
+        isinstance(payload, dict),
+        "feedback capture body must be a JSON object",
+    )
+    reporter.require_eq(
+        payload.get("schema_version"),
+        1,
+        "feedback capture schema version",
+    )
+    reporter.require_eq(
+        payload.get("rule_id"),
+        "e2e.web.ui.seed",
+        "feedback capture rule id",
+    )
+    reporter.require_eq(
+        payload.get("contact_email"),
+        "feedback-e2e@example.com",
+        "feedback capture optional email",
+    )
+    for key in ("host", "site_id", "event_id", "request_id", "headers", "client_ip"):
+        reporter.require(
+            key not in payload,
+            f"feedback capture must not include {key}",
+        )
+    raw = request.get("body") or b""
+    reporter.require(
+        b"e2e.example.test" not in raw,
+        "feedback capture must not include request Host",
+    )
+    reporter.require(
+        b"e2e-secret-token" not in raw
+        and b"[REDACTED]" in raw,
+        "feedback capture must preserve redaction and exclude seed credential",
+    )
+    reporter.pass_(
+        "browser feedback reached the fixed endpoint with Host-free redacted payload"
+    )
 
 
 def _verify_spa_shell(reporter: Reporter, control_port: int) -> None:
@@ -328,7 +406,7 @@ def _seed_event(
     seed_event_id = "evt_e2e_web_ui_001"
     seed_rule_id = "e2e.web.ui.seed"
     seed_path = "/e2e-seeded-attack"
-    seed_match_text = "union select"
+    seed_match_text = "union select Bearer e2e-secret-token"
     try:
         harness.wait_for(
             lambda: appliance.exec(

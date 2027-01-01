@@ -4,10 +4,10 @@
 
 ## 1. 支持范围
 
-- 版本：`v0.1.13`；支持 `linux/amd64` 与 `linux/arm64`；
+- 版本：`v0.2.0`；支持 `linux/amd64` 与 `linux/arm64`；
 - 部署形态：Docker Compose 单容器 appliance，`network_mode: host`，不使用端口映射；
 - 前置条件：Docker Engine 与 Docker Compose v2（`docker compose version` 可用）；
-- 发布镜像：`docker.io/0waf/0waf:v0.1.13`；不使用 Docker Official Images；
+- 发布镜像：`docker.io/0waf/0waf:v0.2.0`；不使用 Docker Official Images；
 - 镜像组成：固定版本 `0waf/libwaf` 基础镜像（NGINX 1.30.9 + 静态链接的 `ngx_http_waf_module.so`，无 `libwaf.so`）+ 从固定版本 `0waf/libwaf-tools` 复制的 `waf-eval` + `wafd` + Web 控制台 + GeoIP 数据；
 - 不提供宿主机直装脚本、systemd unit 或主机预检脚本；不要将 `wafd`、NGINX 或 `/etc/waf` 直接安装到宿主机；
 - 不支持多节点、HA、远程 Agent、enroll、mTLS 或跨节点 CC/封禁同步；
@@ -37,7 +37,7 @@ docker run -d \
   -e WAF_RULE_FEED_URL="${WAF_RULE_FEED_URL:-}" \
   -e WAF_RULE_FEED_TOKEN="${WAF_RULE_FEED_TOKEN:-}" \
   -e WAF_RULE_FEED_PUBLIC_KEY="${WAF_RULE_FEED_PUBLIC_KEY:-}" \
-  0waf/0waf:v0.1.13
+  0waf/0waf:v0.2.0
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -48,7 +48,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.13
+    image: 0waf/0waf:v0.2.0
 ```
 
 ```bash
@@ -537,6 +537,7 @@ wafd rotate-master-key --config /etc/waf/waf.yaml --new-master-key-file /path/to
 - `logd` 统计包含 `database_bytes`、`database_rows`、`db_watermark_dropped`、`db_quota_dropped`、`db_capacity_evicted`，每 5 分钟输出 `logd stats` 结构化日志并在关闭时输出最终统计，可对接日志告警；底层 `events.db` 默认与 `control.db` 同卷，关键部署可通过独立挂载/卷或宿主机文件系统 quota 限制 `/var/lib/waf` 的事件库路径，并监控剩余空间；
 - 事件失败不改变请求判定；
 - 事件证据（安全 Header 白名单、脱敏 Query、可选 `body_excerpt`、`hits[].matched_text`）在 32 KiB 事件上限内显式标记截断；不保存完整 Body、Cookie 或 Authorization；
+- 事件详情可在“添加白名单”下方预览并提交误报反馈。预览由控制面从事件重建，浏览器不能修改证据；最终报文不包含 Host、客户端 IP、站点/事件/请求 ID 或请求头。反馈固定发往官方 `https://0waf.seclover.com/api/v1/feedback`，不从 `WAF_RULE_FEED_URL` 推导，也不支持运行时改写目标；可选联系邮箱不验证归属且不会自动发信。官方端匿名提交、按解析来源 IPv4 地址或 IPv6 `/64` 持久化限流（每滚动小时 30 次），报告 429/503 时控制面原样提示且不会在后台排队重发；
 - `WAF_LOG_REQUEST_SAMPLES=false` 禁用存储的 body 摘录；`logd.request_samples` 与 `max_request_sample_bytes` 控制存储，单事件摘录硬上限 2 KiB；
 - 查询/导出/统计接口：`/api/v1/events`、`/events/{id}`、`/events/export`、`/events/stats` 及站点级对应接口；
 - 真实请求流量采样：`wafd control` 每 15 秒读取回环 `/__waf/metrics` 的 `waf_requests_total`，按 UTC 分钟聚合存入 `control.db`（约 32 天，`samples` 标记覆盖次数），通过 `GET /api/v1/traffic/stats` 提供聚合与采样状态；采样失败或未覆盖时段保留为缺口（`samples=0`），不伪造 0 请求，也不影响 WAF 判定；
@@ -663,7 +664,7 @@ docker compose -f compose.yaml -f compose.release.yaml up -d
 
 兼容性说明：
 
-- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.1.13` 前仍应备份（`control.db` 会自动迁移新增 `event_retention_config` 表）；
+- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.2.0` 前仍应备份（`control.db` 会自动迁移新增 `event_retention_config` 表）；
 - `v0.1.3` 起控制面默认仅监听 `127.0.0.1:8443` 且 `WAF_COOKIE_SECURE=true`；远程访问需显式配置 `WAF_CONTROL_LISTEN`、启用认证、保持 Secure Cookie，并配置 `WAF_CONTROL_TRUSTED_PROXIES`；受信任网络中的明文 HTTP 例外需显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭）；
 - 首次成功登录后会删除 `/var/lib/waf/initial-admin-password`，升级后请先读取该一次性密码；ban socket 改为 `/run/waf-ban/ban.sock` 并由 NGINX master 绑定，升级前应完成卷备份；
 - 旧卷不兼容时，先归档卷数据，再恢复匹配版本的备份或重新创建全新卷；

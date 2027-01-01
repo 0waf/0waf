@@ -225,6 +225,8 @@ export type FetchOverrides = {
   event?: WafEvent | (() => Response);
   draft?: (init: RequestInit) => Response;
   allowlist?: (init: RequestInit) => Response;
+  feedbackPreview?: (init: RequestInit) => Response;
+  feedbackSubmit?: (init: RequestInit) => Response;
   ban?: (init: RequestInit) => Response;
   sites?: () => Response;
   rules?: () => Response;
@@ -258,6 +260,18 @@ export function installFetch(overrides: FetchOverrides = {}) {
     if (url.pathname.endsWith('/ban')) {
       if (!overrides.ban) throw new Error('unexpected event ban request');
       return overrides.ban(init ?? {});
+    }
+    if (url.pathname.endsWith('/feedback/preview')) {
+      if (!overrides.feedbackPreview) {
+        throw new Error('unexpected event feedback preview request');
+      }
+      return overrides.feedbackPreview(init ?? {});
+    }
+    if (url.pathname.endsWith('/feedback')) {
+      if (!overrides.feedbackSubmit) {
+        throw new Error('unexpected event feedback submit request');
+      }
+      return overrides.feedbackSubmit(init ?? {});
     }
     if (url.pathname.startsWith('/api/v1/events/')) {
       if (!overrides.event) throw new Error('unexpected event request');

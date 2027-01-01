@@ -22,6 +22,7 @@ import (
 	"github.com/0waf/0waf/internal/config"
 	"github.com/0waf/0waf/internal/deployer"
 	"github.com/0waf/0waf/internal/domain"
+	feedbackclient "github.com/0waf/0waf/internal/feedback"
 	"github.com/0waf/0waf/internal/logd"
 	"github.com/0waf/0waf/internal/nginxconf"
 	"github.com/0waf/0waf/internal/rulefeed"
@@ -132,6 +133,7 @@ type API struct {
 	syslog                 syslogRuntime
 	eventRetention         eventRetentionRuntime
 	traffic                trafficRuntime
+	feedback               *feedbackclient.Client
 	handler                http.Handler
 }
 
@@ -161,6 +163,7 @@ type Options struct {
 	Syslog                 SyslogOptions
 	EventRetention         EventRetentionOptions
 	Traffic                TrafficOptions
+	Feedback               FeedbackOptions
 	TrustedProxies         []string
 	RequireSecureTransport bool
 }
@@ -206,6 +209,14 @@ type EventRetentionOptions struct {
 type TrafficOptions struct {
 	SampleInterval time.Duration
 	Retention      time.Duration
+}
+
+// FeedbackOptions configures the fixed official false-positive feedback
+// destination. Production wiring always supplies config.DefaultFeedbackURL.
+type FeedbackOptions struct {
+	Endpoint       string
+	HTTPClient     *http.Client
+	RequestTimeout time.Duration
 }
 
 type ApplyOptions struct {
@@ -313,6 +324,18 @@ func NewAPIWithOptions(st *store.Store, logger *slog.Logger, options Options) *A
 	a.traffic = trafficRuntime{
 		sampleInterval: trafficSampleInterval,
 		retention:      trafficRetention,
+	}
+	if options.Feedback.Endpoint != "" {
+		client, err := feedbackclient.NewClient(
+			options.Feedback.Endpoint,
+			options.Feedback.HTTPClient,
+			options.Feedback.RequestTimeout,
+		)
+		if err != nil {
+			logger.Error("feedback client is unavailable", "error", err)
+		} else {
+			a.feedback = client
+		}
 	}
 	auditRetentionDays := options.Audit.RetentionDays
 	if auditRetentionDays <= 0 {

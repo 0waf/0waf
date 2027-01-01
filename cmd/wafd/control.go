@@ -19,6 +19,7 @@ import (
 	"github.com/0waf/0waf/internal/certificate"
 	"github.com/0waf/0waf/internal/config"
 	"github.com/0waf/0waf/internal/deployer"
+	feedbackclient "github.com/0waf/0waf/internal/feedback"
 	"github.com/0waf/0waf/internal/nginxconf"
 	"github.com/0waf/0waf/internal/securityheaders"
 	"github.com/0waf/0waf/internal/store"
@@ -297,6 +298,10 @@ func runControl(args []string, stderr io.Writer) error {
 		Traffic: api.TrafficOptions{
 			SampleInterval: traffic.DefaultSampleInterval,
 			Retention:      traffic.DefaultRetention,
+		},
+		Feedback: api.FeedbackOptions{
+			Endpoint:       buildinfo.DefaultFeedbackURL,
+			RequestTimeout: feedbackclient.DefaultRequestLimit,
 		},
 		TrustedProxies:         cfg.Control.TrustedProxies,
 		RequireSecureTransport: cfg.Control.RequiresSecureTransport(),

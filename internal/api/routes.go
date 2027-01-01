@@ -300,6 +300,18 @@ var apiRoutes = []routeSpec{
 		audit:   true,
 	},
 	{
+		pattern: "/api/v1/sites/{site_id}/events/{event_id}/feedback/preview",
+		methods: []string{http.MethodPost},
+		handler: (*API).handleEventFeedbackPreview,
+		audit:   true,
+	},
+	{
+		pattern: "/api/v1/sites/{site_id}/events/{event_id}/feedback",
+		methods: []string{http.MethodPost},
+		handler: (*API).handleEventFeedbackSubmit,
+		audit:   true,
+	},
+	{
 		pattern: "/api/v1/listeners",
 		methods: []string{http.MethodGet, http.MethodPost},
 		handler: (*API).handleListeners,

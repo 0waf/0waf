@@ -38,6 +38,7 @@ import {
   EventRuleHitsSection,
   EventStatusBadges,
 } from '../components/EventDetails';
+import { EventFeedbackPanel } from '../components/EventFeedbackPanel';
 import { usePageSubtitle } from '../components/PageChrome';
 import { PageToolbar } from '../components/PageToolbar';
 import {
@@ -359,6 +360,8 @@ function EventDetailContent({
                 )}
               </div>
             </Panel>
+
+            <EventFeedbackPanel event={event} />
 
             <Panel
               title="添加白名单"

@@ -294,6 +294,78 @@ class LocalUpstream:
             self._thread.join(timeout=5)
 
 
+class LocalFeedbackReceiver:
+    """Loopback fake feedback service for compile-time 0waf endpoint E2E."""
+
+    def __init__(self, port: int) -> None:
+        self.port = port
+        self.requests: list[dict[str, Any]] = []
+        self._server: http.server.ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/api/v1/feedback"
+
+    @property
+    def destination(self) -> str:
+        return f"127.0.0.1:{self.port}"
+
+    def __enter__(self) -> LocalFeedbackReceiver:
+        receiver = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                body = self.rfile.read(length) if length else b""
+                try:
+                    parsed = json.loads(body.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    parsed = None
+                receiver.requests.append(
+                    {
+                        "path": self.path.split("?", 1)[0],
+                        "headers": {
+                            name.lower(): value
+                            for name, value in self.headers.items()
+                        },
+                        "body": body,
+                        "json": parsed,
+                    }
+                )
+                payload = json.dumps(
+                    {
+                        "id": "fb_12345678-1234-7123-8123-123456789abc",
+                        "received_at": "2027-01-01T10:01:00Z",
+                    },
+                    separators=(",", ":"),
+                ).encode("utf-8")
+                self.send_response(201)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *_args: Any) -> None:
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        server.daemon_threads = True
+        self._server = server
+        self._thread = threading.Thread(target=server.serve_forever, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+
 class ControlClient:
     def __init__(
         self,
@@ -439,9 +511,16 @@ class ControlClient:
 class ImageBuilder:
     """Builds the appliance image once per scenario and cleans it up."""
 
-    def __init__(self, reporter: Reporter, tmp_dir: Path) -> None:
+    def __init__(
+        self,
+        reporter: Reporter,
+        tmp_dir: Path,
+        *,
+        build_args: dict[str, str] | None = None,
+    ) -> None:
         self.reporter = reporter
         self.tmp_dir = tmp_dir
+        self.build_args = dict(build_args or {})
         self.image = ""
         self.owned = False
 
@@ -469,6 +548,8 @@ class ImageBuilder:
             "--iidfile",
             str(iidfile),
         ]
+        for name, value in self.build_args.items():
+            args.extend(["--build-arg", f"{name}={value}"])
         for name in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"):
             value = os.environ.get(name, "")
             if value:

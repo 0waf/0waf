@@ -4,6 +4,8 @@ import type {
   EventArchiveQuery,
   EventExportFormat,
   EventExportResult,
+  EventFeedbackPreview,
+  EventFeedbackResult,
   EventPage,
   EventQuery,
   EventRetentionConfig,
@@ -61,6 +63,21 @@ export interface EventEndpoints {
     expiresAt?: string,
     etag?: string | null,
   ): Promise<SiteRecord>;
+  previewEventFeedback(
+    siteId: string,
+    eventId: string,
+    email?: string,
+  ): Promise<EventFeedbackPreview>;
+  submitEventFeedback(
+    siteId: string,
+    eventId: string,
+    input: {
+      email?: string;
+      previewDigest: string;
+      idempotencyKey: string;
+      confirmed: boolean;
+    },
+  ): Promise<EventFeedbackResult>;
   listEventArchives(query?: EventArchiveQuery): Promise<EventArchivePage>;
   downloadEventArchive(siteId: string, filename: string): Promise<EventArchiveDownload>;
   getEventRetention(): Promise<EventRetentionResponse>;
@@ -208,6 +225,29 @@ export function createEventEndpoints(transport: Transport): EventEndpoints {
         { etag: optionalStrongETag(etag, '添加白名单') },
       );
       return { ...body, etag: responseEtag };
+    },
+
+    async previewEventFeedback(siteId, eventId, email) {
+      const { body } = await transport.jsonRequest<EventFeedbackPreview>(
+        `/sites/${encodeURIComponent(siteId)}/events/${encodeURIComponent(eventId)}/feedback/preview`,
+        'POST',
+        email?.trim() ? { email: email.trim() } : {},
+      );
+      return body;
+    },
+
+    async submitEventFeedback(siteId, eventId, input) {
+      const { body } = await transport.jsonRequest<EventFeedbackResult>(
+        `/sites/${encodeURIComponent(siteId)}/events/${encodeURIComponent(eventId)}/feedback`,
+        'POST',
+        {
+          email: input.email?.trim() || undefined,
+          preview_digest: input.previewDigest,
+          idempotency_key: input.idempotencyKey,
+          confirmed: input.confirmed,
+        },
+      );
+      return body;
     },
 
     async listEventArchives(query = {}) {

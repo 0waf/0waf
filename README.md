@@ -2,9 +2,9 @@
 
 0waf 是面向单机部署的应用层 Web 应用防火墙（WAF）设备。它把 NGINX 数据面、检测模块、Go 控制面、React 控制台、事件服务与本地部署器打包为一个 Docker 容器，在保留真实客户端源 IP 的同时提供可观测、可审计、可回滚的站点防护能力。
 
-当前文档对应 **v0.1.13**，支持 `linux/amd64` 与 `linux/arm64`。发布镜像为 `docker.io/0waf/0waf:v0.1.13`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
+当前文档对应 **v0.2.0**，支持 `linux/amd64` 与 `linux/arm64`。发布镜像为 `docker.io/0waf/0waf:v0.2.0`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
 
-`v0.1.13` 修复过长 UTF-8 < 与二进制 body 导致的 XSS 误报（升级 libwaf v0.1.5），并统一控制台页面布局、菜单顺序、日志总量/导出翻译与事件白名单流程。
+`v0.2.0` 新增攻击日志误报反馈入口、去 Host 只读预览与固定官方提交流程，控制台提交不暴露任何规则服务凭据。
 
 ## 许可与公开边界
 
@@ -23,6 +23,7 @@
 - **规则更新**：空规则目录可正常启动；通过 `WAF_RULE_FEED_URL`、公钥与可选 token 配置签名在线 feed，支持首次/定时/手动检查、Ed25519 验签、`sequence` 防回滚、失败保留旧规则、最近 5 个已应用版本的手动回滚，以及通过 `/api/v1/rule-catalog` 离线导入最小全量规则包或签名 feed 规则包；Web 控制台提供“规则更新”页面（`/rule-feed`）。
 - **订阅与许可**：基准 101 条规则及其更新永久免费；新规则按规则版本默认 30 天（可配置）订阅窗口到期后转免费；订阅失效不会删除已安装规则。所有规则采用 Apache-2.0，订阅只控制窗口期下载权限。
 - **可观测性**：本地事件库、按站点/UTC 日期划分的 `JSONL.zst` 归档、攻击日志保留天数控制台配置、归档分页列表与下载、事件查询与导出、只读系统状态与漂移检查，以及回环诊断端口上的 `/__waf/status` 与 `/__waf/metrics`（Prometheus 文本）。
+- **误报反馈**：攻击日志详情支持误报反馈，提交前显示敏感信息提醒、可选联系邮箱和与最终外发内容一致的去 Host 只读预览；反馈经控制面提交到官方服务，匿名且不改动站点策略或规则。
 - **证书管理**：PEM 证书链与私钥校验、加密存储、轮换、重新物化、外部 `X-API-Key` 证书创建/更新；`PATCH` 更新要求新证书 `not_after` 晚于现有证书，重复提交相同证书幂等返回成功。
 - **日志外发**：WAF 安全事件、审计日志与运维日志（`wafd` 进程、入口脚本、NGINX 错误日志）可经 UDP/TCP/TLS 按 RFC 5424 + JSON 外发到远程 Syslog；三类来源独立开关，默认仅 WAF 安全事件开启；Web 控制台“日志外发”页（`/syslog`）支持配置、状态/队列统计、测试发送、保存并实时生效与恢复配置文件默认。
 - **单机运维**：Docker Compose host 网络单容器部署、持久化卷、SQLite、证书加密与主密钥管理、备份/恢复脚本。
@@ -50,7 +51,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<deployer-provided-rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<deployer-provided-ed25519-public-key>" \
-  0waf/0waf:v0.1.13
+  0waf/0waf:v0.2.0
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -61,7 +62,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.1.13
+    image: 0waf/0waf:v0.2.0
     environment:
       WAF_RULE_FEED_URL: "${WAF_RULE_FEED_URL:-}"
       WAF_RULE_FEED_TOKEN: "${WAF_RULE_FEED_TOKEN:-}"

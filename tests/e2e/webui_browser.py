@@ -148,6 +148,7 @@ class _WebUIFlow:
         seed_rule_id: str,
         seed_path: str,
         seed_match_text: str,
+        feedback_destination: str,
         timeout_ms: int,
     ) -> None:
         self.page = page
@@ -162,6 +163,7 @@ class _WebUIFlow:
         self.seed_rule_id = seed_rule_id
         self.seed_path = seed_path
         self.seed_match_text = seed_match_text
+        self.feedback_destination = feedback_destination
         self.timeout_ms = timeout_ms
         self._password = password
         self._origin = urllib.parse.urlsplit(self.base_url)
@@ -1401,6 +1403,74 @@ class _WebUIFlow:
         )
         self._wait_for(
             """() => {
+                const heading = [...document.querySelectorAll('h2')]
+                    .some((item) =>
+                        (item.textContent || '').trim() === '误报反馈'
+                    );
+                return heading && !!document.querySelector('#event-feedback-email');
+            }""",
+            "event detail false-positive feedback panel",
+        )
+        feedback_panel = self.page.locator("section.panel").filter(
+            has=self.page.locator("h2", has_text="误报反馈")
+        )
+        feedback_panel.locator("#event-feedback-email").fill(
+            "feedback-e2e@example.com"
+        )
+        feedback_panel.get_by_role("button", name="预览并提交").click()
+        feedback_dialog = self.page.get_by_role(
+            "dialog",
+            name="误报反馈提交预览",
+        )
+        feedback_dialog.wait_for(state="visible", timeout=self.timeout_ms)
+        feedback_preview = feedback_dialog.evaluate(
+            """(dialog, destination) => {
+                const text = dialog.innerText || '';
+                const json = dialog.querySelector('.feedback-preview-json')?.textContent || '';
+                const submit = [...dialog.querySelectorAll('button')]
+                    .find((button) =>
+                        (button.textContent || '').includes('确认提交反馈')
+                    );
+                return {
+                    hostRemoved: text.includes('已移除'),
+                    destination: text.includes(destination),
+                    email: text.includes('feedback-e2e@example.com'),
+                    redacted: json.includes('[REDACTED]'),
+                    noHostValue: !text.includes('e2e.example.test')
+                        && !json.includes('e2e.example.test'),
+                    noHostKey: !json.includes('"host"'),
+                    submitDisabled: !!submit && submit.disabled,
+                };
+            }""",
+            self.feedback_destination,
+        )
+        self._check(
+            feedback_preview.get("hostRemoved") is True
+            and feedback_preview.get("destination") is True
+            and feedback_preview.get("email") is True
+            and feedback_preview.get("redacted") is True
+            and feedback_preview.get("noHostValue") is True
+            and feedback_preview.get("noHostKey") is True
+            and feedback_preview.get("submitDisabled") is True,
+            "feedback preview shows exact Host-free redacted payload before confirmation",
+            json.dumps(feedback_preview, ensure_ascii=False),
+        )
+        feedback_dialog.locator('input[type="checkbox"]').check()
+        feedback_dialog.get_by_role("button", name="确认提交反馈").click()
+        self._wait_for(
+            """() => {
+                const text = document.body ? document.body.innerText : '';
+                return text.includes('误报反馈已提交')
+                    && text.includes('fb_12345678-1234-7123-8123-123456789abc');
+            }""",
+            "feedback submission receipt",
+        )
+        self._check(
+            True,
+            "confirmed feedback submit displays the receipt returned by the backend",
+        )
+        self._wait_for(
+            """() => {
                 const title = [...document.querySelectorAll('h2')]
                     .some((item) =>
                         (item.textContent || '').trim() === '封禁来源 IP'
@@ -1929,6 +1999,7 @@ def run_web_ui_flow(
     seed_rule_id: str,
     seed_path: str,
     seed_match_text: str,
+    feedback_destination: str = "",
     timeout_ms: int = 30000,
     chrome_bin: str = "",
     on_browser_launched: Callable[[str], None] | None = None,
@@ -1964,6 +2035,7 @@ def run_web_ui_flow(
             seed_rule_id=seed_rule_id,
             seed_path=seed_path,
             seed_match_text=seed_match_text,
+            feedback_destination=feedback_destination,
             timeout_ms=timeout_ms,
         )
         try:

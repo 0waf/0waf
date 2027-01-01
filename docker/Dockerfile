@@ -57,6 +57,7 @@ WORKDIR /src
 
 ARG WAF_RULE_FEED_DEFAULT_PUBLIC_KEY=""
 ARG WAF_RULE_FEED_DEFAULT_KEY_ID="v1"
+ARG WAF_FEEDBACK_DEFAULT_URL=""
 
 COPY go.mod go.sum ./
 RUN go mod download
@@ -67,6 +68,20 @@ COPY pkg ./pkg
 COPY rules ./rules
 RUN set -eu; \
     ldflags="-s -w"; \
+    if [ -n "${WAF_FEEDBACK_DEFAULT_URL}" ]; then \
+        case "${WAF_FEEDBACK_DEFAULT_URL}" in \
+            http://127.0.0.1:*|https://*) ;; \
+            *) \
+                echo "WAF_FEEDBACK_DEFAULT_URL must be HTTPS or a loopback test URL" >&2; \
+                exit 1 ;; \
+        esac; \
+        case "${WAF_FEEDBACK_DEFAULT_URL}" in \
+            *[\"\'\ ]*) \
+                echo "WAF_FEEDBACK_DEFAULT_URL must not contain spaces or quotes" >&2; \
+                exit 1 ;; \
+        esac; \
+        ldflags="${ldflags} -X github.com/0waf/0waf/internal/buildinfo.DefaultFeedbackURL=${WAF_FEEDBACK_DEFAULT_URL}"; \
+    fi; \
     if [ -n "${WAF_RULE_FEED_DEFAULT_PUBLIC_KEY}" ]; then \
         case "${WAF_RULE_FEED_DEFAULT_PUBLIC_KEY}" in \
             *[!A-Za-z0-9+/=_-]*) \

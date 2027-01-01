@@ -121,6 +121,64 @@ export interface WafEvent {
   rule_name?: string;
 }
 
+export interface EventFeedbackHit {
+  rule_id?: string;
+  family?: string;
+  confidence?: string;
+  field?: string;
+  stage?: string;
+  decode_path?: string[];
+  offset?: number;
+  matched_text?: string;
+}
+
+export interface EventFeedbackPayload {
+  schema_version: number;
+  waf_version: string;
+  pack_id?: string;
+  rule_set?: string;
+  event_type?: string;
+  action: string;
+  would_block?: boolean;
+  status?: number;
+  stage?: string;
+  rule_id?: string;
+  family?: string;
+  field?: string;
+  confidence?: string;
+  decode_path?: string[];
+  field_offset?: number;
+  hits?: EventFeedbackHit[];
+  request: {
+    method?: string;
+    path?: string;
+    query?: string;
+    body_excerpt?: string;
+    body_bytes?: number;
+    body_truncated?: boolean;
+    truncated?: boolean;
+  };
+  body: {
+    mode?: string;
+    window_bytes?: number;
+    overlap_bytes?: number;
+    stream_forward?: boolean;
+  };
+  contact_email?: string;
+}
+
+export interface EventFeedbackPreview {
+  payload: EventFeedbackPayload;
+  preview_digest: string;
+  destination: string;
+  host_removed: boolean;
+}
+
+export interface EventFeedbackResult {
+  id: string;
+  received_at: string;
+}
+
 /** One newest-first page of events from `GET /api/v1/events`. */
 export interface EventPage {
   events: WafEvent[];

@@ -289,6 +289,8 @@ waf {
 | GET | `/api/v1/sites/{site_id}/events/export`、`/events/stats` | 站点事件导出/统计 |
 | POST | `/api/v1/sites/{site_id}/events/{event_id}/exception` | 从事件添加例外并立即生效 |
 | POST | `/api/v1/sites/{site_id}/events/{event_id}/allowlist` | 从事件添加站点白名单并立即生效（按可信客户端 IP、路径、方法生成规则并跳过防护模块） |
+| POST | `/api/v1/sites/{site_id}/events/{event_id}/feedback/preview` | 由控制面从事件生成只读误报反馈预览与规范摘要；浏览器不能注入证据或 Host |
+| POST | `/api/v1/sites/{site_id}/events/{event_id}/feedback` | 确认摘要后经控制面提交到固定官方反馈服务；支持短时确认、幂等键和 429/503 语义 |
 | GET | `/api/v1/system/status` | 系统状态、deployer 可用性、运行同步摘要与 `syslog`（`ok|degraded|disabled|unavailable`）摘要 |
 | GET | `/api/v1/system/deployer` | 部署器状态与只读漂移 |
 | GET | `/api/v1/audit-logs`、`/audit-logs/export` | 审计查询/CSV 或 JSONL 导出 |
@@ -516,6 +518,7 @@ waf {
 - **拦截页面**：全局默认/封禁/CC 页面编辑、启用开关、默认模板与沙箱预览；
 - **证书**：PEM 导入、详情、轮换、重新物化与外部 API Key；
 - **攻击日志**：过滤、总量显示、详情、脱敏请求证据、添加例外、添加白名单与一键封禁；导出入口位于“攻击记录”标题栏；攻击日志详情在独立页面打开（新标签页）；
+- **误报反馈**：攻击日志详情在“添加白名单”下方提供误报反馈；提交前显示敏感信息警告、可选联系邮箱和最终外发全文预览，Host 明确显示“已移除”且实际报文中不含该字段；成功只显示反馈编号，不提供匿名状态查询；
 - **封禁管理**：手动规则列表、自动策略、解封；
 - **审计日志**：查询与导出；详情以右侧抽屉展示；
 - **日志外发**：`/syslog` 管理 UDP/TCP/TLS 目标、TLS 文件路径与显式跳过校验、三类来源开关、运维级别与高级队列参数；展示连接状态/各来源计数，支持测试发送、保存并实时应用与恢复配置文件默认；
