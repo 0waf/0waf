@@ -7,23 +7,23 @@
   "images": {
     "libwaf": {
       "ref": "0waf/libwaf",
-      "version": "v0.1.5",
-      "digest": "sha256:b218e8f0f881da020a1e89cea44c6d22adfec92f8478dd415fb0010eac015111",
+      "version": "v0.1.6",
+      "digest": "sha256:41c3b4238a406514427dbf88c4537b4810940ab474919ebcd1d2b05a6ad1192e",
       "contract_sha256": {
-        "linux/amd64": "66cdf3aa3b21a9db5a145c9b221fe0951022bbfe3df74191af32f8d77422bd5b",
-        "linux/arm64": "d5dab42858dfd2c6bd8aae5b9edf3fda60f75da04ecafaf03f64d9070de685fc"
+        "linux/amd64": "744486df4fd5c462d9401909f6edbb233afc0ba5ac968736bf471e3a2f4b9539",
+        "linux/arm64": "08b68e28614463e6f5fce4b2aeadc28a9b8f5fcdc9f50ad70c5e39b2929378e7"
       },
-      "git_commit": "b8362e0abff0fa544964d88066c4b1ad015f4fd6"
+      "git_commit": "fda2e83aa40a92412eeeeca4e1566af42460713e"
     },
     "libwaf_tools": {
       "ref": "0waf/libwaf-tools",
-      "version": "v0.1.5",
-      "digest": "sha256:1354caeafce41535a64e1ba0703e4075f02395cebb4dc0d9937ac0e68d672afb",
+      "version": "v0.1.6",
+      "digest": "sha256:5936977f4443e981567c50555bc7a460411d2dfdbd98c5ce27a40c49b0af7b53",
       "contract_sha256": {
-        "linux/amd64": "215cda427ff861e8b9d6282f81257293014ea073dc0027ac1724388d202d094b",
-        "linux/arm64": "5a505ad722b3074348d18e6e47733f68051753efce8b2c336600be1fc5d9125f"
+        "linux/amd64": "2127071c1509765c4efa6f862cf4312670136e1412f961540f0d66769e506c4c",
+        "linux/arm64": "4da518dd396584786dce6205ee3b418e95d8ed1f8131edecd568797cffdf8fe7"
       },
-      "git_commit": "b8362e0abff0fa544964d88066c4b1ad015f4fd6"
+      "git_commit": "fda2e83aa40a92412eeeeca4e1566af42460713e"
     }
   }
 }

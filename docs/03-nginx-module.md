@@ -191,6 +191,7 @@ Body 策略边界：
 - `stream` 默认：只保留窗口与重叠；窗口命中按 `rule_id + field + decode_path + offset` 去重；
 - `buffer`：在 `stream_limit` 内累积完整 Body 后检测；适合需要完整上下文的场景；
 - `header_only`：不读取 Body 做 WAF 检测，也不启用请求体缓冲等待；
+- 流式窗口缓冲按配置窗口、检测上限与已知 `Content-Length` 的较小值分配；完整单缓冲请求体直接检测而不额外复制；Body 检查结束后立即释放对应缓冲；
 - 超过 `stream_limit`：停止继续检测并增加 `waf_body_overflow_total`；当前 `overflow` 不改变 verdict，不得宣称完整检测；
 - `stream_forward=off`：上游在判定前看到 0 Body 字节；`stream_forward=on`：命中前可能已有前缀到达上游，事件记录 `bytes_forwarded_before_block`；
 - 压缩/编码解压有输出上限；跨窗口压缩流不保证完整解压。

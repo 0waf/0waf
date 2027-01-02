@@ -4,10 +4,10 @@
 
 ## 1. 支持范围
 
-- 版本：`v0.2.0`；支持 `linux/amd64` 与 `linux/arm64`；
+- 版本：`v0.2.1`；支持 `linux/amd64` 与 `linux/arm64`；
 - 部署形态：Docker Compose 单容器 appliance，`network_mode: host`，不使用端口映射；
 - 前置条件：Docker Engine 与 Docker Compose v2（`docker compose version` 可用）；
-- 发布镜像：`docker.io/0waf/0waf:v0.2.0`；不使用 Docker Official Images；
+- 发布镜像：`docker.io/0waf/0waf:v0.2.1`；不使用 Docker Official Images；
 - 镜像组成：固定版本 `0waf/libwaf` 基础镜像（NGINX 1.30.9 + 静态链接的 `ngx_http_waf_module.so`，无 `libwaf.so`）+ 从固定版本 `0waf/libwaf-tools` 复制的 `waf-eval` + `wafd` + Web 控制台 + GeoIP 数据；
 - 不提供宿主机直装脚本、systemd unit 或主机预检脚本；不要将 `wafd`、NGINX 或 `/etc/waf` 直接安装到宿主机；
 - 不支持多节点、HA、远程 Agent、enroll、mTLS 或跨节点 CC/封禁同步；
@@ -15,8 +15,8 @@
 
 发布契约通过 `libwaf.lock.json` 固定 `0waf/libwaf` 与 `0waf/libwaf-tools` 的版本、digest 与 `contract.json` 哈希：
 
-- `0waf/libwaf@sha256:b218e8f0f881da020a1e89cea44c6d22adfec92f8478dd415fb0010eac015111`
-- `0waf/libwaf-tools@sha256:1354caeafce41535a64e1ba0703e4075f02395cebb4dc0d9937ac0e68d672afb`
+- `0waf/libwaf@sha256:41c3b4238a406514427dbf88c4537b4810940ab474919ebcd1d2b05a6ad1192e`
+- `0waf/libwaf-tools@sha256:5936977f4443e981567c50555bc7a460411d2dfdbd98c5ce27a40c49b0af7b53`
 
 `docker/Dockerfile` 默认使用上述 digest，可在本地通过 `--build-arg` 覆盖；`python3 scripts/check-libwaf-lock.py` 在 CI 中校验锁文件与 Dockerfile 默认值一致。
 
@@ -37,7 +37,7 @@ docker run -d \
   -e WAF_RULE_FEED_URL="${WAF_RULE_FEED_URL:-}" \
   -e WAF_RULE_FEED_TOKEN="${WAF_RULE_FEED_TOKEN:-}" \
   -e WAF_RULE_FEED_PUBLIC_KEY="${WAF_RULE_FEED_PUBLIC_KEY:-}" \
-  0waf/0waf:v0.2.0
+  0waf/0waf:v0.2.1
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -48,7 +48,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.2.0
+    image: 0waf/0waf:v0.2.1
 ```
 
 ```bash
@@ -136,6 +136,8 @@ wafd logd (waf)
 8. 规则目录为空时正常启动并提示“未加载漏洞规则”；已配置 `WAF_RULE_FEED_URL` 且提供了可用公钥时，`wafd control` 自动尝试一次在线 feed（失败或未配置公钥时保持空规则并记录状态，不会跳过验签）。
 
 当前源码生成的 NGINX 包装配置包含 `client_body_buffer_size 1m`：每个活跃上传请求最多在内存中缓冲 1 MiB，超过后继续使用临时文件；并发 N 个大请求时应按约 N × 1 MiB 评估 worker 内存。该默认值自 `0waf/0waf:v0.1.1` 镜像起生效，`v0.1.0` 镜像不包含此改动。
+
+从 `0waf/0waf:v0.2.1` 起，检测模块将运行期解码、匹配与 Body 窗口缓冲限制在有界 worker 内存内，并在检查结束后归还临时页面；启动期规则编译也避免将一次性编译内存留在 master 中。实际 RSS 仍取决于并发请求、Body 大小/窗口配置、规则数量与站点设置，容量评估应结合 `client_body_buffer_size`、`waf_body_stream_limit`、`waf_body_window` 和压测峰值，而不是只参考空闲占用。
 
 容器健康检查读取入口生成的 `/run/waf/control-health-url`，与 `WAF_CONTROL_LISTEN`/`WAF_CONTROL_PORT` 保持同步（`interval 10s`、`timeout 3s`、`retries 5`、`start_period 20s`）。
 
@@ -664,7 +666,7 @@ docker compose -f compose.yaml -f compose.release.yaml up -d
 
 兼容性说明：
 
-- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.2.0` 前仍应备份（`control.db` 会自动迁移新增 `event_retention_config` 表）；
+- 预发布阶段 SQLite schema 与持久化数据不保证跨版本兼容；升级到 `v0.2.1` 前仍应备份（`control.db` 会自动迁移新增 `event_retention_config` 表）；
 - `v0.1.3` 起控制面默认仅监听 `127.0.0.1:8443` 且 `WAF_COOKIE_SECURE=true`；远程访问需显式配置 `WAF_CONTROL_LISTEN`、启用认证、保持 Secure Cookie，并配置 `WAF_CONTROL_TRUSTED_PROXIES`；受信任网络中的明文 HTTP 例外需显式开启 `WAF_CONTROL_ALLOW_INSECURE=true`（默认关闭）；
 - 首次成功登录后会删除 `/var/lib/waf/initial-admin-password`，升级后请先读取该一次性密码；ban socket 改为 `/run/waf-ban/ban.sock` 并由 NGINX master 绑定，升级前应完成卷备份；
 - 旧卷不兼容时，先归档卷数据，再恢复匹配版本的备份或重新创建全新卷；
@@ -700,7 +702,7 @@ python3 scripts/e2e-syslog.py --require
 说明：
 
 - 容器 E2E 需要 Docker/Compose 与固定版本基础镜像；未设置 `WAF_E2E_IMAGE` 时会构建镜像；
-- Phase 0 的真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.5` 镜像提供；本地未配置工具时显式 `SKIP`，要求真实工具的发布/验收环境缺失即失败；公开仓库基础 CI 不依赖该镜像；
+- Phase 0 的真实 `waf-eval`/`waf-pack-check` 通过 `LIBWAF_TOOLS_DIR` 或本地固定 `0waf/libwaf-tools:v0.1.6` 镜像提供；本地未配置工具时显式 `SKIP`，要求真实工具的发布/验收环境缺失即失败；公开仓库基础 CI 不依赖该镜像；
 - 缺少条件时脚本输出显式 `SKIP` 并以 0 退出；带 `--require` 时失败；
 - `scripts/check-dependencies.sh` 现在默认要求 `govulncheck` 可执行，缺失即失败并返回非零；CI/发布任务安装固定版本 `golang.org/x/vuln/cmd/govulncheck@v1.11.0` 并执行 `--require-govulncheck`。仅本地无工具时可显式加 `--allow-missing-govulncheck`；
 - `SKIP` 不计为通过；不要将未运行的检查写成已通过；

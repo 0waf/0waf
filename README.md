@@ -2,9 +2,9 @@
 
 0waf 是面向单机部署的应用层 Web 应用防火墙（WAF）设备。它把 NGINX 数据面、检测模块、Go 控制面、React 控制台、事件服务与本地部署器打包为一个 Docker 容器，在保留真实客户端源 IP 的同时提供可观测、可审计、可回滚的站点防护能力。
 
-当前文档对应 **v0.2.0**，支持 `linux/amd64` 与 `linux/arm64`。发布镜像为 `docker.io/0waf/0waf:v0.2.0`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
+当前文档对应 **v0.2.1**，支持 `linux/amd64` 与 `linux/arm64`。发布镜像为 `docker.io/0waf/0waf:v0.2.1`，不使用 Docker Official Images；生产部署应固定版本 tag 或 digest，不要依赖可变的 `latest`。
 
-`v0.2.0` 新增攻击日志误报反馈入口、去 Host 只读预览与固定官方提交流程，控制台提交不暴露任何规则服务凭据。
+`v0.2.1` 刷新 `libwaf v0.1.6` 固定镜像，降低启动期与 worker 内存峰值并优化请求体缓冲生命周期；检测语义与指标保持不变。
 
 ## 许可与公开边界
 
@@ -51,7 +51,7 @@ docker run -d \
   -v waf-log:/var/log/waf \
   -e WAF_RULE_FEED_URL="<deployer-provided-rule-feed-url>" \
   -e WAF_RULE_FEED_PUBLIC_KEY="<deployer-provided-ed25519-public-key>" \
-  0waf/0waf:v0.2.0
+  0waf/0waf:v0.2.1
 docker exec 0waf cat /var/lib/waf/initial-admin-password
 curl -fsS http://127.0.0.1:8443/healthz
 ```
@@ -62,7 +62,7 @@ curl -fsS http://127.0.0.1:8443/healthz
 # compose.release.yaml
 services:
   waf:
-    image: 0waf/0waf:v0.2.0
+    image: 0waf/0waf:v0.2.1
     environment:
       WAF_RULE_FEED_URL: "${WAF_RULE_FEED_URL:-}"
       WAF_RULE_FEED_TOKEN: "${WAF_RULE_FEED_TOKEN:-}"
