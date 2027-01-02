@@ -38,14 +38,14 @@ image:
 - The runtime image installs the file as
   `/etc/waf/geoip/ip-country.mmdb` with mode `0640`, owner `root:waf`.
 
-Current pinned snapshot (verified on 2026-12-20):
+Current pinned snapshot (verified on 2027-01-03):
 
 | Field | Value |
 | --- | --- |
 | File | `dbip-country.mmdb` |
-| Size | `8365874` bytes |
-| SHA-256 | `90870db29d500078c1ae3691160f538bbeab329208c97dc9c0de8d43550ef01d` |
-| MMDB build | `2026-12-11T11:15:50Z` (`build_epoch 1796987750`) |
+| Size | `7915670` bytes |
+| SHA-256 | `c957fd70386537b99049df341cfb222d963dcf0ac3356f26ffd3476bac270786` |
+| MMDB build | `2027-01-02T02:01:15Z` (`build_epoch 1798855275`) |
 | MMDB description | `ip-location-db - dbip-country` |
 
 The hash above matches the upstream checksum asset

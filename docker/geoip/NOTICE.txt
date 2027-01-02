@@ -4,9 +4,9 @@
 IP Geolocation by DB-IP (https://db-ip.com)
 
 Database: dbip-country.mmdb
-Version: DB-IP Lite 2026-12-11 (ip-location-db release latest; MMDB build_epoch 1796987750)
+Version: DB-IP Lite 2027-01-02 (ip-location-db release latest; MMDB build_epoch 1798855275)
 Source: https://github.com/sapics/ip-location-db/releases/download/latest/dbip-country.mmdb
-SHA-256: 90870db29d500078c1ae3691160f538bbeab329208c97dc9c0de8d43550ef01d
+SHA-256: c957fd70386537b99049df341cfb222d963dcf0ac3356f26ffd3476bac270786
 License: Creative Commons Attribution 4.0 International (CC BY 4.0)
 License URL: https://creativecommons.org/licenses/by/4.0/
 
